@@ -1,0 +1,18 @@
+# Project docs
+
+Working documents for WinAd: plans, specs, findings and decisions. `CLAUDE.md` at the repo root
+links here; it stays short and holds only north-star instructions.
+
+| Doc | Status | What it holds |
+| --- | --- | --- |
+| [plan.md](plan.md) | Living | Phases, milestones, acceptance criteria |
+| [decisions.md](decisions.md) | Living | Decisions log, newest first |
+| [phase-0-probe.md](phase-0-probe.md) | Done | First Medal probe: approach validated, findings |
+| [phase-1-capture-core.md](phase-1-capture-core.md) | In progress | Phase 1 spec |
+
+## Adding a doc
+
+- One doc per phase (`phase-N-<name>.md`) for its spec, then its results once done.
+- Findings that change direction also get a line in `decisions.md`.
+- Add the doc to the table above and to the table in `CLAUDE.md`.
+- Never paste raw recordings, cookies, IDs or personal targeting values into these docs.

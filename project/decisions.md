@@ -1,0 +1,16 @@
+# Decisions
+
+Newest first. One line each, with the reason. Link a project doc when there's more to say.
+
+| Date | Decision | Why |
+| --- | --- | --- |
+| 2026-11-28 | `CLAUDE.md` holds north-star instructions only; phase docs and findings live in `./project/`; tasks in `TODO.md` | Keep every session's starting context small and stable |
+| 2026-11-28 | Develop and run on the Windows 11 ARM64 VM; build with Claude Code there | Launching and observing Medal only works next to Medal |
+| 2026-11-28 | Video hooks target JW Player first, IMA second | Probe saw JW Player's VAST plugin, not IMA ([phase 0](phase-0-probe.md)) |
+| 2026-11-28 | Treat the ad page URL's targeting parameters as a data signal | It carries Medal's first-party targeting (placement, PPID, interests, age range) |
+| 2026-11-28 | Identify ad pages by Prebid/GPT presence, not target type | Medal's ads run in a `page` target, not a `<webview>` |
+| 2026-11-28 | Observer (CDP) tap first; proxy tap in Phase 4 | Richest signal (console, Prebid/GPT internals, frame attribution); no certificate needed |
+| 2026-11-28 | Python 3.14 + uv for v0–v1; `.exe` packaging later | Matt can read, debug and own it; nothing here needs C#'s strengths |
+| 2026-11-28 | Capture raw (no redaction at capture time); optional `--redact` on export | Inspecting IDs and cookies is the point; data comes from test profiles |
+| 2026-11-28 | Video (instream and outstream) and identity signals are in scope from day one | Rolling out video; ID5 and RampID via ATS are live |
+| 2026-11-28 | No changes to the target app; launch flags and network routing only | No access to Medal's code; WinAd must work for any Electron app |

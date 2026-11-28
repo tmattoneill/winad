@@ -1,0 +1,39 @@
+# TODO
+
+Current phase first, then backlog. Tick items off as they land; move finished phases' notes
+into their `project/phase-*.md` doc.
+
+## Phase 1: capture core ([spec](project/phase-1-capture-core.md))
+
+- [ ] Extract the session manager from `probe.py` into `winad/cdp/sessions.py`; probe uses it
+- [ ] `tools/make_fixture.py`: cut and redact a short fixture from a recording
+- [ ] Network request tracker: redirect hops, ExtraInfo pairing (both orders), timings, failures
+- [ ] WebSocket tracking for classified hosts
+- [ ] Body capture policy with caps; request bodies via `postData` / `getRequestPostData`
+- [ ] Console, exception and log records
+- [ ] SQLite store: schema v1, WAL, single writer task, migrations
+- [ ] Body compression (zstd on 3.14, zlib fallback)
+- [ ] Capture session orchestration with reconnect on app exit or update
+- [ ] CLI: `winad capture`, `winad sessions`, `winad requests`
+- [ ] Replay tests over redacted fixtures
+- [ ] 2-hour soak test on the VM; compare counts with the raw recording
+
+## Next
+
+- [ ] Capture a Prebid 9.x baseline session before Prebid 11 goes live (date TBC)
+
+## Backlog
+
+- [ ] Library detection in all frames, not just each target's main frame (video players in creative iframes)
+- [ ] Parse the ad page URL's targeting parameters (`ap`, `ppid`, `appState`, base64 `at`) as a data signal (Phase 3)
+- [ ] JW Player event hooks for video (Phase 3); IMA second
+- [ ] Identify unknown hosts: `ad-score.com`, `omni-dex.io`, `clean.gg`, owner of `cootlogix.com`
+- [ ] Confirm Medal's outstream renderer, and whether Aditude's player is JW Player-based
+- [ ] Option to launch the app onto the logged-in desktop when WinAd runs over SSH
+- [ ] Phase 2: HAR export, REST + SSE API, CLI, retention
+- [ ] Phase 3: parsers, hooks, auction and video stitching, ID propagation
+- [ ] Phase 4: proxy tap, de-duplication, load testing, `.exe` packaging
+
+## Done
+
+- [x] Phase 0 probe: observer tap proven on Medal (28 Nov 2026), see [results](project/phase-0-probe.md)
