@@ -4,6 +4,11 @@ Newest first. One line each, with the reason. Link a project doc when there's mo
 
 | Date | Decision | Why |
 | --- | --- | --- |
+| 2026-11-28 | Phase 2 re-cut around exploring a session: checks, hooks, parsers, creatives, HAR, HTML report; REST + SSE API and enrichment deferred | Sessions are minutes-long spot checks ("is this working?"); a live UI isn't needed yet ([spec](phase-2-explore.md)) |
+| 2026-11-28 | Read-only Prebid and GPT hooks in Phase 2, not Phase 3 | Exact per-bidder outcomes for client bidders; network parsing alone is best-effort for custom formats |
+| 2026-11-28 | Analysis runs over the store and is re-runnable; it re-applies current vendor rules to stored rows | Rules improve after a capture; old sessions stay explorable |
+| 2026-11-28 | Keep creatives: images stored once by SHA-256; ad HTML exported and shown only as text | "A data store of actual ads"; rendering ad HTML would fire impression and tracking pixels |
+| 2026-11-28 | No trimming of stored data; capture prunes unlabelled sessions older than 14 days | About 45 MB per 10-minute session; labelled sessions are kept until deleted |
 | 2026-11-28 | A `requestWillBeSent` without a redirect always starts a new request, even for a known requestId; counts use first hops, not distinct IDs | Chromium reuses renderer request IDs for unrelated requests minutes later (seen 25 times in the soak) |
 | 2026-11-28 | The raw recording stops when the pipeline closes open requests at run end | Otherwise `winad verify` reports messages the pipeline never saw |
 | 2026-11-28 | Insert-only store: each record written once, when complete; live output comes from memory | Simple single-writer store; no partial rows to reconcile |
