@@ -9,9 +9,15 @@ from typing import Any
 import pytest
 
 from winad.capture.offline import replay_recording, verify_run
-from winad.capture.records import BodyRecord, ConsoleRecord, FrameRecord, RequestRecord
+from winad.capture.records import (
+    AdEventRecord,
+    BodyRecord,
+    ConsoleRecord,
+    FrameRecord,
+    RequestRecord,
+)
 from winad.cdp.sessions import TargetState
-from winad.storage.db import SCHEMA_VERSION, Item, Store, StoreWriter
+from winad.storage.db import MIGRATIONS, SCHEMA_VERSION, Item, Store, StoreWriter, _statements
 
 STARTUP = Path(__file__).parent / "fixtures" / "medal-startup-45s.redacted.jsonl.gz"
 
@@ -253,3 +259,88 @@ def test_replay_verifies_with_a_reused_request_id(tmp_path: Path) -> None:
     assert [n for n, c in checks.items() if not c.ok] == []
     assert checks["requests"].actual == 2 and checks["finished"].actual == 2
     store.close()
+
+
+def test_v1_database_migrates_to_v2_keeping_its_rows(tmp_path: Path) -> None:
+    path = tmp_path / "old.db"
+    db = sqlite3.connect(path)
+    for statement in _statements(MIGRATIONS[0]):
+        db.execute(statement)
+    db.execute("PRAGMA user_version=1")
+    db.execute("INSERT INTO sessions (profile, started_at) VALUES ('medal', 1.0)")
+    db.execute("INSERT INTO runs (session_id, started_at) VALUES (1, 1.0)")
+    db.execute(
+        "INSERT INTO requests (run_id, request_id, seq, hop, kind, url) VALUES (1, '1', 0, 0, 'http', 'https://a.example/')"
+    )
+    db.commit()
+    db.close()
+
+    store = Store(path)
+    assert store.db.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION == 2
+    assert [tuple(r) for r in store.db.execute("SELECT url, ad_context FROM requests")] == [
+        ("https://a.example/", 0)
+    ]
+    assert store.db.execute("SELECT COUNT(*) FROM ad_events").fetchone()[0] == 0
+    store.close()
+
+
+def test_creative_bodies_are_stored_once_in_blobs(store: Store) -> None:
+    run = store.begin_run(store.begin_session("medal", None))
+    png = b"\x89PNG\r\n\x1a\n" + b"pixels" * 100
+
+    def served(rid: str) -> RequestRecord:
+        r = request(rid, url=f"https://tpc.googlesyndication.com/simgad/{rid}", ad_context=True)
+        r.bodies = [BodyRecord("response", "image/png", len(png), "abc123", png, to_blob=True)]
+        return r
+
+    assert (
+        store.write_batch([Item("request", run, served("1")), Item("request", run, served("2"))])
+        == 0
+    )
+    assert store.db.execute("SELECT COUNT(*) FROM blobs").fetchone()[0] == 1
+    assert (
+        store.db.execute(
+            "SELECT COUNT(*) FROM bodies WHERE data IS NULL AND blob_sha256 = 'abc123'"
+        ).fetchone()[0]
+        == 2
+    )
+    rows = store.requests()
+    assert all(r["bodies"] == 1 and r["ad_context"] == 1 for r in rows)
+    assert store.bodies(rows[0]["id"])[0]["data"] == png
+    assert store.blob("abc123")["size"] == len(png)  # type: ignore[index]
+
+
+def test_ad_events_round_trip_and_filter(store: Store) -> None:
+    sid = store.begin_session("medal", None)
+    run = store.begin_run(sid)
+    events = [
+        AdEventRecord("prebid", "bidRequested", "S1", 1.0, "9.19.0", "pbjs", "A1", "ad-1", "ttd", "The Trade Desk"),
+        AdEventRecord("prebid", "noBid", "S1", 1.2, "9.19.0", "pbjs", "A1", "ad-1", "ttd", "The Trade Desk"),
+        AdEventRecord(
+            "prebid", "bidResponse", "S1", 1.3, "9.19.0", "pbjs", "A1", "ad-1", "kueezrtb", "Kueez",
+            cpm=0.42, currency="USD", size="300x250", media_type="banner", time_to_respond=312.0,
+            payload={"adId": "x"},
+        ),
+        AdEventRecord("gpt", "slotRenderEnded", "S1", 2.0, ad_unit="/1/medal", status="filled"),
+    ]  # fmt: skip
+    assert store.write_batch([Item("ad_event", run, e) for e in events]) == 0
+    assert len(store.ad_events(sid)) == 4
+    ttd = store.ad_events(sid, vendor="The Trade Desk")
+    assert [e["type"] for e in ttd] == ["bidRequested", "noBid"]
+    [bid] = store.ad_events(sid, types=["bidResponse"])
+    assert bid["cpm"] == 0.42 and bid["payload"] == {"adId": "x"}
+    assert [e["library"] for e in store.ad_events(sid, library="gpt")] == ["gpt"]
+
+
+def test_parsed_rows_replace_and_clear(store: Store) -> None:
+    sid = store.begin_session("medal", None)
+    run = store.begin_run(sid)
+    store.write_batch([Item("request", run, request("1"))])
+    row = store.requests()[0]["id"]
+    store.replace_parsed([(row, "openrtb", 1, {"bids": 0})])
+    store.replace_parsed([(row, "openrtb", 2, {"bids": 1})])  # re-run replaces
+    [parsed] = store.parsed(sid, "openrtb")
+    assert parsed["version"] == 2 and parsed["data"] == {"bids": 1}
+    assert parsed["vendor"] == "Google Ad Manager"
+    store.clear_parsed(sid)
+    assert store.parsed(sid) == []

@@ -105,6 +105,8 @@ class BodyRecord:
     truncated: bool = False
     base64: bool = False  # the browser sent it base64-encoded (binary)
     error: str | None = None  # why it couldn't be fetched
+    # Stored once in the content-addressed blobs table (creatives), not inline in bodies
+    to_blob: bool = False
 
 
 @dataclass
@@ -137,3 +139,27 @@ class ConsoleRecord:
     stack: list[dict[str, Any]] | None = None
     network_request_id: str | None = None  # Log entries about a request link to it
     truncated: bool = False
+
+
+@dataclass
+class AdEventRecord:
+    """An event from an ad library in the page (Prebid, GPT), sent by the injected hooks."""
+
+    library: str  # "prebid" or "gpt"
+    type: str  # the library's event name: bidResponse, noBid, slotRenderEnded, ...
+    session_id: str | None
+    wall_time: float | None
+    library_version: str | None = None
+    instance: str | None = None  # Prebid global name (sites rename pbjs)
+    auction_id: str | None = None
+    ad_unit: str | None = None
+    bidder: str | None = None  # Prebid bidder code as the page has it
+    vendor: str | None = None  # bidder code mapped to a rules vendor name
+    cpm: float | None = None
+    currency: str | None = None
+    size: str | None = None  # "300x250"
+    media_type: str | None = None  # banner, video, native
+    source: str | None = None  # Prebid: client or s2s
+    time_to_respond: float | None = None  # ms
+    status: str | None = None  # e.g. GPT empty/filled, Prebid rejection reason
+    payload: dict[str, Any] | None = None  # everything the hook sent, for detail views

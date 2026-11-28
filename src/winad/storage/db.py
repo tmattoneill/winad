@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 from urllib.parse import urlsplit
 
-from winad.capture.records import ConsoleRecord, FrameRecord, RequestRecord
+from winad.capture.records import AdEventRecord, ConsoleRecord, FrameRecord, RequestRecord
 from winad.cdp.sessions import TargetState
 from winad.storage.codec import DEFAULT_CODEC, compress, decompress
 
@@ -179,7 +179,56 @@ CREATE TABLE console (
 CREATE INDEX console_run_time ON console (run_id, wall_time);
 """
 
-MIGRATIONS = [SCHEMA_V1]  # index i upgrades user_version i -> i + 1
+# v2 (Phase 2): ad context, Prebid/GPT hook events, parser output, content-addressed blobs.
+SCHEMA_V2 = """
+ALTER TABLE requests ADD COLUMN ad_context INTEGER NOT NULL DEFAULT 0;
+CREATE TABLE blobs (
+    sha256      TEXT PRIMARY KEY,
+    mime_type   TEXT,
+    size        INTEGER NOT NULL,
+    width       INTEGER,
+    height      INTEGER,
+    codec       TEXT NOT NULL,
+    data        BLOB NOT NULL,
+    first_seen  REAL
+);
+ALTER TABLE bodies ADD COLUMN blob_sha256 TEXT REFERENCES blobs(sha256);
+CREATE INDEX bodies_blob ON bodies (blob_sha256);
+CREATE TABLE ad_events (
+    id               INTEGER PRIMARY KEY,
+    run_id           INTEGER NOT NULL REFERENCES runs(id),
+    cdp_session_id   TEXT,
+    library          TEXT NOT NULL,
+    library_version  TEXT,
+    instance         TEXT,
+    type             TEXT NOT NULL,
+    auction_id       TEXT,
+    ad_unit          TEXT,
+    bidder           TEXT,
+    vendor           TEXT,
+    cpm              REAL,
+    currency         TEXT,
+    size             TEXT,
+    media_type       TEXT,
+    source           TEXT,
+    time_to_respond  REAL,
+    status           TEXT,
+    payload          TEXT,
+    wall_time        REAL
+);
+CREATE INDEX ad_events_run_time ON ad_events (run_id, wall_time);
+CREATE INDEX ad_events_vendor ON ad_events (vendor);
+CREATE INDEX ad_events_auction ON ad_events (auction_id);
+CREATE TABLE parsed (
+    request_row  INTEGER NOT NULL REFERENCES requests(id),
+    parser       TEXT NOT NULL,
+    version      INTEGER NOT NULL,
+    data         TEXT NOT NULL,
+    PRIMARY KEY (request_row, parser)
+);
+"""
+
+MIGRATIONS = [SCHEMA_V1, SCHEMA_V2]  # index i upgrades user_version i -> i + 1
 SCHEMA_VERSION = len(MIGRATIONS)
 
 
@@ -195,7 +244,7 @@ class _Marker:
 
 @dataclass(frozen=True)
 class Item:
-    kind: str  # "request", "frame", "console", "target"
+    kind: str  # "request", "frame", "console", "target", "ad_event"
     run_id: int
     record: Any
 
@@ -308,6 +357,8 @@ class Store:
                         self._insert_console(item.run_id, item.record)
                     elif item.kind == "target":
                         self._insert_target(item.run_id, item.record)
+                    elif item.kind == "ad_event":
+                        self._insert_ad_event(item.run_id, item.record)
                     else:
                         raise ValueError(f"unknown item kind {item.kind!r}")
                 except sqlite3.Error:
@@ -332,9 +383,9 @@ class Store:
                 security, from_disk_cache, from_memory_cache, from_service_worker,
                 from_prefetch_cache, outcome, encoded_data_length, data_length, error_text,
                 canceled, blocked_reason, cors_error, redirect_url, has_post_data,
-                request_body_size, frames_sent, frames_received, frame_bytes
+                request_body_size, frames_sent, frames_received, frame_bytes, ad_context
             ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-                      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+                      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
             (
                 run_id, r.request_id, r.seq, r.hop, r.kind, r.session_id, r.response_session_id,
                 r.frame_id, r.loader_id, r.document_url, r.method, r.url, host, r.resource_type,
@@ -349,6 +400,7 @@ class Store:
                 r.frames_sent if r.kind == "websocket" else None,
                 r.frames_received if r.kind == "websocket" else None,
                 r.frame_bytes if r.kind == "websocket" else None,
+                int(r.ad_context),
             ),
         )  # fmt: skip
         row = int(cur.lastrowid or 0)
@@ -365,16 +417,31 @@ class Store:
                     (row, direction, source, _json(headers), _json(extra)),
                 )
         for body in r.bodies:
-            codec = self.codec if body.data is not None else None
-            data = compress(body.data, self.codec) if body.data is not None else None
+            blob = None
+            if body.to_blob and body.data is not None and body.sha256:
+                blob = self.put_blob(body.sha256, body.data, body.mime_type, r.wall_time)
+            inline = body.data is not None and blob is None
+            codec = self.codec if inline else None
+            data = compress(body.data, self.codec) if inline and body.data is not None else None
             self.db.execute(
                 "INSERT INTO bodies (request_row, direction, mime_type, size, sha256, codec, data,"
-                " truncated, base64, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                " truncated, base64, error, blob_sha256) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     row, body.direction, body.mime_type, body.size, body.sha256, codec, data,
-                    int(body.truncated), int(body.base64), body.error,
+                    int(body.truncated), int(body.base64), body.error, blob,
                 ),
             )  # fmt: skip
+
+    def put_blob(
+        self, sha256: str, data: bytes, mime_type: str | None, seen_at: float | None = None
+    ) -> str:
+        """Store content once by its hash (a creative served 50 times is one row)."""
+        self.db.execute(
+            "INSERT OR IGNORE INTO blobs (sha256, mime_type, size, codec, data, first_seen)"
+            " VALUES (?, ?, ?, ?, ?, ?)",
+            (sha256, mime_type, len(data), self.codec, compress(data, self.codec), seen_at),
+        )
+        return sha256
 
     def _insert_frame(self, run_id: int, f: FrameRecord) -> None:
         self.db.execute(
@@ -415,7 +482,100 @@ class Store:
             ),
         )  # fmt: skip
 
+    def _insert_ad_event(self, run_id: int, e: AdEventRecord) -> None:
+        self.db.execute(
+            "INSERT INTO ad_events (run_id, cdp_session_id, library, library_version, instance, type,"
+            " auction_id, ad_unit, bidder, vendor, cpm, currency, size, media_type, source,"
+            " time_to_respond, status, payload, wall_time)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                run_id, e.session_id, e.library, e.library_version, e.instance, e.type,
+                e.auction_id, e.ad_unit, e.bidder, e.vendor, e.cpm, e.currency, e.size,
+                e.media_type, e.source, e.time_to_respond, e.status, _json(e.payload),
+                e.wall_time,
+            ),
+        )  # fmt: skip
+
+    # -- parser output ------------------------------------------------------------------
+
+    def replace_parsed(self, rows: Iterable[tuple[int, str, int, Any]]) -> int:
+        """(request_row, parser, version, data) rows; an existing row for the same request
+        and parser is replaced. Returns the number written."""
+        count = 0
+        with self.transaction():
+            for request_row, parser, version, data in rows:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO parsed (request_row, parser, version, data)"
+                    " VALUES (?, ?, ?, ?)",
+                    (request_row, parser, version, _json(data)),
+                )
+                count += 1
+        return count
+
+    def clear_parsed(self, session_id: int) -> None:
+        self.db.execute(
+            "DELETE FROM parsed WHERE request_row IN (SELECT q.id FROM requests q"
+            " JOIN runs r ON q.run_id = r.id WHERE r.session_id = ?)",
+            (session_id,),
+        )
+
+    def parsed(self, session_id: int, parser: str | None = None) -> list[dict[str, Any]]:
+        """Parser output for a session, joined to its request's main columns."""
+        where: list[str] = ["r.session_id = ?"]
+        args: list[Any] = [session_id]
+        if parser:
+            where.append("p.parser = ?")
+            args.append(parser)
+        rows = self.db.execute(
+            f"""SELECT p.request_row, p.parser, p.version, p.data, q.vendor, q.category, q.host,
+                   q.url, q.status, q.wall_time, q.duration_ms, q.cdp_session_id, q.ad_context
+                FROM parsed p JOIN requests q ON q.id = p.request_row JOIN runs r ON r.id = q.run_id
+                WHERE {" AND ".join(where)} ORDER BY q.wall_time, q.id""",
+            args,
+        ).fetchall()
+        return [{**dict(row), "data": json.loads(row["data"])} for row in rows]
+
     # -- reads ------------------------------------------------------------------------
+
+    def resolve_session(self, session_id: int | None) -> int | None:
+        """The given session, or the newest one."""
+        return session_id if session_id is not None else self.latest_session_id()
+
+    def ad_events(
+        self,
+        session_id: int,
+        *,
+        library: str | None = None,
+        types: Iterable[str] | None = None,
+        vendor: str | None = None,
+    ) -> list[dict[str, Any]]:
+        where: list[str] = ["r.session_id = ?"]
+        args: list[Any] = [session_id]
+        if library:
+            where.append("e.library = ?")
+            args.append(library)
+        type_list = list(types or ())
+        if type_list:
+            where.append(f"e.type IN ({','.join('?' * len(type_list))})")
+            args.extend(type_list)
+        if vendor:
+            where.append("e.vendor = ?")
+            args.append(vendor)
+        rows = self.db.execute(
+            f"""SELECT e.* FROM ad_events e JOIN runs r ON r.id = e.run_id
+                WHERE {" AND ".join(where)} ORDER BY e.wall_time, e.id""",
+            args,
+        ).fetchall()
+        return [
+            {**dict(row), "payload": json.loads(row["payload"]) if row["payload"] else None}
+            for row in rows
+        ]
+
+    def blob(self, sha256: str) -> dict[str, Any] | None:
+        row = self.db.execute("SELECT * FROM blobs WHERE sha256 = ?", (sha256,)).fetchone()
+        if row is None:
+            return None
+        return {**dict(row), "data": decompress(row["data"], row["codec"])}
 
     def sessions(self, limit: int = 20) -> list[sqlite3.Row]:
         return self.db.execute(
@@ -476,7 +636,8 @@ class Store:
         args.append(limit)
         return self.db.execute(
             f"""SELECT q.*, r.session_id,
-                  (SELECT COUNT(*) FROM bodies b WHERE b.request_row = q.id AND b.data IS NOT NULL) AS bodies
+                  (SELECT COUNT(*) FROM bodies b WHERE b.request_row = q.id
+                    AND (b.data IS NOT NULL OR b.blob_sha256 IS NOT NULL)) AS bodies
                 FROM requests q JOIN runs r ON q.run_id = r.id
                 WHERE {" AND ".join(where)}
                 ORDER BY q.wall_time DESC, q.id DESC LIMIT ?""",
@@ -491,6 +652,9 @@ class Store:
             item = dict(row)
             if row["data"] is not None:
                 item["data"] = decompress(row["data"], row["codec"])
+            elif row["blob_sha256"]:
+                blob = self.blob(row["blob_sha256"])
+                item["data"] = blob["data"] if blob else None
             out.append(item)
         return out
 
