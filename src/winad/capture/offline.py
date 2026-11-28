@@ -23,6 +23,7 @@ async def replay_recording(
     label: str | None = None,
     classifier: Classifier | None = None,
     ad_pages: tuple[str, ...] = (),
+    profile: str = "replay",
 ) -> tuple[int, int, dict[str, Any]]:
     """Run a recording through the capture pipeline into the store. Returns (session, run, stats)."""
     messages = read_recording(path)
@@ -30,7 +31,9 @@ async def replay_recording(
         raise ValueError(f"{path} has no messages")
     writer = StoreWriter(db_path)
     await writer.start()
-    session_id = await writer.call("begin_session", "replay", label or path.name, messages[0].t)
+    session_id = await writer.call(
+        "begin_session", profile, label or f"replay: {path.name}", messages[0].t
+    )
     run_id = await writer.call(
         "begin_run", session_id, started_at=messages[0].t, record_path=str(path)
     )

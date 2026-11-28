@@ -283,11 +283,19 @@ def capture(
 
 def _analyse(db_path: Path, session_id: int) -> dict[str, int]:
     from winad.analysis.run import analyse_session
+    from winad.profiles import load_profile
     from winad.storage.db import Store
 
     store = Store(db_path)
     try:
-        return analyse_session(store, session_id)
+        row = store.db.execute(
+            "SELECT profile FROM sessions WHERE id = ?", (session_id,)
+        ).fetchone()
+        try:
+            ad_pages = load_profile(row["profile"]).ad_pages if row else ()
+        except FileNotFoundError:
+            ad_pages = ()
+        return analyse_session(store, session_id, ad_pages=ad_pages)
     finally:
         store.close()
 
@@ -299,6 +307,7 @@ def _describe_counts(counts: dict[str, int]) -> str:
         "gam_request": "GAM requests",
         "vast": "VAST responses",
         "reclassified": "re-labelled by current rules",
+        "ad_context_marked": "marked as ad page traffic",
     }
     parts = [f"{counts[k]} {label}" for k, label in labels.items() if counts.get(k)]
     return ", ".join(parts) or "nothing to parse"
@@ -397,7 +406,7 @@ def replay(
 
     ad_pages = load_profile(profile).ad_pages
     session_id, run_id, stats = asyncio.run(
-        replay_recording(recording, _db_path(db), label=label, ad_pages=ad_pages)
+        replay_recording(recording, _db_path(db), label=label, ad_pages=ad_pages, profile=profile)
     )
     typer.echo(
         f"Replayed into session {session_id} (run {run_id}): "
@@ -409,6 +418,68 @@ def replay(
     typer.echo(f"Analysed: {_describe_counts(_analyse(_db_path(db), session_id))}")
     if not ok:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def check(
+    target: Annotated[
+        str | None,
+        typer.Argument(
+            help="A vendor or bidder code (ttd, magnite, ...), 'video' or 'ids'; empty for the overview"
+        ),
+    ] = None,
+    session: Annotated[int | None, typer.Option(help="Session id (default: the latest)")] = None,
+    as_json: Annotated[bool, typer.Option("--json", help="Print the result as JSON")] = False,
+    db: DbOption = None,
+) -> None:
+    """Is it working? Vendor activity, flags, the video funnel and user IDs for a session."""
+    import json
+
+    from winad.analysis import checks
+    from winad.cli import checks_view
+    from winad.storage.db import Store
+
+    store = Store(_db_path(db))
+    session_id = store.resolve_session(session)
+    if session_id is None:
+        typer.echo("No sessions yet.")
+        raise typer.Exit(code=1)
+    if not store.parsed(session_id):
+        store.close()
+        _analyse(_db_path(db), session_id)  # sessions captured before analysis ran
+        store = Store(_db_path(db))
+    data = checks.SessionData.load(store, session_id)
+    store.close()
+    console = Console(highlight=False)
+
+    if target is None:
+        result: Any = checks.overview(data)
+        render = checks_view.render_overview
+    elif target.lower() == "video":
+        result, render = checks.video(data), checks_view.render_video
+    elif target.lower() == "ids":
+        result, render = checks.ids(data), checks_view.render_ids
+    else:
+        names = data.classifier.resolve(target)
+        if not names:
+            typer.echo(
+                f"No vendor matches {target!r}. Try part of a name, or a Prebid bidder code."
+            )
+            raise typer.Exit(code=1)
+        if len(names) > 1 and as_json:
+            result = [checks.vendor(data, n) for n in names]
+        elif len(names) > 1:
+            for n in names:
+                checks_view.render_vendor(console, checks.vendor(data, n))
+                console.print()
+            return
+        else:
+            result = checks.vendor(data, names[0])
+        render = checks_view.render_vendor
+    if as_json:
+        typer.echo(json.dumps(result, indent=2, default=str))
+    else:
+        render(console, result)
 
 
 @app.command()

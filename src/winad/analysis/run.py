@@ -43,13 +43,53 @@ def reclassify_session(store: Store, session_id: int, classifier: Classifier) ->
     return len(changed)
 
 
+def mark_ad_context(store: Store, session_id: int, ad_pages: tuple[str, ...]) -> int:
+    """Set requests.ad_context from the stored target tree (the ad page and every target
+    beneath it), for sessions captured before it was recorded live. Only ever sets it."""
+    if not ad_pages:
+        return 0
+    marked = 0
+    for (run_id,) in store.db.execute(
+        "SELECT id FROM runs WHERE session_id = ?", (session_id,)
+    ).fetchall():
+        targets = store.db.execute(
+            "SELECT cdp_session_id, parent_session_id, url FROM targets WHERE run_id = ?", (run_id,)
+        ).fetchall()
+        children: dict[str | None, list[str]] = {}
+        for t in targets:
+            children.setdefault(t["parent_session_id"], []).append(t["cdp_session_id"])
+        tree = [
+            t["cdp_session_id"] for t in targets if any(p in (t["url"] or "") for p in ad_pages)
+        ]
+        seen: set[str] = set()
+        while tree:
+            sid = tree.pop()
+            if sid not in seen:
+                seen.add(sid)
+                tree.extend(children.get(sid, []))
+        likes = " OR ".join(["document_url LIKE ? OR url LIKE ?"] * len(ad_pages))
+        patterns = [f"%{p}%" for p in ad_pages for _ in (0, 1)]
+        in_tree = ",".join("?" * len(seen)) or "NULL"
+        cur = store.db.execute(
+            f"""UPDATE requests SET ad_context = 1 WHERE run_id = ? AND ad_context = 0
+                AND (cdp_session_id IN ({in_tree}) OR {likes})""",
+            (run_id, *seen, *patterns),
+        )
+        marked += cur.rowcount
+    return marked
+
+
 def analyse_session(
-    store: Store, session_id: int, classifier: Classifier | None = None
+    store: Store,
+    session_id: int,
+    classifier: Classifier | None = None,
+    ad_pages: tuple[str, ...] = (),
 ) -> dict[str, int]:
     """Re-classify and parse a session's requests. Returns rows written per parser (and how
     many requests the current rules re-labelled, as "reclassified")."""
     classifier = classifier or Classifier.load_default()
     reclassified = reclassify_session(store, session_id, classifier)
+    ad_context = mark_ad_context(store, session_id, ad_pages)
     rows = store.db.execute(
         """SELECT q.id, q.url, q.method, q.category, q.status, q.mime_type,
                   b.direction, b.codec, b.data
@@ -85,6 +125,8 @@ def analyse_session(
     counts = dict(Counter(parser for _, parser, _, _ in out))
     if reclassified:
         counts["reclassified"] = reclassified
+    if ad_context:
+        counts["ad_context_marked"] = ad_context
     return counts
 
 
