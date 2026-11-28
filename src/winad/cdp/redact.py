@@ -87,7 +87,10 @@ _PLAIN_SHORT = re.compile(r"[A-Za-z0-9_.,:*/ -]{0,12}")
 _LONG_DIGITS = re.compile(r"\d{7,}")
 _URL_IN_TEXT = re.compile(r"(?:https?|wss?|file)://[^\s\"'<>\\)]+")
 _USER_PATH = re.compile(r"([A-Za-z]:(?:\\\\|\\|/)+Users(?:\\\\|\\|/)+)([^\\/\s\"']+)")
-_EMAIL = re.compile(r"[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}")
+# Anchored and bounded: an unanchored [..]+@ rescans long base64 runs from every position.
+_EMAIL = re.compile(
+    r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,24}"
+)
 _IPV4 = re.compile(
     r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])"
 )

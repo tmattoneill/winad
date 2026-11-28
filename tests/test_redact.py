@@ -224,3 +224,13 @@ def test_check_finds_leaks_and_passes_clean_output(r: Redactor) -> None:
         )
     ]
     assert [f.kind for f in check_lines(ip)] == ["public IP"]
+
+
+def test_emails_tokenised_and_long_runs_stay_fast(r: Redactor) -> None:
+    import time
+
+    out = r.text("contact bob.smith+ads@example.co.uk today")
+    assert "bob.smith" not in out and "rdx" in out
+    start = time.perf_counter()
+    r.text("A1b2C3d4" * 20_000)  # a long base64-like run with no @
+    assert time.perf_counter() - start < 1.0
