@@ -1,0 +1,194 @@
+"""Fetch request and response bodies for ad traffic, the moment each request finishes.
+
+Chromium keeps a response body only briefly (and drops it when its target goes away), so the
+fetch is posted synchronously from the tracker's loadingFinished hook, on the session that
+delivered the response. The request record is held until the fetch completes, so it is stored
+with its body. Failures (evicted body, detached target, timeout) are recorded on the body.
+
+Policy (ad-classified requests only):
+- text (JSON, JavaScript, HTML, XML/VAST, playlists): stored, capped at 2 MB
+- images, fonts, ad library scripts (Prebid, GPT): size, MIME and SHA-256 only
+- media, or anything over the cap on the wire: not fetched; size and MIME only
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import binascii
+import hashlib
+import logging
+from collections import Counter, deque
+from typing import Any
+
+from winad.capture.network import NetworkTracker
+from winad.capture.records import BodyRecord, RequestRecord
+from winad.cdp.connection import CdpError
+from winad.cdp.sessions import Connection
+
+log = logging.getLogger(__name__)
+
+STORE, HASH, SKIP = "store", "hash", "skip"
+DEFAULT_CAP = 2 * 1024 * 1024
+
+_TEXT_TYPES = (
+    "application/json",
+    "application/javascript",
+    "application/x-javascript",
+    "application/ecmascript",
+    "application/xml",
+    "application/x-www-form-urlencoded",
+    "application/vnd.apple.mpegurl",
+    "application/x-mpegurl",
+    "application/dash+xml",
+)
+_FONT_TYPES = ("application/font", "application/x-font", "application/vnd.ms-fontobject")
+
+
+def body_policy(
+    mime_type: str | None, category: str | None, encoded_size: int | None, cap: int = DEFAULT_CAP
+) -> str:
+    mime = (mime_type or "").split(";", 1)[0].strip().lower()
+    if mime.startswith(("video/", "audio/")) or (encoded_size or 0) > cap:
+        return SKIP
+    if mime.startswith(("image/", "font/")) or mime.startswith(_FONT_TYPES):
+        return HASH
+    is_text = mime.startswith("text/") or mime in _TEXT_TYPES or mime.endswith(("+json", "+xml"))
+    if category == "ad_library" and "javascript" in mime:
+        return HASH  # Prebid, GPT and the like: large, public, identified by hash
+    return STORE if is_text else HASH
+
+
+class BodyCollector:
+    def __init__(
+        self,
+        conn: Connection,
+        tracker: NetworkTracker,
+        *,
+        cap: int = DEFAULT_CAP,
+        max_concurrent: int = 16,
+        timeout: float = 10.0,
+    ):
+        self.conn = conn
+        self.tracker = tracker
+        self.cap = cap
+        self.max_concurrent = max_concurrent
+        self.timeout = timeout
+        self.counters: Counter[str] = Counter()
+        self._queue: deque[tuple[str, RequestRecord]] = deque()
+        self._in_flight = 0
+        self._tasks: set[asyncio.Task[Any]] = set()
+
+    def register(self) -> None:
+        self.tracker.finished_hooks.append(self.on_finished)
+        self.tracker.failed_hooks.append(self.on_failed)
+
+    # -- hooks (synchronous, from the tracker) ----------------------------------------
+
+    def on_finished(self, record: RequestRecord) -> None:
+        if record.kind != "http" or not record.is_ad:
+            return
+        self._request_body(record)
+        if (
+            record.status in (204, 304)
+            or record.encoded_data_length == 0
+            and record.data_length == 0
+        ):
+            return
+        policy = body_policy(
+            record.mime_type, record.category, record.encoded_data_length, self.cap
+        )
+        if policy == SKIP:
+            self.counters["response_skipped"] += 1
+            record.bodies.append(
+                BodyRecord(
+                    "response", record.mime_type, record.encoded_data_length or 0, None, None
+                )
+            )
+            return
+        self._enqueue("response", record)
+
+    def on_failed(self, record: RequestRecord) -> None:
+        if record.kind == "http" and record.is_ad:
+            self._request_body(record)
+
+    def _request_body(self, record: RequestRecord) -> None:
+        if record.post_data is not None:
+            record.bodies.append(
+                self._make("request", None, record.post_data.encode("utf-8"), False, STORE)
+            )
+            self.counters["request_inline"] += 1
+        elif record.has_post_data:
+            self._enqueue("request", record)
+
+    # -- fetching ---------------------------------------------------------------------
+
+    def _enqueue(self, direction: str, record: RequestRecord) -> None:
+        self.tracker.hold(record)
+        self._queue.append((direction, record))
+        self._pump()
+
+    def _pump(self) -> None:
+        while self._queue and self._in_flight < self.max_concurrent:
+            direction, record = self._queue.popleft()
+            self._in_flight += 1
+            task = asyncio.ensure_future(self._fetch(direction, record))
+            self._tasks.add(task)
+            task.add_done_callback(self._tasks.discard)
+
+    async def _fetch(self, direction: str, record: RequestRecord) -> None:
+        if direction == "response":
+            method, key, session = "Network.getResponseBody", "body", record.response_session_id
+        else:
+            method, key, session = "Network.getRequestPostData", "postData", record.session_id
+        try:
+            result = await asyncio.wait_for(
+                self.conn.post(method, {"requestId": record.request_id}, session), self.timeout
+            )
+            if key not in result:
+                raise CdpError(method, {"message": "no body in reply"})
+            encoded = bool(result.get("base64Encoded"))
+            raw = result[key]
+            data = base64.b64decode(raw) if encoded else raw.encode("utf-8")
+            mime = record.mime_type if direction == "response" else None
+            # Same decision as before the fetch (size on the wire); a text body that is
+            # larger once decoded is stored truncated, not dropped.
+            policy = (
+                body_policy(mime, record.category, record.encoded_data_length, self.cap)
+                if direction == "response"
+                else STORE
+            )
+            record.bodies.append(self._make(direction, mime, data, encoded, policy))
+            self.counters[f"{direction}_{policy}"] += 1
+        except (CdpError, ConnectionError, TimeoutError, binascii.Error) as exc:
+            message = getattr(exc, "message", None) or str(exc) or type(exc).__name__
+            if isinstance(exc, TimeoutError):
+                message = f"timed out after {self.timeout:.0f}s"
+            record.bodies.append(
+                BodyRecord(direction, record.mime_type, 0, None, None, error=message)
+            )
+            self.counters[f"{direction}_error"] += 1
+        finally:
+            self._in_flight -= 1
+            self.tracker.release(record)
+            self._pump()
+
+    def _make(
+        self, direction: str, mime: str | None, data: bytes, encoded: bool, policy: str
+    ) -> BodyRecord:
+        digest = hashlib.sha256(data).hexdigest()
+        if policy != STORE:
+            return BodyRecord(direction, mime, len(data), digest, None, base64=encoded)
+        truncated = len(data) > self.cap
+        return BodyRecord(direction, mime, len(data), digest, data[: self.cap], truncated, encoded)
+
+    async def drain(self, timeout: float = 5.0) -> None:
+        """Wait for in-flight fetches (call before closing the tracker at session end)."""
+        deadline = asyncio.get_running_loop().time() + timeout
+        while (self._tasks or self._queue) and asyncio.get_running_loop().time() < deadline:
+            if self._tasks:
+                await asyncio.wait(
+                    set(self._tasks), timeout=max(0.0, deadline - asyncio.get_running_loop().time())
+                )
+            else:
+                await asyncio.sleep(0)

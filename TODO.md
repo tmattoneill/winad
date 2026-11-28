@@ -12,10 +12,10 @@ into their `project/phase-*.md` doc.
 - [x] First fixture committed after review (`tests/fixtures/medal-startup-45s.redacted.jsonl.gz`)
 - [x] Network request tracker: redirect hops, ExtraInfo pairing (both orders), timings, failures (`winad/capture/network.py`)
 - [x] WebSocket tracking: one record per socket; frames stored for classified hosts
-- [ ] Body capture policy with caps; request bodies via `postData` / `getRequestPostData`
+- [x] Body capture policy with caps; request bodies via `postData` / `getRequestPostData` (`winad/capture/bodies.py`)
 - [ ] Console, exception and log records
 - [ ] SQLite store: schema v1, WAL, single writer task, migrations
-- [ ] Body compression (zstd on 3.14, zlib fallback)
+- [x] Body compression (zstd on 3.14, zlib fallback) (`winad/storage/codec.py`)
 - [ ] Capture session orchestration with reconnect on app exit or update
 - [ ] CLI: `winad capture`, `winad sessions`, `winad requests`
 - [ ] Replay tests over redacted fixtures

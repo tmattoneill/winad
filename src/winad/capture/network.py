@@ -99,7 +99,8 @@ class NetworkTracker(TargetListener):
         self.frame_sinks: list[FrameSink] = []
         # Called synchronously when a request finishes, before it is emitted, so the body
         # collector can post getResponseBody while the body is still in the browser.
-        self.on_finished: list[RecordSink] = []
+        self.finished_hooks: list[RecordSink] = []
+        self.failed_hooks: list[RecordSink] = []  # same, for failed requests (request bodies)
         self.counters: Counter[str] = Counter()
         self.non_web: Counter[str] = Counter()  # file:, data:, blob: requests by scheme
 
@@ -180,6 +181,8 @@ class NetworkTracker(TargetListener):
 
     def target_detached(self, state: TargetState) -> None:
         for entry in [e for e in self._open.values() if e.last_session == state.session_id]:
+            if entry.terminal and entry.holds > 0:
+                continue  # its body fetch fails now and releases it, error recorded
             self._close_incomplete(entry, f"{state.type} target detached")
 
     # -- request events ---------------------------------------------------------------
@@ -311,11 +314,11 @@ class NetworkTracker(TargetListener):
         record.response_session_id = session_id
         entry.terminal = True
         entry.last_session = session_id
-        for callback in self.on_finished:
+        for callback in self.finished_hooks:
             try:
                 callback(record)
             except Exception:
-                log.exception("on_finished callback failed")
+                log.exception("finished hook failed")
         self._try_emit(entry)
 
     def on_failed(self, p: dict[str, Any], session_id: str | None) -> None:
@@ -339,6 +342,11 @@ class NetworkTracker(TargetListener):
         if record.resource_type is None:
             record.resource_type = p.get("type")
         entry.terminal = True
+        for callback in self.failed_hooks:
+            try:
+                callback(record)
+            except Exception:
+                log.exception("failed hook failed")
         self._try_emit(entry)
 
     # -- WebSockets -------------------------------------------------------------------

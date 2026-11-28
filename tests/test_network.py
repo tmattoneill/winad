@@ -297,7 +297,7 @@ def test_holds_delay_emission() -> None:
         h.tracker.hold(record)
         held.append(record)
 
-    h.tracker.on_finished.append(hold)
+    h.tracker.finished_hooks.append(hold)
     h.request("1")
     h.response("1", extra_info=False)
     h.finish("1")

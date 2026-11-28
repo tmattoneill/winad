@@ -22,6 +22,7 @@ class FakeConn:
         results: dict[str, Any] | None = None,
         failing: set[str] | None = None,
         held: set[str] | None = None,
+        respond: Any = None,
     ):
         self.closed = asyncio.Event()
         self.sent: list[tuple[str, dict, str | None]] = []
@@ -30,6 +31,9 @@ class FakeConn:
         self.failing = failing or set()
         self.held = held or set()
         self.futures: list[asyncio.Future] = []
+        # Optional callable(method, params, session_id) -> result dict, Exception, or None
+        # (None falls through to results/failing/held).
+        self.respond = respond
 
     def on(self, method, handler):
         self.handlers.setdefault(method, []).append(handler)
@@ -40,7 +44,12 @@ class FakeConn:
         self.sent.append((method, params or {}, session_id))
         future: asyncio.Future = asyncio.get_running_loop().create_future()
         self.futures.append(future)
-        if method in self.held:
+        answer = self.respond(method, params or {}, session_id) if self.respond else None
+        if isinstance(answer, Exception):
+            future.set_exception(answer)
+        elif answer is not None:
+            future.set_result(answer)
+        elif method in self.held:
             pass
         elif method in self.failing:
             future.set_exception(CdpError(method, {"code": -32601, "message": "not found"}))
