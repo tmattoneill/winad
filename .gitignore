@@ -18,3 +18,4 @@ tests/fixtures/*.zip
 .vscode/
 Thumbs.db
 .DS_Store
+.devctx/
