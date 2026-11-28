@@ -1,0 +1,20 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Recorded CDP sessions can be large and hold cookies/IDs.
+# Commit only small, curated fixtures by force-adding them.
+tests/fixtures/*.jsonl
+tests/fixtures/*.zip
+
+# Editors / OS
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store

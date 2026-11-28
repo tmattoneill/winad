@@ -1,0 +1,190 @@
+"""Find, close and launch the target app with Chromium's remote debugging port turned on."""
+
+from __future__ import annotations
+
+import asyncio
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import time
+import urllib.error
+import urllib.request
+from collections.abc import Callable, Iterable
+from glob import glob
+from pathlib import Path
+from typing import Any
+
+from winad.profiles import Profile, expand_win_vars
+
+_VERSION_NUMBERS = re.compile(r"\d+")
+
+
+class LaunchError(RuntimeError):
+    """The app could not be found, launched, or did not open its DevTools port."""
+
+
+def _version_key(folder: Path) -> tuple[int, ...]:
+    """'app-1.10.2' -> (1, 10, 2), so 1.10 sorts after 1.9 (plain string sorting gets this wrong)."""
+    return tuple(int(n) for n in _VERSION_NUMBERS.findall(folder.name)) or (0,)
+
+
+def resolve_exe(profile: Profile, env: dict[str, str] | None = None) -> Path:
+    """Locate the real app executable (not the Update.exe stub) for a profile."""
+    spec = profile.exe
+    if spec.path:
+        explicit = Path(expand_win_vars(spec.path, env))
+        if explicit.is_file():
+            return explicit
+        raise LaunchError(f"exe.path in the {profile.name} profile does not exist: {explicit}")
+
+    root = Path(expand_win_vars(spec.root, env))
+    if not root.is_dir():
+        raise LaunchError(
+            f"{profile.display_name} folder not found: {root}\n"
+            f"Check where it is installed and set exe.root or exe.path in the profile."
+        )
+
+    versioned = [Path(p) for p in glob(str(root / spec.version_dirs)) if Path(p).is_dir()]
+    for folder in sorted(versioned, key=_version_key, reverse=True):
+        exe = folder / spec.name
+        if exe.is_file():
+            return exe
+
+    direct = root / spec.name
+    if direct.is_file():
+        return direct
+
+    raise LaunchError(
+        f"Could not find {spec.name} in {root} or its {spec.version_dirs} folders.\n"
+        f"Set exe.path in the {profile.name} profile to the full path."
+    )
+
+
+def find_processes(
+    patterns: Iterable[str],
+    process_iter: Callable[..., Iterable[Any]] | None = None,
+) -> list[Any]:
+    """Return running processes whose name matches any glob pattern (case-insensitive)."""
+    if process_iter is None:
+        import psutil
+
+        process_iter = psutil.process_iter
+    lowered = [p.lower() for p in patterns]
+    own_pid = os.getpid()
+    found = []
+    for proc in process_iter(["pid", "name"]):
+        name = (proc.info.get("name") or "").lower()
+        if proc.info.get("pid") == own_pid or not name:
+            continue
+        if any(fnmatch.fnmatch(name, pat) for pat in lowered):
+            found.append(proc)
+    return found
+
+
+def close_processes(
+    patterns: Iterable[str],
+    timeout: float = 8.0,
+    process_iter: Callable[..., Iterable[Any]] | None = None,
+    wait_procs: Callable[..., tuple[list[Any], list[Any]]] | None = None,
+) -> list[tuple[int, str]]:
+    """Ask matching processes to exit, force-kill any still running after `timeout`.
+
+    Returns (pid, name) for every process that was asked to close.
+    """
+    if wait_procs is None:
+        import psutil
+
+        wait_procs = psutil.wait_procs
+    procs = find_processes(patterns, process_iter)
+    closed = [(p.info["pid"], p.info["name"]) for p in procs]
+    if not procs:
+        return closed
+
+    for proc in procs:
+        _ignore_gone(proc.terminate)
+    _, alive = wait_procs(procs, timeout=timeout)
+    for proc in alive:
+        _ignore_gone(proc.kill)
+    if alive:
+        wait_procs(alive, timeout=3)
+    return closed
+
+
+def _ignore_gone(action: Callable[[], Any]) -> None:
+    """Run a psutil action, ignoring processes that already exited or we can't touch."""
+    try:
+        action()
+    except Exception as exc:  # psutil.NoSuchProcess / AccessDenied, without importing psutil here
+        if type(exc).__name__ not in ("NoSuchProcess", "AccessDenied", "ZombieProcess"):
+            raise
+
+
+def launch(exe: Path, port: int, extra_args: Iterable[str] = ()) -> subprocess.Popen:
+    """Start the app with the debugging port, detached so closing our terminal leaves it running."""
+    args = [str(exe), f"--remote-debugging-port={port}", *extra_args]
+    # Windows-only flags (0 elsewhere): no console window, and Ctrl+C in our terminal
+    # isn't forwarded to the app.
+    flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
+        subprocess, "CREATE_NEW_PROCESS_GROUP", 0
+    )
+    try:
+        return subprocess.Popen(
+            args,
+            cwd=str(exe.parent),
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            creationflags=flags,
+            close_fds=True,
+        )
+    except OSError as exc:
+        raise LaunchError(f"Could not start {exe}: {exc}") from exc
+
+
+# Talk to 127.0.0.1 directly: never route DevTools traffic through a system or env proxy.
+_NO_PROXY_OPENER = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+
+
+def devtools_version(port: int, timeout: float = 1.0) -> dict[str, Any]:
+    """GET /json/version from the DevTools HTTP endpoint."""
+    url = f"http://127.0.0.1:{port}/json/version"
+    with _NO_PROXY_OPENER.open(url, timeout=timeout) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+async def wait_for_devtools(
+    port: int,
+    timeout: float = 60.0,
+    proc: subprocess.Popen | None = None,
+    fetch: Callable[[int], dict[str, Any]] = devtools_version,
+) -> dict[str, Any]:
+    """Poll until the DevTools endpoint answers; return its /json/version info.
+
+    Async with short polls so Ctrl+C stops it promptly. If the process we launched exits
+    before the port opens, that usually means another copy was still running (the
+    single-instance lock took our launch) or we started a stub.
+    """
+    deadline = time.monotonic() + timeout
+    last_error: Exception | None = None
+    exited_note = ""
+    while time.monotonic() < deadline:
+        try:
+            info = await asyncio.to_thread(fetch, port)
+            if "webSocketDebuggerUrl" in info:
+                return info
+        except (urllib.error.URLError, ConnectionError, TimeoutError, ValueError) as exc:
+            last_error = exc
+        if proc is not None and not exited_note and proc.poll() is not None:
+            # Keep waiting a little: some apps relaunch themselves. But remember it for the error.
+            exited_note = (
+                f"\nThe launched process exited early (code {proc.returncode}). Usually another "
+                "copy was still running (check the system tray), or the exe is a launcher stub."
+            )
+        await asyncio.sleep(0.5)
+    raise LaunchError(
+        f"DevTools did not open on port {port} within {timeout:.0f}s "
+        f"(last error: {last_error}).{exited_note}\n"
+        "If the app is running, it may be ignoring --remote-debugging-port."
+    )

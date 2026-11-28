@@ -1,0 +1,27 @@
+# App profile for Medal (medal.tv desktop client).
+# Paths are best guesses for a Squirrel-installed Electron app; the Phase 0 probe confirms them.
+# To override without editing the package, copy this file to
+#   %LOCALAPPDATA%\WinAd\profiles\medal.yaml
+# and change it there.
+
+name: medal
+display_name: Medal
+
+exe:
+  # Folder that holds Update.exe and the versioned app-x.y.z folders.
+  root: "%LOCALAPPDATA%\\Medal"
+  # Executable name inside the newest app-x.y.z folder (or directly in root).
+  name: Medal.exe
+  # Glob for the versioned folders; the highest version wins.
+  version_dirs: "app-*"
+  # Set this to a full path to skip discovery entirely.
+  # path: "C:\\Users\\you\\AppData\\Local\\Medal\\app-4.0.0\\Medal.exe"
+
+# Every process to close before relaunching, so Electron's single-instance lock
+# doesn't hand our launch (and its debug flag) to an already-running copy.
+# Case-insensitive glob patterns on the process name.
+close_first:
+  - "Medal*.exe"
+
+# Extra arguments added to every launch. WinAd adds --remote-debugging-port itself.
+launch_args: []

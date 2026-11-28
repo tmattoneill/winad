@@ -1,0 +1,89 @@
+"""App profiles: how to find, close and launch a target Electron app."""
+
+from __future__ import annotations
+
+import os
+import re
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import yaml
+
+from winad.paths import data_dir, read_packaged_text
+
+_WIN_VAR = re.compile(r"%([^%]+)%")
+
+
+def expand_win_vars(value: str, env: dict[str, str] | None = None) -> str:
+    """Expand Windows-style %VAR% references (and ~), on any OS.
+
+    os.path.expandvars only understands %VAR% on Windows, which makes it untestable elsewhere.
+    Unknown variables are left as they are, so the error message shows what was missing.
+    """
+    env = dict(os.environ) if env is None else env
+    lowered = {k.lower(): v for k, v in env.items()}
+
+    def repl(match: re.Match[str]) -> str:
+        return lowered.get(match.group(1).lower(), match.group(0))
+
+    return os.path.expanduser(_WIN_VAR.sub(repl, value))
+
+
+@dataclass(frozen=True)
+class ExeSpec:
+    root: str = ""
+    name: str = ""
+    version_dirs: str = "app-*"
+    path: str | None = None
+
+
+@dataclass(frozen=True)
+class Profile:
+    name: str
+    display_name: str
+    exe: ExeSpec
+    close_first: tuple[str, ...] = ()
+    launch_args: tuple[str, ...] = field(default_factory=tuple)
+
+    @classmethod
+    def from_dict(cls, raw: dict) -> Profile:
+        exe_raw = raw.get("exe") or {}
+        return cls(
+            name=str(raw["name"]),
+            display_name=str(raw.get("display_name") or raw["name"]),
+            exe=ExeSpec(
+                root=str(exe_raw.get("root", "")),
+                name=str(exe_raw.get("name", "")),
+                version_dirs=str(exe_raw.get("version_dirs", "app-*")),
+                path=exe_raw.get("path"),
+            ),
+            close_first=tuple(raw.get("close_first") or ()),
+            launch_args=tuple(str(a) for a in (raw.get("launch_args") or ())),
+        )
+
+
+def load_profile(name_or_path: str) -> Profile:
+    """Load a profile by name or by path to a .yaml file.
+
+    Lookup order for a name: the user's override folder (%LOCALAPPDATA%\\WinAd\\profiles),
+    then the profiles shipped with WinAd.
+    """
+    candidate = Path(name_or_path)
+    if candidate.suffix.lower() in (".yaml", ".yml"):
+        if not candidate.is_file():
+            raise FileNotFoundError(f"Profile file not found: {candidate}")
+        text = candidate.read_text(encoding="utf-8")
+    else:
+        override = data_dir() / "profiles" / f"{name_or_path}.yaml"
+        if override.is_file():
+            text = override.read_text(encoding="utf-8")
+        else:
+            try:
+                text = read_packaged_text("config", "profiles", f"{name_or_path}.yaml")
+            except FileNotFoundError:
+                raise FileNotFoundError(
+                    f"No profile named {name_or_path!r}. Looked in {override.parent} "
+                    "and in WinAd's built-in profiles."
+                ) from None
+    raw = yaml.safe_load(text) or {}
+    return Profile.from_dict(raw)

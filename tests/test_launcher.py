@@ -1,0 +1,156 @@
+from pathlib import Path
+
+import pytest
+
+from winad.launcher import LaunchError, close_processes, find_processes, resolve_exe
+from winad.profiles import ExeSpec, Profile
+
+
+def make_profile(root: Path, **exe_overrides) -> Profile:
+    spec = {"root": str(root), "name": "Medal.exe", "version_dirs": "app-*", **exe_overrides}
+    return Profile(
+        name="medal", display_name="Medal", exe=ExeSpec(**spec), close_first=("medal*.exe",)
+    )
+
+
+def touch(path: Path) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"")
+    return path
+
+
+def test_picks_highest_version_numerically(tmp_path: Path) -> None:
+    touch(tmp_path / "app-1.9.5" / "Medal.exe")
+    newest = touch(tmp_path / "app-1.10.0" / "Medal.exe")
+    touch(tmp_path / "Update.exe")
+    assert resolve_exe(make_profile(tmp_path)) == newest
+
+
+def test_skips_version_folder_without_exe(tmp_path: Path) -> None:
+    (tmp_path / "app-2.0.0").mkdir()  # half-installed update
+    good = touch(tmp_path / "app-1.0.0" / "Medal.exe")
+    assert resolve_exe(make_profile(tmp_path)) == good
+
+
+def test_falls_back_to_exe_in_root(tmp_path: Path) -> None:
+    exe = touch(tmp_path / "Medal.exe")
+    assert resolve_exe(make_profile(tmp_path)) == exe
+
+
+def test_explicit_path_wins(tmp_path: Path) -> None:
+    touch(tmp_path / "app-9.0.0" / "Medal.exe")
+    explicit = touch(tmp_path / "custom" / "Medal.exe")
+    assert resolve_exe(make_profile(tmp_path, path=str(explicit))) == explicit
+
+
+def test_windows_variables_in_root(tmp_path: Path) -> None:
+    exe = touch(tmp_path / "Medal" / "app-1.0.0" / "Medal.exe")
+    profile = make_profile(Path("%LOCALAPPDATA%") / "Medal")
+    assert resolve_exe(profile, env={"LOCALAPPDATA": str(tmp_path)}) == exe
+
+
+def test_missing_root_explains_itself(tmp_path: Path) -> None:
+    with pytest.raises(LaunchError, match="folder not found"):
+        resolve_exe(make_profile(tmp_path / "nope"))
+
+
+def test_missing_exe_explains_itself(tmp_path: Path) -> None:
+    (tmp_path / "app-1.0.0").mkdir()
+    with pytest.raises(LaunchError, match="Could not find Medal.exe"):
+        resolve_exe(make_profile(tmp_path))
+
+
+class FakeProc:
+    def __init__(self, pid: int, name: str, stubborn: bool = False):
+        self.info = {"pid": pid, "name": name}
+        self.stubborn = stubborn
+        self.terminated = False
+        self.killed = False
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+def fake_iter(procs):
+    return lambda attrs: iter(procs)
+
+
+def test_find_processes_matches_globs_case_insensitively() -> None:
+    procs = [FakeProc(1, "Medal.exe"), FakeProc(2, "MedalEncoder.exe"), FakeProc(3, "steam.exe")]
+    found = find_processes(["medal*.exe"], fake_iter(procs))
+    assert [p.info["pid"] for p in found] == [1, 2]
+
+
+def test_close_terminates_then_kills_stragglers() -> None:
+    polite = FakeProc(1, "Medal.exe")
+    stubborn = FakeProc(2, "MedalHelper.exe", stubborn=True)
+    calls = []
+
+    def wait_procs(procs, timeout):
+        calls.append(timeout)
+        alive = [p for p in procs if p.stubborn and not p.killed]
+        gone = [p for p in procs if p not in alive]
+        return gone, alive
+
+    closed = close_processes(["medal*.exe"], 5.0, fake_iter([polite, stubborn]), wait_procs)
+    assert closed == [(1, "Medal.exe"), (2, "MedalHelper.exe")]
+    assert polite.terminated and not polite.killed
+    assert stubborn.terminated and stubborn.killed
+    assert calls == [5.0, 3]
+
+
+def test_close_with_nothing_running() -> None:
+    assert (
+        close_processes(
+            ["medal*.exe"],
+            5.0,
+            fake_iter([FakeProc(3, "steam.exe")]),
+            lambda procs, timeout: ([], []),
+        )
+        == []
+    )
+
+
+def test_wait_for_devtools_returns_once_port_answers() -> None:
+    import asyncio
+    import urllib.error
+
+    from winad.launcher import wait_for_devtools
+
+    answers = iter(
+        [
+            urllib.error.URLError("refused"),
+            {"Browser": "Chrome/130", "webSocketDebuggerUrl": "ws://x"},
+        ]
+    )
+
+    def fetch(port):
+        item = next(answers)
+        if isinstance(item, Exception):
+            raise item
+        return item
+
+    info = asyncio.run(wait_for_devtools(9222, timeout=5, fetch=fetch))
+    assert info["webSocketDebuggerUrl"] == "ws://x"
+
+
+def test_wait_for_devtools_times_out_with_explanation() -> None:
+    import asyncio
+    import urllib.error
+
+    from winad.launcher import wait_for_devtools
+
+    class ExitedProc:
+        returncode = 0
+
+        def poll(self):
+            return 0
+
+    def fetch(port):
+        raise urllib.error.URLError("refused")
+
+    with pytest.raises(LaunchError, match="exited early"):
+        asyncio.run(wait_for_devtools(9222, timeout=0.6, proc=ExitedProc(), fetch=fetch))  # type: ignore[arg-type]
