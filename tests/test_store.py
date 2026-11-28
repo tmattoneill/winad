@@ -1,4 +1,5 @@
 import asyncio
+import json
 import sqlite3
 import time
 from collections.abc import Iterator
@@ -214,4 +215,41 @@ def test_replay_into_store_verifies_against_the_recording(tmp_path: Path) -> Non
         == stats["targets"]
     )
     assert store.db.execute("SELECT COUNT(*) FROM console").fetchone()[0] == stats["console"]
+    store.close()
+
+
+def test_replay_verifies_with_a_reused_request_id(tmp_path: Path) -> None:
+    """The tracker stores a reused requestId as two requests; run_counts must agree."""
+
+    def line(t: float, method: str, params: dict, session: str | None = None) -> str:
+        msg: dict[str, Any] = {"method": method, "params": params}
+        if session:
+            msg["sessionId"] = session
+        return json.dumps({"t": t, "dir": "in", "msg": msg})
+
+    def attach(t: float, session: str) -> str:
+        info = {"sessionId": session, "targetInfo": {"targetId": "T" + session, "type": "iframe"}}
+        return line(t, "Target.attachedToTarget", {**info, "waitingForDebugger": False})
+
+    def rws(t: float, url: str, session: str) -> str:
+        params = {"requestId": "7.2", "request": {"url": url, "method": "GET"}, "timestamp": t}
+        return line(t, "Network.requestWillBeSent", params, session)
+
+    recording = tmp_path / "cdp.jsonl"
+    finished = {"requestId": "7.2", "encodedDataLength": 10}
+    lines = [
+        attach(1.0, "A"),
+        rws(2.0, "https://a.example/x", "A"),
+        line(2.1, "Network.loadingFinished", {**finished, "timestamp": 2.1}, "A"),
+        attach(900.0, "B"),
+        rws(901.0, "https://b.example/sync", "B"),
+        line(901.2, "Network.loadingFinished", {**finished, "timestamp": 901.2}, "B"),
+    ]
+    recording.write_text("".join(f"{x}\n" for x in lines))
+    db = tmp_path / "w.db"
+    _, run_id, _ = asyncio.run(replay_recording(recording, db))
+    store = Store(db)
+    checks = {c.name: c for c in verify_run(store, run_id, recording)}
+    assert [n for n, c in checks.items() if not c.ok] == []
+    assert checks["requests"].actual == 2 and checks["finished"].actual == 2
     store.close()

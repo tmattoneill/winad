@@ -9,8 +9,8 @@ It works by launching the app with Chromium's `--remote-debugging-port` and list
 Chrome DevTools Protocol, the same channel Chrome's DevTools uses. No changes to the app itself.
 
 **Status:** Phase 0 (the probe) is done: WinAd sees Medal's full ad stack, including Prebid's
-internals ([results](project/phase-0-probe.md)). Phase 1, full capture into SQLite, is built
-and being soak-tested ([spec](project/phase-1-capture-core.md)): `capture` is the main command;
+internals ([results](project/phase-0-probe.md)). Phase 1, full capture into SQLite, is done
+and passed a 2-hour soak ([results](project/phase-1-capture-core.md)): `capture` is the main command;
 `probe` is the quick "can WinAd see the ads?" check.
 
 ## Setup (Windows 11)

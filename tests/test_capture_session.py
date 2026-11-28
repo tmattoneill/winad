@@ -4,7 +4,9 @@ from typing import Any
 
 from fakes import FakeConn, attach_event
 
+from winad.capture.pipeline import Pipeline
 from winad.capture.session import APP_EXITED, DURATION, HEARTBEAT_FAILED, CaptureSession
+from winad.core.classifier import Classifier
 from winad.profiles import ExeSpec, Profile
 from winad.storage.db import Store
 
@@ -171,3 +173,30 @@ def test_health_samples_recorded(tmp_path: Path) -> None:
     assert {"rss_mb", "queue", "dropped", "open_requests", "live_targets", "records"} <= samples[
         0
     ].keys()
+
+
+def test_recording_stops_before_open_requests_are_closed() -> None:
+    """Anything recorded after close_all would be in the recording but not the store, and
+    `winad verify` would report it (seen once: a request arriving as the socket closed)."""
+    open_at_stop: list[int] = []
+
+    async def scenario() -> None:
+        conn = FakeConn()
+        pipeline = Pipeline(
+            conn,
+            Classifier.load_default(),
+            None,
+            1,
+            on_close=lambda: open_at_stop.append(pipeline.tracker.open_count),
+        )
+        conn.emit("Target.attachedToTarget", attach_event(session="S1", type_="page"))
+        conn.emit(
+            "Network.requestWillBeSent",
+            {"requestId": "1", "request": {"url": GAM, "method": "GET"}, "timestamp": 1.0},
+            "S1",
+        )
+        await pipeline.finish("test", connected=False)
+        assert pipeline.tracker.open_count == 0
+
+    asyncio.run(scenario())
+    assert open_at_stop == [1]

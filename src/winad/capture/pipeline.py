@@ -38,8 +38,12 @@ class Pipeline(TargetListener):
         clock: Callable[[], float] = time.time,
         out: Output | None = None,
         verbose: bool = False,
+        on_close: Callable[[], None] | None = None,
     ):
         self.writer = writer
+        # Called just before open requests are closed at run end. The capture session stops
+        # the raw recording here, so the recording holds exactly what the pipeline saw.
+        self.on_close = on_close
         self.run_id = run_id
         self.sessions = SessionManager(conn, clock=clock)
         self.tracker = NetworkTracker(conn, classifier, clock=clock)
@@ -72,6 +76,8 @@ class Pipeline(TargetListener):
         """Close out the run: wait briefly for body fetches, close open requests, write targets."""
         if connected:
             await self.bodies.drain(timeout=2.0)
+        if self.on_close is not None:
+            self.on_close()
         self.tracker.close_all(reason)
         for state in self.sessions.live():
             self._submit("target", state)  # still attached when the run ended

@@ -14,15 +14,53 @@ Phase 3); this phase gets every request, response, body and console event captur
 
 ## Status (28 Nov 2026)
 
-M0–M6 built and pushed; M7 (2-hour soak) is the remaining acceptance step.
+**Done.** M0–M7 built, soak-tested and pushed. The one criterion not yet seen live is a real
+Medal auto-update mid-session (crash and tray quit both relaunch correctly).
 
 | Done-when criterion | Status |
 | --- | --- |
-| 2-hour session without crashes, no missed first requests | **Pending soak.** 6-minute live run: 0 late attaches, 0 dropped records |
-| Request counts match the raw recording | **Met.** `winad verify` / `winad replay`: every count matches on all four Phase 0 recordings and both runs of the live test |
-| Redirect chain, raw headers, timings, outcome; ad bodies | **Met.** All 42 Prebid Server requests in the live run stored request and response bodies; 4 of ~690 ad body fetches failed (target detached, timeout) and are recorded as errors |
-| Restart/update detected, capture resumes | **Met** for a crash (Medal force-killed at 2 min: new run, ad page back within ~5 s). A real auto-update not yet observed |
-| Replay tests pass without Medal | **Met.** 172 tests, ~5 s |
+| 2-hour session without crashes, no missed first requests | **Met.** 2-hour soak: no crash, 0 late attaches across 812 targets, 0 dropped / 0 failed of 26,398 records |
+| Request counts match the raw recording | **Met.** Soak run 2 (17,703 requests) matches on every check; run 1 is one request short, a request that arrived as the socket closed (fixed, see below). All four Phase 0 recordings and the live test match exactly |
+| Redirect chain, raw headers, timings, outcome; ad bodies | **Met.** Soak run 2: 21 of ~10,600 ad body fetches failed (target detached, timeout), recorded as errors |
+| Restart/update detected, capture resumes | **Met** for a crash and a tray quit (new run, Medal relaunched within ~5 s). A real auto-update not yet observed |
+| Replay tests pass without Medal | **Met.** 175 tests, ~6 s |
+
+### Soak test results (M7)
+
+`winad capture medal --record --duration 7200 --label soak-2h`, 28 Nov 14:04–16:04, Medal
+2648.669.1 (Chrome 152 / Electron 44) on the ARM64 VM.
+
+| | Run 1 (until tray quit) | Run 2 (to the end) |
+| --- | --- | --- |
+| Length | 6.7 min | 113 min |
+| Requests stored | 3,429 rows | 18,329 rows |
+| Console entries | 556 | 3,272 |
+| Targets (late) | 200 (0) | 612 (0) |
+| Resume ack median / p95 / max | 233 ms / 4.6 s / 23.6 s | 149 ms / 984 ms / 18.5 s |
+| Ad body fetch errors | 178 (98 at socket close, 64 timeouts as Medal stopped answering) | 21 |
+| Writer queue max (of 50,000) | 94 | 273 |
+| WinAd memory (RSS) | 42–47 MB | 26–56 MB, no upward trend |
+
+- **Tray quit:** Medal stops answering over CDP rather than closing the socket. The
+  30 s heartbeat caught it within ~15 s (`heartbeat failed`), WinAd waited for Medal to exit,
+  relaunched it 5 s later and the ad page was back 23 s into the new run.
+- **Traffic:** 1,500–3,000 requests per 10 minutes for 95 minutes. At 15:46 Medal's ad page
+  target closed and none replaced it, so the last 18 minutes hold only Medal API traffic
+  (Firestore, api-v2). WinAd kept running normally; the ad page closing was Medal's doing.
+- **Long pauses** (18–24 s) are all at cold start or during the tray quit, when Chromium is
+  busy; WinAd posts resume within a few ms of attach.
+- **Storage:** the soak added ~440 MB to `winad.db` and 1.1 GB of raw recording.
+
+### What the soak found
+
+- **Chromium reuses request IDs.** Renderer IDs like `10004.2` came back for a different
+  request, in a different iframe, 2–55 minutes later (25 times in run 2). The tracker already
+  stored those as separate requests; the reference counter and `run_counts` merged them by ID,
+  which showed as 22 extra "finished". Both now count a `requestWillBeSent` without a redirect
+  as a new request.
+- **Recording past the pipeline's end.** A request that arrived after the heartbeat failed was
+  in the recording but not the store. The raw recording now stops at the moment open requests
+  are closed, so it holds exactly what the pipeline saw.
 
 ### Findings while building
 
@@ -40,7 +78,7 @@ M0–M6 built and pushed; M7 (2-hour soak) is the remaining acceptance step.
   initiator stacks (5 MB per 6 min), raw headers and cookie lists (8 MB), ad bodies (6 MB
   compressed). Retention comes in Phase 2; trimming is possible if it matters sooner.
 
-### Soak test (M7)
+### Repeating the soak
 
 ```powershell
 uv run winad capture medal --record --duration 7200 --label soak-2h
@@ -74,7 +112,7 @@ where they disagree.
 ## Implementation order
 
 M0 session manager → M1 redacted fixtures and replay → M2 network tracker → M3 bodies →
-M4 console → M5 SQLite store → M6 capture session, relaunch and CLI (all done) → M7 2-hour soak.
+M4 console → M5 SQLite store → M6 capture session, relaunch and CLI → M7 2-hour soak (all done).
 
 ## Modules
 

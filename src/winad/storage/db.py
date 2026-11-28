@@ -500,7 +500,7 @@ class Store:
         one = lambda expr: self.db.execute(q.format(expr), (run_id,)).fetchone()[0]  # noqa: E731
         by_type = dict(
             self.db.execute(
-                """SELECT COALESCE(t.type, 'browser'), COUNT(DISTINCT q.request_id)
+                """SELECT COALESCE(t.type, 'browser'), COUNT(*)
                    FROM requests q LEFT JOIN targets t
                      ON t.run_id = q.run_id AND t.cdp_session_id = q.cdp_session_id
                    WHERE q.run_id = ? AND q.kind = 'http' AND q.partial = 0 AND q.hop = 0
@@ -509,7 +509,9 @@ class Store:
             ).fetchall()
         )
         return {
-            "requests": one("COUNT(DISTINCT request_id)"),
+            # One row per hop; hop 0 starts a request. Not DISTINCT request_id: Chromium
+            # reuses renderer request IDs for unrelated later requests.
+            "requests": one("SUM(hop = 0)") or 0,
             "hops": one("COUNT(*)"),
             "redirects": one("SUM(hop > 0)") or 0,
             "finished": one("SUM(outcome = 'finished')") or 0,

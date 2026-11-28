@@ -4,6 +4,8 @@ Newest first. One line each, with the reason. Link a project doc when there's mo
 
 | Date | Decision | Why |
 | --- | --- | --- |
+| 2026-11-28 | A `requestWillBeSent` without a redirect always starts a new request, even for a known requestId; counts use first hops, not distinct IDs | Chromium reuses renderer request IDs for unrelated requests minutes later (seen 25 times in the soak) |
+| 2026-11-28 | The raw recording stops when the pipeline closes open requests at run end | Otherwise `winad verify` reports messages the pipeline never saw |
 | 2026-11-28 | Insert-only store: each record written once, when complete; live output comes from memory | Simple single-writer store; no partial rows to reconcile |
 | 2026-11-28 | Key requests by requestId per app run, not (session, requestId) | Iframe documents and worker scripts start in one target and finish in another |
 | 2026-11-28 | When the app exits mid-capture, relaunch it (max 5 per 10 min); `--on-exit stop` to end instead | Medal restarts itself without the debug flag after updates |

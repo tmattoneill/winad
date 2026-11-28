@@ -227,7 +227,13 @@ class CaptureSession:
             "bold green",
         )
         pipeline = Pipeline(
-            conn, self.classifier, writer, run_id, out=self.out, verbose=self.verbose
+            conn,
+            self.classifier,
+            writer,
+            run_id,
+            out=self.out,
+            verbose=self.verbose,
+            on_close=recorder.close if recorder is not None else None,
         )
         reason = STOPPED
         try:

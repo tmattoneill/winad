@@ -18,12 +18,13 @@ WEB_SCHEMES = ("http:", "https:", "ws:", "wss:")
 
 def reference_counts(messages: Iterable[RecordedMessage]) -> dict[str, Any]:
     session_type: dict[str, str] = {}
-    requests: set[str] = set()
-    finished: set[str] = set()
-    failed: set[str] = set()
+    # Chromium reuses renderer request IDs ("<renderer>.<counter>") once a renderer is gone,
+    # so a requestWillBeSent without redirectResponse always starts a new request.
+    current: dict[str, int] = {}  # requestId -> index of its latest request
+    outcome: dict[int, str] = {}  # request index -> "finished" / "failed" (first one wins)
     seen_network: set[str] = set()
     by_type: Counter[str] = Counter()
-    hops = redirects = websockets = late_terminal = 0
+    requests = hops = redirects = websockets = late_terminal = 0
 
     for m in messages:
         if not m.is_event:
@@ -42,34 +43,39 @@ def reference_counts(messages: Iterable[RecordedMessage]) -> dict[str, Any]:
             if not p.get("request", {}).get("url", "").startswith(WEB_SCHEMES):
                 continue
             hops += 1
-            if p.get("redirectResponse"):
+            if p.get("redirectResponse") and rid in current:
                 redirects += 1
-            if rid not in requests:
-                requests.add(rid)
+            else:
+                current[rid] = requests
+                requests += 1
                 by_type[session_type.get(m.session_id or "", "browser")] += 1
         elif method in ("Network.loadingFinished", "Network.loadingFailed"):
+            index = current.get(rid)
+            if index is None:
+                continue
             # The first terminal event decides. A failed iframe navigation (e.g. DNS error)
             # is followed by loadingFinished for Chromium's error page in the child target.
-            if rid in finished or rid in failed:
+            if index in outcome:
                 late_terminal += 1
-            elif method == "Network.loadingFinished":
-                finished.add(rid)
             else:
-                failed.add(rid)
+                outcome[index] = "finished" if method == "Network.loadingFinished" else "failed"
         elif method == "Network.webSocketCreated":
             websockets += 1
 
+    finished = sum(1 for o in outcome.values() if o == "finished")
+    failed = len(outcome) - finished
     return {
-        "requests": len(requests),
+        "requests": requests,
         "hops": hops,
         "redirects": redirects,
-        "finished": len(finished & requests),
-        "failed": len(failed & requests),
-        "open": len(requests - finished - failed),
+        "finished": finished,
+        "failed": failed,
+        "open": requests - finished - failed,
         "websockets": websockets,
         "requests_by_target_type": dict(sorted(by_type.items())),
         "late_terminal_events": late_terminal,
+        "reused_request_ids": requests - len(current),
         # Network events for requests whose requestWillBeSent we never saw (or that weren't
         # web requests, e.g. file:// scripts loaded before we attached).
-        "other_request_ids": len(seen_network - requests),
+        "other_request_ids": len(seen_network - current.keys()),
     }

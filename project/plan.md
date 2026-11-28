@@ -18,7 +18,7 @@ SQLite. A localhost API and the `winad` CLI read from the store; HAR files are e
 | Phase | Scope | Done when | Status |
 | --- | --- | --- | --- |
 | 0. Probe | Launch Medal with the flag, attach everywhere, print ad traffic, detect libraries | Observer tap proven on Medal | Done 28 Nov 2026 ([results](phase-0-probe.md)) |
-| 1. Capture core | Session manager, full network correlation, bodies, console, SQLite store, reconnect | 2-hour Medal session, no missed first requests, counts match DevTools | Built; 2-hour soak pending ([status](phase-1-capture-core.md)) |
+| 1. Capture core | Session manager, full network correlation, bodies, console, SQLite store, reconnect | 2-hour Medal session, no missed first requests, counts match DevTools | Done 28 Nov; auto-update relaunch not yet seen live ([results](phase-1-capture-core.md)) |
 | 2. Storage, HAR, API, CLI | HAR 1.2 export, REST + SSE API, CLI commands, retention | Start, tail and export a filtered HAR from the terminal | Planned |
 | 3. Ad intelligence, video, identity | Rules, GAM/OpenRTB/VAST parsers, Prebid/GPT/JW Player/TCF hooks, auction and video stitching, ID propagation, ad-page targeting | Auctions, video plays and ID presence per bidder match what DevTools shows | Planned |
 | 4. Proxy tap and hardening | mitmproxy-based tap, de-duplication, main-process traffic, load testing, packaging | Full day unattended with acceptable overhead | Planned |

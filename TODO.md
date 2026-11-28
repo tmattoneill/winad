@@ -19,10 +19,12 @@ into their `project/phase-*.md` doc.
 - [x] Capture session orchestration with relaunch on app exit or update (`winad/capture/session.py`)
 - [x] CLI: `winad capture`, `sessions`, `requests`, `replay`, `verify`
 - [x] Replay tests over redacted fixtures; all four Phase 0 recordings verify exactly
-- [ ] 2-hour soak test on the VM; compare counts with the raw recording
+- [x] 2-hour soak test on the VM; counts match the raw recording ([results](project/phase-1-capture-core.md))
 
 ## Next
 
+- [ ] Watch for a Medal auto-update during a capture and confirm the relaunch (only crash and tray quit seen so far)
+- [ ] Decide whether to trim stored data before Phase 2 retention (~440 MB per 2-hour session: initiator stacks, raw headers and cookies)
 - [ ] Capture a Prebid 9.x baseline session before Prebid 11 goes live (date TBC)
 
 ## Backlog

@@ -139,8 +139,27 @@ def test_reference_counts() -> None:
         "websockets": 0,
         "requests_by_target_type": {"iframe": 1, "page": 2},
         "late_terminal_events": 0,
+        "reused_request_ids": 0,
         "other_request_ids": 2,
     }
+
+
+def test_reference_counts_a_reused_request_id_twice() -> None:
+    """Seen in the soak: renderer IDs like '10004.2' come back minutes later, in another
+    iframe, for an unrelated request. Each requestWillBeSent without a redirect is new."""
+    messages = [
+        attach(1.0, "A", "TA", "iframe"),
+        rws(2.0, "7.2", "https://a.example/x", "A"),
+        ev(2.1, "Network.loadingFinished", {"requestId": "7.2"}, "A"),
+        attach(900.0, "B", "TB", "iframe"),
+        rws(901.0, "7.2", "https://b.example/sync", "B"),
+        rws(901.1, "7.2", "https://c.example/pixel", "B", redirect=True),
+        ev(901.2, "Network.loadingFinished", {"requestId": "7.2"}, "B"),
+    ]
+    counts = reference_counts(messages)
+    assert (counts["requests"], counts["hops"], counts["redirects"]) == (2, 3, 1)
+    assert (counts["finished"], counts["open"], counts["late_terminal_events"]) == (2, 0, 0)
+    assert counts["reused_request_ids"] == 1
 
 
 def test_reference_first_terminal_event_decides() -> None:

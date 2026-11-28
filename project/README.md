@@ -8,7 +8,7 @@ links here; it stays short and holds only north-star instructions.
 | [plan.md](plan.md) | Living | Phases, milestones, acceptance criteria |
 | [decisions.md](decisions.md) | Living | Decisions log, newest first |
 | [phase-0-probe.md](phase-0-probe.md) | Done | First Medal probe: approach validated, findings |
-| [phase-1-capture-core.md](phase-1-capture-core.md) | Soak pending | Phase 1 spec, status and findings |
+| [phase-1-capture-core.md](phase-1-capture-core.md) | Done | Phase 1 spec, soak results and findings |
 
 ## Adding a doc
 
