@@ -1,21 +1,27 @@
 # WinAd
 
-Observe, store and report the advertising traffic of an Electron desktop app on Windows:
-Prebid.js and Prebid Server, Google Ad Manager, SSPs, instream and outstream video, identity
-signals (ID5, RampID, UID2 and others) and consent. WinAd watches; it never changes traffic or
-the app.
+A glass-bottomed boat for the ads inside a desktop app. Run a Medal session for a few
+minutes with WinAd attached, then explore what happened: which bidders were asked, which bid
+and which won, what video was called and whether it played, which user IDs went to whom, and
+the actual ads that served.
 
-It works by launching the app with Chromium's `--remote-debugging-port` and listening over the
-Chrome DevTools Protocol, the same channel Chrome's DevTools uses. No changes to the app itself.
+WinAd launches the app with Chromium's `--remote-debugging-port` and listens over the Chrome
+DevTools Protocol, the channel Chrome's own DevTools uses. It sees everything DevTools would
+(network, console, JS errors), stores it in a local database and answers questions about it.
+**It only watches:** no changes to the app, its files or its traffic, and the page hooks it
+adds are read-only listeners.
 
-**Status:** Phase 0 (the probe) is done: WinAd sees Medal's full ad stack, including Prebid's
-internals ([results](project/phase-0-probe.md)). Phase 1, full capture into SQLite, is done
-and passed a 2-hour soak ([results](project/phase-1-capture-core.md)): `capture` is the main command;
-`probe` is the quick "can WinAd see the ads?" check.
+It covers Prebid.js and Prebid Server, Google Ad Manager, SSP bidder endpoints, instream and
+outstream video (VAST, IMA, JW Player), ID and cookie syncs (ID5, RampID, UID2 and others),
+measurement pixels and consent. Medal is the first app profile.
 
-## Setup (Windows 11)
+**Status:** Phase 0 (probe) and Phase 1 (capture core, 2-hour soak passed) are done. Phase 2
+(checks, Prebid/GPT hooks, creatives, HAR, report) is built and awaiting its live acceptance
+run; see [project/phase-2-explore.md](project/phase-2-explore.md).
 
-You need Git and [uv](https://docs.astral.sh/uv/). In PowerShell:
+## Quick start
+
+You need Git and [uv](https://docs.astral.sh/uv/). In PowerShell on Windows 11:
 
 ```powershell
 winget install --id Git.Git -e
@@ -27,103 +33,263 @@ cd C:\dev\winad
 uv sync
 ```
 
-## Capture a session
+Then a first session:
 
-`winad capture` records everything into a local SQLite database
-(`%LOCALAPPDATA%\WinAd\winad.db`): every request with its redirect chain, raw headers and
-cookies, timings and outcome; request and response bodies for ad traffic; console messages,
-JS errors and browser log entries. If Medal quits, crashes or restarts to update mid-session,
-WinAd waits for the update to finish, relaunches Medal with the debug port and carries on.
+```powershell
+uv run winad capture medal --duration 300 --label first-look   # Medal restarts with WinAd attached
+# ...use Medal for five minutes: open the screens with ads, let a video ad play...
+uv run winad check                                             # what happened, and what looks wrong
+uv run winad report                                            # the same as an HTML page
+```
+
+You don't need to close Medal first: WinAd closes it (tray icon included) and relaunches it
+with the debug port. When the capture ends, Medal keeps running.
+
+## What can I ask it?
+
+Each recipe works on the latest session; add `--session N` for an older one
+(`uv run winad sessions` lists them).
+
+### Is a bidder working? (e.g. The Trade Desk)
+
+```powershell
+uv run winad check ttd        # a Prebid bidder code, a vendor name, or part of one
+```
+
+```
+The Trade Desk (Prebid codes: ttd)
+  bid requests: 278, bids: 0 (never bid); bought 11 times through Prebid Server, PubMatic;
+  67 sync requests (67 OK)
+Bidding direct
+|                           | network         | Prebid hooks |
+| bid requests              | 278             | -            |
+| bids                      | -               | -            |
+| no bids                   | 278             | -            |
+| latency median / p95 ms   | 90.1 / 165.6    | -            |
+| media requested           | banner 278      |              |
+| sizes requested           | 300x250, 336x280, 400x300                     |
+| floors                    | 0.02            |              |
+As a buyer: 11 bids through Prebid Server 10, PubMatic 1; prices 0.032 / 0.1 / 0.2972
+Syncs: 67 requests, statuses 200 38, 302 15, 204 14
+```
+
+(From the Phase 1 soak, captured before the hooks existed. On new captures the Prebid hooks
+column fills in with Prebid's own counts, CPMs, timeouts and wins.)
+
+It covers four ways a vendor shows up: bidding directly (from the network and from Prebid's
+own events), being called by Prebid Server, buying impressions through other SSPs (spotted
+from the DSP's hosts inside the winning bid), and ID syncs.
+
+### Overview: who bid, who didn't, what's broken
+
+```powershell
+uv run winad check
+```
+
+This prints a bidders table (asked, bids, no bids, timeouts, wins, Prebid Server calls and
+bids, buys through other SSPs, failures, latency), other vendors, then **flags**:
+
+```
+Flags
+  [warn] no bids: 13 bidders were asked but never bid: CPMStar (846), Smaato (846), OpenX (723), ...
+  [warn] LiveRamp: 309 of 329 requests failed (93.9%)
+  [warn] prebid.newbidder.example: unknown bidder receiving bid requests (8); add it to rules.yaml
+  [info] i.clean.gg: unclassified host receiving POSTs from the ad page (44)
+  [info] video: video slots offered in 5127 bid requests, but no GAM video (VAST) request was made
+  [info] Vidazoo: bid requests lack ID5, RampID, SharedID (each in 80%+ of all bid requests)
+```
+
+### Are my video ads being called, and do they play?
+
+```powershell
+uv run winad check video
+```
+
+It follows video step by step and says where it stops:
+
+```
+| video slots offered   | 5127 | by bidder: Prebid Server 604, Nexx360 602, ...; placement 5 4825 |
+| video bids returned   | 11   | Prebid Server 9, Nexxen (Unruly) 1, Index Exchange 1             |
+| Prebid cache          | -    |                                                                  |
+| GAM video request     | -    |                                                                  |
+| VAST responses        | 17   | inline 15, wrapper 2; DBM 12, StackAdapt 3                       |
+| video player loaded   | 67   | Google IMA SDK 56, JW Player 11                                  |
+| media files requested | 28   | *.c.2mdn.net, video.stackadapt.com                               |
+| tracking fired        | 111  | impression 56/56; start 11/21; firstQuartile 11/21; complete 11/21 |
+Skipped (later steps still happened): Prebid cache, GAM video request
+```
+
+Here every impression pixel fired, but only 11 of the 21 ads with quartile tracking ever
+started.
+
+### Which user IDs reach which bidders?
+
+```powershell
+uv run winad check ids
+```
+
+This shows the share of each bidder's bid requests carrying ID5, RampID, UID2, SharedID, EUID
+and the rest. The overview flags any bidder that's missing an ID most others get.
+
+### What ads actually served?
+
+```powershell
+uv run winad creatives                       # list them
+uv run winad creatives --out C:\temp\ads     # and export them to a folder
+```
+
+- **Image creatives** are kept once each, however often they served, with size, hosts and
+  vendors.
+- **HTML and VAST creatives** carried inside bids are listed with price, size, advertiser
+  domain and buying DSP.
+- **VAST media files** are listed, with whether the player requested each one.
+
+Exported markup is written as `.html.txt` / `.xml.txt` on purpose: opening ad HTML in a
+browser would fire its impression and tracking pixels.
+
+### Watch it live from a second terminal
+
+```powershell
+uv run winad tail                    # ad requests and Prebid/GPT events as they happen
+uv run winad tail --vendor ttd       # just one vendor
+```
+
+### Hand it to someone else
+
+```powershell
+uv run winad report                              # HTML page in %LOCALAPPDATA%\WinAd\reports\
+uv run winad har -o C:\temp\ads.har              # HAR 1.2: Edge/Chrome DevTools > Network > Import
+uv run winad har -o kueez.har --vendor kueez --since 10m
+uv run winad check ttd --json > ttd.json         # any check as JSON
+```
+
+The report is one self-contained file: flags, bidders, the video funnel, IDs, a creative
+gallery, creatives inside bids (as text) and console errors. HAR exports hold ad traffic by
+default (`--all` for everything), with one entry per redirect hop, raw headers and cookies,
+timings and bodies. Both hold captured data such as IDs and cookies, so check before sharing
+outside the team.
+
+## Capturing
 
 ```powershell
 uv run winad capture medal --label "bidder-test"   # until Ctrl+C
 uv run winad capture medal --duration 600          # 10 minutes
-uv run winad capture medal --record                # also keep raw CDP messages, for `winad verify`
+uv run winad capture medal --record                # also keep raw DevTools messages (for `winad verify`)
 uv run winad capture medal --on-exit stop          # end the session if Medal exits
+uv run winad capture medal -v                      # print every request, not just ad traffic
+uv run winad capture medal --keep-days 0           # don't prune old sessions first
 ```
 
-While it runs you'll see pages attaching, ad requests as they complete (status, size, time,
-`+body` when the body was kept), failures and console errors. Then query what was stored:
+A capture stores:
+- every request, with its redirect chain, raw headers and cookies, timings and outcome;
+- request and response bodies for ad traffic;
+- the ad images;
+- console messages, JS errors and browser log entries;
+- every Prebid and GPT event from the page: bids, no-bids, timeouts, wins, GAM renders.
 
-```powershell
-uv run winad sessions                                   # sessions, newest first
-uv run winad requests --ads                             # latest session's ad traffic
-uv run winad requests --category prebid_server --since 10m
-uv run winad requests --vendor xandr --status 204 --session 3
-uv run winad verify 3                                   # stored counts vs the raw recording
-uv run winad replay path\to\cdp.jsonl                   # run a recording through the pipeline
-```
+If Medal quits, crashes or restarts to update mid-session, WinAd waits for any update to
+finish, relaunches Medal with the debug port and carries on. When the capture ends it
+analyses the session (bids, VAST, GAM requests, IDs) and suggests `winad check`.
 
-Bodies kept for ad requests: text (JSON, JavaScript, HTML, VAST/XML, playlists) up to 2 MB;
-images, fonts and ad library scripts as size and SHA-256 only; media not at all.
-
-## Run the probe
-
-You don't need to close Medal first: the probe closes it (including the tray icon) and relaunches it.
-
-```powershell
-uv run winad probe medal
-```
-
-Use Medal normally so ads load (open the screens where ads appear, let a video ad play).
-Press **Ctrl+C** to stop. You'll see lines like:
-
-```
-   12.4s ATT  [page medal.tv] https://ads.example.com/...
-   13.1s REQ  [page medal.tv] GET ad_server/Google Ad Manager  https://securepubads...
-   14.0s LIB  [page medal.tv] Prebid v9.41.0 (pbjs); 6 ad units; bidders: ix, rubicon; s2s: yes; eids: id5-sync.com, liveramp.com
-```
+What you see while it runs:
 
 | Tag | Meaning |
 | --- | --- |
-| `ATT` / `DET` | A page, webview, iframe or worker attached / went away |
-| `REQ` | An ad-related request (vendor and category from `rules.yaml`) |
-| `RSP` / `FAIL` | An ad request that errored (`-v` shows every response) |
-| `CON` / `EXC` / `LOG` | Console warnings and errors, ad-related console logs, JS exceptions, browser log |
-| `LIB` | Ad libraries found on a page: Prebid version, bidders, s2s, IDs, GPT, IMA, consent |
+| `ATT` / `DET` / `NAV` | A page or webview attached, went away, navigated (`-v` adds iframes and workers) |
+| `REQ` / `FAIL` | An ad request completed or failed: vendor, status, size, time, `+body` when kept |
+| `LIB` | The hooks found an ad library: Prebid version and instance, GPT |
+| `BID` / `WIN` / `TMOUT` | Prebid: a bid (bidder, size, CPM, time), a winning bid, a bidder timeout (`-v` adds `NOBID`) |
+| `GAM` | GAM rendered a slot: size and line item, or empty |
+| `RFAIL` | An ad failed to render |
+| `CON` / `EXC` / `LOG` | Console errors and warnings, JS exceptions, browser log entries |
+| `STA` | Once a minute: WinAd's memory, queue and record counts |
 
-When you stop it, it prints a summary and a verdict, and saves two files to
-`%LOCALAPPDATA%\WinAd\probe\<timestamp>\`:
+At the end it prints a summary per run (requests, targets, pause times) and how many records
+were stored. "0 dropped" means nothing was lost.
 
-- `summary.json`: the summary, plus per-target detection details
-- `cdp.jsonl`: every raw DevTools message. This becomes a test fixture so later code can be
-  built against real Medal traffic. It contains cookies and IDs, so don't share it widely.
+## Managing sessions and data
 
-Useful options:
+Everything lives in `%LOCALAPPDATA%\WinAd\` (set `WINAD_HOME` to move it): `winad.db`, raw
+recordings in `captures\`, reports in `reports\`. A typical 10-minute session takes about 45 MB.
 
 ```powershell
-uv run winad probe medal --duration 180     # stop automatically after 3 minutes
-uv run winad probe medal -v                 # also print responses and navigations
-uv run winad probe medal --all-console      # print every console message
-uv run winad probe medal --no-launch        # attach to Medal already running with the port
-uv run winad probe medal --exe "C:\path\to\Medal.exe"
-uv run winad probe --help
+uv run winad sessions                         # sessions, newest first
+uv run winad sessions delete 7 8              # delete sessions and their raw recordings
+uv run winad prune --older-than 14d           # delete old unlabelled sessions (--vacuum to shrink the file)
+uv run winad analyse 3                        # re-run the parsers and current rules on session 3
+uv run winad requests --ads                   # raw request list, newest first
+uv run winad requests --vendor xandr --status 204 --session 3
+uv run winad requests --category prebid_server --since 10m
+uv run winad verify 3                         # stored counts vs the raw recording (needs --record)
+uv run winad replay path\to\cdp.jsonl         # run a recording through the pipeline again
 ```
 
-After a probe, Medal keeps running with the debug port open. Restart it normally when you're
-done (or pass `--close-after`).
+Every capture first deletes unlabelled sessions older than 14 days. Label the ones you want
+to keep (`--label`). `winad analyse` re-applies the current `rules.yaml`, so after adding a
+vendor, older sessions pick it up too.
+
+**Privacy:** captures hold cookies, user IDs and Medal's first-party targeting. They stay on
+this machine. Never commit them; only small, redacted fixtures go in `tests/fixtures/`.
+
+## Review sessions in the dashboard
+
+The **WinAd Run Review** dashboard (an artifact in the claude.ai WinAd project) charts
+captured sessions: requests over time by category, outcomes, vendor response times, the
+vendor list, unclassified hosts to add to `rules.yaml`, and capture health per run. It reads
+summary CSVs, not the store, so export them first:
+
+```powershell
+uv run python tools/dashboard_export.py            # every session -> %LOCALAPPDATA%\WinAd\dashboard\
+uv run python tools/dashboard_export.py --last 5   # only the 5 newest
+```
+
+The CSVs hold counts, sizes and timings by session, run, vendor, category and host only (no
+URLs, headers, cookies, bodies, IDs or console text). Ask Claude to load them into the
+dashboard, or replace each file under Sources on the dashboard.
+
+## The probe
+
+`winad probe` is the quick "can WinAd see the ads?" check from Phase 0. It prints the same
+live lines plus a library detection report, and stores nothing in the database:
+
+```powershell
+uv run winad probe medal                    # until Ctrl+C
+uv run winad probe medal --duration 180     # 3 minutes
+uv run winad probe medal --all-console      # every console message
+```
+
+It saves `summary.json` and the raw `cdp.jsonl` to `%LOCALAPPDATA%\WinAd\probe\<timestamp>\`.
+The raw file contains cookies and IDs, so don't share it.
 
 ## If something goes wrong
 
-- **"Medal folder not found" / "Could not find Medal.exe":** find the real exe and pass it with
-  `--exe`, or put its path in a profile override (below).
-- **"DevTools did not open on port 9222":** another Medal process may have survived (check the
-  tray and Task Manager), or Medal ignores the flag. Paste the full output back.
-- **No webview targets / no ad requests:** run longer and open the screens where ads appear.
+- **"Medal folder not found" / "Could not find Medal.exe":** pass the real exe with
+  `--exe "C:\path\to\Medal.exe"`, or put its path in a profile override (below).
+- **"DevTools did not open on port 9222":** another Medal process may have survived (check
+  the tray and Task Manager), or something else holds the port (`--port 9223`).
+- **No `BID` or `LIB` lines:** ads load about 8–9 s after launch on the screens that show
+  them; open those screens and wait. `winad check` flags it if no Prebid events arrived.
+- **A bidder shows as "unknown":** add its host to `rules.yaml` (below), then
+  `winad analyse` the session.
 
-Whatever happens, paste the terminal output (and `summary.json` if it was written).
+Paste the terminal output when asking for help.
 
 ## Customising without editing the code
 
+- **Vendors and bidders:** copy `src/winad/config/rules.yaml` to
+  `%LOCALAPPDATA%\WinAd\rules.yaml` and edit it.
+  - `rules` map hosts and paths to a vendor and category.
+  - `bidder_codes` map Prebid codes to vendors (`ttd: The Trade Desk`).
+  - `buyers` map hosts seen inside bids to a DSP.
 - **App profile:** copy `src/winad/config/profiles/medal.yaml` to
-  `%LOCALAPPDATA%\WinAd\profiles\medal.yaml` and edit it (exe path, processes to close).
-- **Ad rules:** copy `src/winad/config/rules.yaml` to `%LOCALAPPDATA%\WinAd\rules.yaml` and
-  add vendors. The probe summary lists the most common unclassified hosts to help.
+  `%LOCALAPPDATA%\WinAd\profiles\medal.yaml`. It holds the exe location, processes to close,
+  updater processes, and `ad_pages` (the URLs whose requests count as ad traffic even from
+  unknown hosts).
 
 ## Development
 
 ```powershell
-uv run pytest           # tests (no Medal needed)
+uv run pytest           # tests (no Medal needed; the hook tests use Node if installed)
 uv run ruff check .     # lint
 uv run ruff format .    # format
 uv run pyright          # type check
@@ -133,27 +299,33 @@ Layout:
 
 ```
 src/winad/
-  cli/main.py            winad command: capture, sessions, requests, replay, verify, probe
+  cli/main.py            winad commands; cli/checks_view.py and cli/tail.py render them
   probe.py               Phase 0 probe: attach, print, detect libraries, summarise
   cdp/connection.py      CDP client over one websocket (flattened sessions), recorder
-  cdp/sessions.py        attach to every target before it runs; target registry
+  cdp/sessions.py        attach to every target before it runs; hook injection
   cdp/replay.py          drive the same code from a recording (tests, `winad replay`)
   cdp/redact.py          turn a recording into a committable test fixture
+  hooks/adhooks.js       read-only Prebid and GPT listeners injected into the app's pages
   capture/network.py     correlate Network events into request records (redirects, ExtraInfo)
-  capture/bodies.py      fetch ad request/response bodies as requests finish
+  capture/bodies.py      fetch bodies and creatives as requests finish
+  capture/adevents.py    Prebid/GPT hook events into records
   capture/console.py     console, exception and log records
   capture/pipeline.py    everything attached to one connection; live output
   capture/session.py     a capture session: launch, capture, relaunch on exit/update
-  storage/db.py          SQLite schema, single writer, queries
+  analysis/              parsers (bids, VAST, GAM, IDs), checks, creatives
+  export/                HAR 1.2 and the HTML report
+  storage/db.py          SQLite schema, single writer, queries, retention
   launcher.py            find / close / launch the app, wait for DevTools
-  core/classifier.py     URL -> vendor + category, from rules.yaml
+  core/classifier.py     URL -> vendor + category; bidder codes; buyers
   config/                rules.yaml, profiles/medal.yaml
 tools/make_fixture.py    cut and redact a test fixture from a recording
+tools/dashboard_export.py summary CSVs for the WinAd Run Review dashboard
 tests/                   pytest suite; fixtures/ holds redacted recordings
 ```
 
 ## Project docs
 
-- [`CLAUDE.md`](CLAUDE.md): north-star instructions for anyone (or any Claude session) working on WinAd
+- [`CLAUDE.md`](CLAUDE.md): north-star instructions for anyone (or any Claude session)
+  working on WinAd
 - [`project/`](project/README.md): plan, decisions log, and one doc per phase
 - [`TODO.md`](TODO.md): current tasks and backlog
