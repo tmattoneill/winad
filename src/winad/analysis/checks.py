@@ -36,7 +36,11 @@ def _p95(values: list[float]) -> float | None:
 def _prices(values: list[float]) -> dict[str, Any] | None:
     if not values:
         return None
-    return {"min": round(min(values), 4), "median": _median(values), "max": round(max(values), 4)}
+    return {
+        "min": round(min(values), 4),
+        "median": round(statistics.median(values), 4),
+        "max": round(max(values), 4),
+    }
 
 
 def _pct(part: int, whole: int) -> float | None:
@@ -548,14 +552,29 @@ def video(data: SessionData) -> dict[str, Any]:
         {"step": "media files requested", "count": len(ad_media),
          "detail": {"hosts": dict(Counter(r["host"] for r in ad_media).most_common(6)),
                     "failed": sum(1 for r in ad_media if _failed(r))}},
-        {"step": "tracking fired", "count": sum(tracking.values()),
+        # Not applicable (None) when no VAST response listed tracking URLs to look for.
+        {"step": "tracking fired", "count": sum(tracking.values()) if sum(expected.values()) else None,
          "detail": {e: f"{tracking[e]}/{expected[e]}" for e in ("impression", *TRACKING_EVENTS) if expected[e]}},
     ]  # fmt: skip
+    # The break is where the funnel stops for good: a step with nothing in it after one with
+    # activity, and nothing after it either. Empty steps in between are skipped, not broken
+    # (a bid carrying its VAST inline never touches Prebid Cache, for example).
+    live = [(s["step"], s["count"]) for s in steps if s["count"] is not None]
+    counts = [c for _, c in live]
     broken = next(
-        (s["step"] for i, s in enumerate(steps) if i and not s["count"] and steps[i - 1]["count"]),
+        (
+            live[i][0]
+            for i in range(1, len(live))
+            if not counts[i] and counts[i - 1] and not any(counts[i:])
+        ),
         None,
     )
-    return {"session_id": data.session_id, "steps": steps, "break": broken}
+    skipped = [
+        name
+        for i, (name, c) in enumerate(live)
+        if not c and any(counts[:i]) and any(counts[i + 1 :])
+    ]
+    return {"session_id": data.session_id, "steps": steps, "break": broken, "skipped": skipped}
 
 
 # -- IDs ---------------------------------------------------------------------------------

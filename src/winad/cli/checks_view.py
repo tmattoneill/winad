@@ -160,13 +160,17 @@ def render_video(console: Console, v: dict[str, Any]) -> None:
         )
         table.add_row(
             s["step"],
-            _n(s["count"]),
+            "n/a" if s["count"] is None else _n(s["count"]),
             text,
             style="bold red" if broken else ("dim" if not s["count"] else ""),
         )
     console.print(table)
     if v["break"]:
         console.print(Text(f"The funnel stops at: {v['break']}", style="bold red"))
+    if v.get("skipped"):
+        console.print(
+            Text(f"Skipped (later steps still happened): {', '.join(v['skipped'])}", style="dim")
+        )
 
 
 def render_ids(console: Console, ids: dict[str, Any]) -> None:

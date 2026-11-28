@@ -157,7 +157,10 @@ def test_video_funnel(session: tuple[Store, int]) -> None:
     assert steps["VAST responses"]["count"] == 0  # the VAST came inside the bid, not as a response
     assert steps["video player loaded"]["detail"] == {"Google IMA SDK": 1}
     assert steps["media files requested"]["count"] == 1
-    assert v["break"] == "Prebid cache"
+    # Nothing after the cache step except the player and media: those still happened, so
+    # the empty cache / GAM / VAST steps are skipped, and the funnel ends at tracking.
+    assert v["skipped"] == ["Prebid cache", "GAM video request", "VAST responses"]
+    assert v["break"] is None
 
 
 def test_ids_table(session: tuple[Store, int]) -> None:
