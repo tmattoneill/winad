@@ -10,11 +10,19 @@ import time
 from collections.abc import Callable
 from typing import Any, Protocol
 
+from winad.capture.adevents import AdEventCollector, hook_source
 from winad.capture.bodies import BodyCollector
 from winad.capture.console import ConsoleCollector
 from winad.capture.network import NetworkTracker
-from winad.capture.records import ConsoleRecord, RequestRecord
-from winad.cdp.sessions import Connection, SessionManager, TargetListener, TargetState
+from winad.capture.records import AdEventRecord, ConsoleRecord, RequestRecord
+from winad.cdp.sessions import (
+    Connection,
+    SessionManager,
+    TargetListener,
+    TargetState,
+    default_setup,
+    setup_with_hooks,
+)
 from winad.core.classifier import Classifier
 from winad.storage.db import StoreWriter
 
@@ -40,31 +48,37 @@ class Pipeline(TargetListener):
         verbose: bool = False,
         on_close: Callable[[], None] | None = None,
         ad_pages: tuple[str, ...] = (),
+        hooks: bool = True,
     ):
         self.writer = writer
         # Called just before open requests are closed at run end. The capture session stops
         # the raw recording here, so the recording holds exactly what the pipeline saw.
         self.on_close = on_close
         self.run_id = run_id
-        self.sessions = SessionManager(conn, clock=clock)
+        setup = setup_with_hooks(hook_source()) if hooks else default_setup
+        self.sessions = SessionManager(conn, setup=setup, clock=clock)
         self.tracker = NetworkTracker(conn, classifier, clock=clock)
         self.bodies = BodyCollector(conn, self.tracker)
         self.console = ConsoleCollector(conn)
+        self.ad_events = AdEventCollector(conn, classifier)
         if ad_pages:
             self.tracker.ad_context = lambda r: self._is_ad_context(r, ad_pages)
         self.records = 0
         self.console_records = 0
+        self.ad_event_records = 0
         self.health: list[dict[str, Any]] = []  # per-minute samples from the capture session
 
         self.sessions.register()
         self.tracker.register()
         self.bodies.register()
         self.console.register()
+        self.ad_events.register()
         self.sessions.listen(self.tracker)
         self.sessions.listen(self)
         self.tracker.record_sinks.append(self._on_record)
         self.tracker.frame_sinks.append(lambda f: self._submit("frame", f))
         self.console.sinks.append(self._on_console)
+        self.ad_events.sinks.append(self._on_ad_event)
         self.live = LiveOutput(out, self.sessions, verbose) if out is not None else None
         if self.live is not None:
             self.sessions.listen(self.live)
@@ -98,6 +112,7 @@ class Pipeline(TargetListener):
         return {
             "records": self.records,
             "console": self.console_records,
+            "ad_events": self.ad_event_records,
             "targets": len(targets),
             "late_attaches": sum(1 for t in targets if t.attached_late),
             "pauses": self.sessions.pause_stats(),
@@ -106,6 +121,7 @@ class Pipeline(TargetListener):
             "non_web_requests": dict(self.tracker.non_web),
             "bodies": dict(self.bodies.counters),
             "console_levels": dict(self.console.counters),
+            "ad_event_types": dict(self.ad_events.counters),
             "health": self.health,
         }
 
@@ -125,6 +141,12 @@ class Pipeline(TargetListener):
         self._submit("console", record)
         if self.live is not None:
             self.live.console(record)
+
+    def _on_ad_event(self, record: AdEventRecord) -> None:
+        self.ad_event_records += 1
+        self._submit("ad_event", record)
+        if self.live is not None:
+            self.live.ad_event(record)
 
     def _submit(self, kind: str, record: Any) -> None:
         if self.writer is not None:
@@ -186,6 +208,45 @@ class LiveOutput(TargetListener):
             style = "red" if c.level == "error" else ("yellow" if c.level == "warning" else "")
             first = c.text.splitlines()[0] if c.text else ""
             self.out.line(tag, self._label(c.session_id), f"{c.level}: {first}", style)
+
+    def ad_event(self, e: AdEventRecord) -> None:
+        who = e.bidder or ""
+        where = e.ad_unit or ""
+        backfill = "  (earlier)" if (e.payload or {}).get("backfill") else ""
+        if e.type == "bidResponse":
+            cpm = f"{e.cpm:.2f} {e.currency or ''}".strip() if e.cpm is not None else "?"
+            ttr = f"  {e.time_to_respond:.0f} ms" if e.time_to_respond is not None else ""
+            media = f" {e.media_type}" if e.media_type and e.media_type != "banner" else ""
+            msg = f"{who} {e.size or ''}{media} {cpm}{ttr}  {where}{backfill}"
+            self.out.line("BID", self._label(e.session_id), msg, "green")
+        elif e.type == "noBid" and self.verbose:
+            self.out.line("NOBID", self._label(e.session_id), f"{who}  {where}{backfill}", "dim")
+        elif e.type == "bidTimeout":
+            self.out.line("TMOUT", self._label(e.session_id), f"{who}  {where}{backfill}", "yellow")
+        elif e.type == "bidWon":
+            cpm = f"{e.cpm:.2f}" if e.cpm is not None else "?"
+            self.out.line("WIN", self._label(e.session_id), f"{who} {cpm}  {where}", "bold green")
+        elif e.type == "adRenderFailed":
+            msg = f"{who} {e.status or ''}  {where}"
+            self.out.line("RFAIL", self._label(e.session_id), msg, "bold red")
+        elif e.library == "gpt" and e.type == "slotRenderEnded":
+            data = (e.payload or {}).get("data") or {}
+            detail = (
+                "empty"
+                if e.status == "empty"
+                else f"{data.get('size') or ''} line item {data.get('lineItemId')}"
+            )
+            self.out.line("GAM", self._label(e.session_id), f"{where}  {detail}", "cyan")
+        elif e.type == "instance":
+            self.out.line(
+                "LIB",
+                self._label(e.session_id),
+                f"{e.library} {e.library_version or ''} {e.instance or ''}",
+                "magenta",
+            )
+        elif e.library == "winad" and e.type == "hookError":
+            msg = str((e.payload or {}).get("message"))
+            self.out.line("HOOK", self._label(e.session_id), f"hook error: {msg}", "red")
 
 
 def _size(n: int | None) -> str:

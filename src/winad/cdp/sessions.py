@@ -118,6 +118,30 @@ def default_setup(state: TargetState) -> list[tuple[str, dict[str, Any]]]:
     return commands
 
 
+# Targets that get the ad hooks: the app's pages (Medal's ad page is one). Creative
+# iframes are left alone; they number in the hundreds and don't run Prebid or GPT.
+HOOK_TYPES = {"page", "webview"}
+
+
+def setup_with_hooks(source: str, binding: str = "__winad") -> SetupCommands:
+    """default_setup plus the read-only ad hooks: a binding for their events and the script,
+    registered before the target resumes so it runs before the page's own scripts."""
+
+    def setup(state: TargetState) -> list[tuple[str, dict[str, Any]]]:
+        commands = default_setup(state)
+        if state.type in HOOK_TYPES:
+            commands += [
+                ("Runtime.addBinding", {"name": binding}),
+                (
+                    "Page.addScriptToEvaluateOnNewDocument",
+                    {"source": source, "runImmediately": True},
+                ),
+            ]
+        return commands
+
+    return setup
+
+
 class SessionManager:
     def __init__(
         self,

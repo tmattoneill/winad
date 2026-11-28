@@ -1,0 +1,231 @@
+"""The injected ad hooks (hooks/adhooks.js) and the Python side that receives their events."""
+
+import asyncio
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from fakes import FakeConn, attach_event, settle
+
+from winad.capture.adevents import BINDING, AdEventCollector, hook_source
+from winad.cdp.sessions import RESUME, SessionManager, setup_with_hooks
+from winad.core.classifier import Classifier
+
+NODE = shutil.which("node")
+
+# Run the hook script in Node with a fake window, Prebid and GPT. Every method the hooks
+# call on Prebid or pubads is recorded; the ones that change ad behaviour throw.
+HARNESS = r"""
+const fs = require("fs");
+const src = fs.readFileSync(process.argv[2], "utf8");
+const sent = [];
+const calls = [];
+function tracked(name, obj) {
+  return new Proxy(obj, {
+    get(target, key) {
+      const value = target[key];
+      if (typeof value !== "function") return value;
+      return (...args) => { calls.push(name + "." + String(key)); return value.apply(target, args); };
+    },
+  });
+}
+const forbidden = (what) => () => { throw new Error(what + " called"); };
+const handlers = {};
+const pbjs = tracked("pbjs", {
+  version: "v9.19.0",
+  onEvent(type, fn) { (handlers[type] = handlers[type] || []).push(fn); },
+  getEvents() {
+    return [{ eventType: "auctionInit", args: { auctionId: "A0", timeout: 1800, adUnits: [
+      { code: "ad-1", mediaTypes: { banner: { sizes: [[300, 250]] }, video: { context: "outstream", placement: 5 } },
+        bids: [{ bidder: "ttd" }, { bidder: "kueezrtb" }] }] } }];
+  },
+  getConfig() {
+    return { bidderTimeout: 1800,
+      s2sConfig: [{ bidders: ["openx"], endpoint: { p1Consent: "https://pbs.example/openrtb2/auction" }, timeout: 1000 }],
+      userSync: { userIds: [{ name: "id5Id" }] }, consentManagement: { gdpr: {} } };
+  },
+  getAdserverTargeting() { return { "ad-1": { hb_bidder: "kueezrtb", hb_pb: "0.40" } }; },
+  requestBids: forbidden("requestBids"),
+  setTargetingForGPTAsync: forbidden("setTargetingForGPTAsync"),
+  setConfig: forbidden("setConfig"),
+  que: [],
+});
+const gpt = {};
+const pubads = tracked("pubads", {
+  addEventListener(type, fn) { gpt[type] = fn; },
+  refresh: forbidden("refresh"),
+  setTargeting: forbidden("setTargeting"),
+});
+global.window = global;
+window.__winad = (payload) => sent.push(JSON.parse(payload));
+new Function(src)();  // injected before the page's scripts: no Prebid or GPT yet
+
+setTimeout(() => {  // the page loads its libraries
+  window._pbjsGlobals = ["pbjs"];
+  window.pbjs = pbjs;
+  window.googletag = { apiReady: true, getVersion: () => "2026112801", pubads: () => pubads, cmd: [] };
+}, 50);
+
+setTimeout(() => {  // an auction happens
+  const fire = (type, args) => handlers[type].forEach((fn) => fn(args));
+  fire("bidRequested", { auctionId: "A1", bidderCode: "ttd", src: "client",
+    bids: [{ adUnitCode: "ad-1", bidId: "b1", mediaTypes: { banner: {} }, sizes: [[300, 250]] }] });
+  fire("bidResponse", { auctionId: "A1", bidderCode: "kueezrtb", adUnitCode: "ad-1", cpm: 0.42, currency: "USD",
+    width: 300, height: 250, mediaType: "banner", source: "client", timeToRespond: 312, adId: "x1",
+    meta: { advertiserDomains: ["brand.example"] } });
+  fire("noBid", { auctionId: "A1", bidder: "ttd", adUnitCode: "ad-1", bidId: "b1" });
+  fire("bidTimeout", [{ bidder: "openx", adUnitCode: "ad-1", auctionId: "A1" },
+                      { bidder: "ix", adUnitCode: "ad-1", auctionId: "A1" }]);
+  fire("auctionEnd", { auctionId: "A1", bidsReceived: [{}], noBids: [{}, {}], adUnitCodes: ["ad-1"] });
+  fire("bidWon", { get auctionId() { throw new Error("boom"); } });  // must not throw into the page
+  gpt.slotRenderEnded({ slot: { getAdUnitPath: () => "/123/medal", getSlotElementId: () => "ad-1",
+    getTargetingKeys: () => ["hb_bidder", "other"], getTargeting: () => ["kueezrtb"] },
+    isEmpty: false, size: [300, 250], lineItemId: 42, creativeId: 7 });
+}, 400);
+
+setTimeout(() => { console.log(JSON.stringify({ sent, calls })); process.exit(0); }, 600);
+"""
+
+
+@pytest.fixture(scope="module")
+def hooks_run(tmp_path_factory: pytest.TempPathFactory) -> dict:
+    if NODE is None:
+        pytest.skip("node not installed")
+    folder = tmp_path_factory.mktemp("hooks")
+    script = folder / "adhooks.js"
+    script.write_text(hook_source(), encoding="utf-8")
+    harness = folder / "harness.js"
+    harness.write_text(HARNESS, encoding="utf-8")
+    out = subprocess.run(
+        [NODE, str(harness), str(script)], capture_output=True, text=True, timeout=30, check=True
+    )
+    return json.loads(out.stdout)
+
+
+def by_type(sent: list[dict], lib: str, type_: str) -> list[dict]:
+    return [e for e in sent if e["lib"] == lib and e["type"] == type_]
+
+
+def test_hooks_only_read_and_listen(hooks_run: dict) -> None:
+    allowed = {
+        "pbjs.onEvent",
+        "pbjs.getEvents",
+        "pbjs.getConfig",
+        "pbjs.getAdserverTargeting",
+        "pubads.addEventListener",
+    }
+    assert set(hooks_run["calls"]) <= allowed
+    assert "pbjs.onEvent" in hooks_run["calls"]
+
+
+def test_source_never_calls_behaviour_changing_apis() -> None:
+    code = "\n".join(
+        line for line in hook_source().splitlines() if not line.strip().startswith("//")
+    )
+    calls = re.findall(
+        r"\.(requestBids|refresh|setTargeting\w*|setConfig|display|destroySlots|enableServices)\s*\(",
+        code,
+    )
+    assert calls == []
+
+
+def test_prebid_instance_config_and_backfill(hooks_run: dict) -> None:
+    sent = hooks_run["sent"]
+    [instance] = by_type(sent, "prebid", "instance")
+    assert instance["version"] == "v9.19.0" and instance["instance"] == "pbjs"
+    assert instance["data"]["bidderTimeout"] == 1800
+    assert instance["data"]["s2s"][0]["bidders"] == ["openx"]
+    assert instance["data"]["userIds"] == ["id5Id"]
+    [init] = by_type(sent, "prebid", "auctionInit")  # happened before the hooks attached
+    assert init["backfill"] is True
+    unit = init["data"]["adUnits"][0]
+    assert unit["video"]["placement"] == 5 and unit["bidders"] == ["ttd", "kueezrtb"]
+
+
+def test_prebid_auction_events(hooks_run: dict) -> None:
+    sent = hooks_run["sent"]
+    [requested] = by_type(sent, "prebid", "bidRequested")
+    assert requested["data"]["bidder"] == "ttd" and requested["data"]["source"] == "client"
+    [bid] = by_type(sent, "prebid", "bidResponse")
+    assert bid["data"]["cpm"] == 0.42 and bid["data"]["size"] == "300x250"
+    assert bid["data"]["meta"]["advertiserDomains"] == ["brand.example"]
+    assert by_type(sent, "prebid", "noBid")[0]["data"]["bidder"] == "ttd"
+    assert [e["data"]["bidder"] for e in by_type(sent, "prebid", "bidTimeout")] == ["openx", "ix"]
+    [end] = by_type(sent, "prebid", "auctionEnd")
+    assert end["data"]["noBids"] == 2
+    assert end["data"]["targeting"]["ad-1"]["hb_bidder"] == "kueezrtb"
+
+
+def test_a_failing_handler_reports_instead_of_throwing(hooks_run: dict) -> None:
+    errors = by_type(hooks_run["sent"], "winad", "hookError")
+    assert len(errors) == 1 and errors[0]["message"]
+
+
+def test_gpt_render_events(hooks_run: dict) -> None:
+    sent = hooks_run["sent"]
+    assert by_type(sent, "gpt", "instance")[0]["version"] == "2026112801"
+    [render] = by_type(sent, "gpt", "slotRenderEnded")
+    data = render["data"]
+    assert data["adUnitPath"] == "/123/medal" and data["isEmpty"] is False
+    assert data["size"] == "300x250" and data["lineItemId"] == 42
+    assert data["hb"] == {"hb_bidder": ["kueezrtb"]}
+
+
+# -- Python side -------------------------------------------------------------------------
+
+
+def test_setup_adds_binding_and_script_before_resume_on_pages_only() -> None:
+    async def scenario():
+        conn = FakeConn()
+        manager = SessionManager(conn, setup=setup_with_hooks("/*hooks*/"))
+        manager.register()
+        conn.emit("Target.attachedToTarget", attach_event("P", "TP", "page"))
+        conn.emit("Target.attachedToTarget", attach_event("F", "TF", "iframe"), "P")
+        await settle()
+        return conn
+
+    conn = asyncio.run(scenario())
+    page = [m for m, _, sid in conn.sent if sid == "P"]
+    assert page.index("Runtime.addBinding") < page.index("Page.addScriptToEvaluateOnNewDocument")
+    assert page.index("Page.addScriptToEvaluateOnNewDocument") < page.index(RESUME)
+    frame = [m for m, _, sid in conn.sent if sid == "F"]
+    assert "Page.addScriptToEvaluateOnNewDocument" not in frame and RESUME in frame
+
+
+def test_collector_maps_events_to_records() -> None:
+    conn = FakeConn()
+    collector = AdEventCollector(conn, Classifier.load_default())
+    records: list = []
+    collector.sinks.append(records.append)
+    collector.register()
+
+    def call(event: dict, name: str = BINDING) -> None:
+        conn.emit("Runtime.bindingCalled", {"name": name, "payload": json.dumps(event)}, "S1")
+
+    call(
+        {
+            "lib": "prebid", "type": "bidResponse", "version": "9.19.0", "instance": "pbjs",
+            "t": 1_700_000_000_500,
+            "data": {"auctionId": "A1", "bidder": "ttd", "adUnitCode": "ad-1", "cpm": 0.5,
+                     "currency": "USD", "size": "300x250", "mediaType": "banner",
+                     "source": "s2s", "timeToRespond": 211},
+        }
+    )  # fmt: skip
+    call({"lib": "gpt", "type": "slotRenderEnded", "data": {"adUnitPath": "/1/m", "isEmpty": True}})
+    call({"lib": "prebid", "type": "noBid"}, name="somethingElse")  # not our binding
+    conn.emit("Runtime.bindingCalled", {"name": BINDING, "payload": "{not json"}, "S1")
+
+    bid, render = records
+    assert (bid.vendor, bid.bidder, bid.cpm, bid.source) == ("The Trade Desk", "ttd", 0.5, "s2s")
+    assert bid.wall_time == 1_700_000_000.5 and bid.session_id == "S1"
+    assert bid.payload is not None and bid.payload["data"]["timeToRespond"] == 211
+    assert (render.library, render.ad_unit, render.status) == ("gpt", "/1/m", "empty")
+    assert collector.counters["bad_json"] == 1 and len(records) == 2
+
+
+def test_hook_source_is_packaged() -> None:
+    source = hook_source()
+    assert "__winad" in source and Path(__file__).exists()

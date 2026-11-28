@@ -442,7 +442,7 @@ class Redactor:
     def string(self, value: str, key: str | None) -> str:
         if key in KEEP_KEYS or (key and key.lower().endswith("id") and CDP_ID.fullmatch(value)):
             return value
-        if key == "postData":
+        if key in ("postData", "payload"):  # payload: ad hook events (Runtime.bindingCalled)
             return self.body(value)
         if key == "bytes":  # postDataEntries
             try:

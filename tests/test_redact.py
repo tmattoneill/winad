@@ -234,3 +234,20 @@ def test_emails_tokenised_and_long_runs_stay_fast(r: Redactor) -> None:
     start = time.perf_counter()
     r.text("A1b2C3d4" * 20_000)  # a long base64-like run with no @
     assert time.perf_counter() - start < 1.0
+
+
+def test_ad_hook_payload_is_walked_as_json() -> None:
+    r = Redactor(key=b"k" * 32)
+    event = {
+        "lib": "prebid", "type": "bidResponse", "version": "9.19.0",
+        "data": {"bidder": "ttd", "cpm": 0.42, "adId": "3f2a9c41b7e8d0aa",
+                 "vastUrl": "https://pbs.example/cache?uuid=9b1e6f0a-7c2d-4e5f-8a9b-0c1d2e3f4a5b"},
+    }  # fmt: skip
+    msg = {
+        "method": "Runtime.bindingCalled",
+        "params": {"name": "__winad", "payload": json.dumps(event)},
+    }
+    out = json.loads(r.message(msg)["params"]["payload"])
+    assert out["type"] == "bidResponse" and out["data"]["bidder"] == "ttd"
+    assert out["data"]["cpm"] == 0.42
+    assert "9b1e6f0a" not in out["data"]["vastUrl"]

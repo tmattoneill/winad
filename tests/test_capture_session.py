@@ -1,4 +1,5 @@
 import asyncio
+import json
 from pathlib import Path
 from typing import Any
 
@@ -200,3 +201,34 @@ def test_recording_stops_before_open_requests_are_closed() -> None:
 
     asyncio.run(scenario())
     assert open_at_stop == [1]
+
+
+def test_ad_hook_events_are_stored(tmp_path: Path) -> None:
+    def plan(n: int, conn: ClosableConn) -> None:
+        def traffic() -> None:
+            conn.emit("Target.attachedToTarget", attach_event(session="S1", type_="page"))
+            payload = {
+                "lib": "prebid",
+                "type": "noBid",
+                "version": "9.19.0",
+                "t": 1.7e12,
+                "data": {"auctionId": "A1", "bidder": "ttd", "adUnitCode": "ad-1"},
+            }
+            conn.emit(
+                "Runtime.bindingCalled", {"name": "__winad", "payload": json.dumps(payload)}, "S1"
+            )
+
+        asyncio.get_running_loop().call_later(0.02, traffic)
+
+    session, _, conns = make(tmp_path, plan, duration=0.2)
+    result = asyncio.run(session.run())
+    # The page got the hooks before it was resumed.
+    page = conns[0].methods("S1")
+    assert page.index("Page.addScriptToEvaluateOnNewDocument") < page.index(
+        "Runtime.runIfWaitingForDebugger"
+    )
+    assert result.runs[0]["ad_events"] == 1
+    store = Store(tmp_path / "w.db")
+    [event] = store.ad_events(result.session_id)
+    assert (event["type"], event["bidder"], event["vendor"]) == ("noBid", "ttd", "The Trade Desk")
+    store.close()
