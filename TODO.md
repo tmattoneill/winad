@@ -7,7 +7,9 @@ into their `project/phase-*.md` doc.
 
 - [x] Extract the session manager from `probe.py` into `winad/cdp/sessions.py`; probe uses it
   (also fixes the 30 s ad-page freeze: setup and resume are now posted back to back)
-- [ ] `tools/make_fixture.py`: cut and redact a short fixture from a recording
+- [x] `tools/make_fixture.py`: cut and redact a short fixture from a recording (`winad/cdp/redact.py`, leak check)
+- [x] `ReplayConnection` and reference counter (`winad/cdp/replay.py`, `winad/capture/reference.py`)
+- [ ] Commit the first fixture after Matt reviews its check report
 - [ ] Network request tracker: redirect hops, ExtraInfo pairing (both orders), timings, failures
 - [ ] WebSocket tracking for classified hosts
 - [ ] Body capture policy with caps; request bodies via `postData` / `getRequestPostData`
