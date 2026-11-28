@@ -8,7 +8,9 @@ the app.
 It works by launching the app with Chromium's `--remote-debugging-port` and listening over the
 Chrome DevTools Protocol, the same channel Chrome's DevTools uses. No changes to the app itself.
 
-**Status:** Phase 0, the probe. It answers one question: can WinAd see Medal's ad traffic?
+**Status:** Phase 0 (the probe) is done: WinAd sees Medal's full ad stack, including Prebid's
+internals ([results](project/phase-0-probe.md)). Phase 1, full capture into SQLite, is in
+progress ([spec](project/phase-1-capture-core.md)). Today the `probe` command is what you can run.
 
 ## Setup (Windows 11)
 
@@ -110,4 +112,8 @@ src/winad/
 tests/                 pytest suite
 ```
 
-The full build plan lives in the WinAd project doc.
+## Project docs
+
+- [`CLAUDE.md`](CLAUDE.md): north-star instructions for anyone (or any Claude session) working on WinAd
+- [`project/`](project/README.md): plan, decisions log, and one doc per phase
+- [`TODO.md`](TODO.md): current tasks and backlog
