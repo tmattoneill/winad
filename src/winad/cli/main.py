@@ -698,6 +698,36 @@ def creatives(
 
 
 @app.command()
+def report(
+    session: Annotated[int | None, typer.Option(help="Session id (default: the latest)")] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="HTML file (default: WinAd's reports folder)"),
+    ] = None,
+    db: DbOption = None,
+) -> None:
+    """Write a self-contained HTML report of a session (checks, video, IDs, creatives)."""
+    from winad.export.report import build_report
+    from winad.storage.db import Store
+
+    store = Store(_db_path(db))
+    session_id = store.resolve_session(session)
+    if session_id is None:
+        typer.echo("No sessions yet.")
+        raise typer.Exit(code=1)
+    if not store.parsed(session_id):
+        store.close()
+        _analyse(_db_path(db), session_id)
+        store = Store(_db_path(db))
+    html = build_report(store, session_id)
+    store.close()
+    path = output or data_dir() / "reports" / f"session-{session_id}.html"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(html, encoding="utf-8")
+    typer.echo(f"Wrote {path} (contains captured data; keep it local)")
+
+
+@app.command()
 def analyse(
     session: Annotated[int | None, typer.Argument(help="Session id (default: the latest)")] = None,
     db: DbOption = None,
