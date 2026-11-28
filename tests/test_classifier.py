@@ -79,3 +79,27 @@ def test_rejects_unknown_match_keys() -> None:
 def test_rejects_empty_match() -> None:
     with pytest.raises(ValueError, match="empty match"):
         Rule.from_dict({"vendor": "X", "category": "c", "match": {}})
+
+
+@pytest.mark.parametrize(
+    ("url", "vendor"),
+    [
+        ("https://prebid-server.rubiconproject.com/openrtb2/auction", "Prebid Server"),
+        ("https://amspbs.com/openrtb2/auction", "Prebid Server"),
+        ("https://exchange.kueezrtb.com/prebid/multi/x", "Kueez"),
+        ("https://prebid.smilewanted.com/", "SmileWanted"),
+        ("https://ssl.p.jwpcdn.com/player/v/8.51.19/vast.js", "JW Player"),
+        ("https://bid.g.doubleclick.net/dbm/vast", "Google DV360 (VAST)"),
+        ("https://maestro-ew1.tps.dv.tech/x", "DoubleVerify"),
+        ("https://prebid.newbidder.io/bid", "Unknown Prebid bidder"),
+    ],
+)
+def test_vendors_seen_in_medal_probe(clf: Classifier, url: str, vendor: str) -> None:
+    match = clf.classify(url)
+    assert match is not None and match.vendor == vendor
+
+
+def test_first_party_hosts_ignored(clf: Classifier) -> None:
+    assert clf.classify("https://api-v2.medal.tv/hls/x/master.m3u8") is None
+    assert clf.is_ignored("cdn.medal.tv")
+    assert not clf.is_ignored("notmedal.tv")

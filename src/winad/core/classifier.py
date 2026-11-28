@@ -70,8 +70,14 @@ class Rule:
 
 
 class Classifier:
-    def __init__(self, rules: list[Rule]):
+    def __init__(self, rules: list[Rule], ignore_hosts: tuple[str, ...] = ()):
         self.rules = rules
+        self.ignore_hosts = tuple(h.lower() for h in ignore_hosts)
+
+    def is_ignored(self, host: str) -> bool:
+        """First-party/app hosts that are never ads and shouldn't clutter reports."""
+        host = host.lower()
+        return any(host == s or host.endswith("." + s) for s in self.ignore_hosts)
 
     def classify(self, url: str) -> Match | None:
         """Return the first matching rule's vendor and category, or None for non-ad traffic."""
@@ -82,6 +88,8 @@ class Classifier:
         if parts.scheme not in ("http", "https", "ws", "wss"):
             return None
         host = (parts.hostname or "").lower()
+        if self.is_ignored(host):
+            return None
         path = parts.path or "/"
         for rule in self.rules:
             if rule.matches(host, path):
@@ -91,7 +99,10 @@ class Classifier:
     @classmethod
     def from_yaml(cls, text: str) -> Classifier:
         raw = yaml.safe_load(text) or {}
-        return cls([Rule.from_dict(r) for r in raw.get("rules") or []])
+        return cls(
+            [Rule.from_dict(r) for r in raw.get("rules") or []],
+            tuple(str(h) for h in raw.get("ignore_hosts") or ()),
+        )
 
     @classmethod
     def load_default(cls) -> Classifier:

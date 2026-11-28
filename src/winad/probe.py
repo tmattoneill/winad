@@ -34,6 +34,8 @@ AUTO_ATTACH = {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": Tr
 TOP_LEVEL_TYPES = {"page", "webview", "service_worker", "shared_worker", "background_page", "other"}
 # Types that have a DOM and support the Page domain and library detection.
 PAGE_LIKE = {"page", "webview", "iframe", "background_page"}
+# Target types that only print with --verbose (Medal's ads create 100+ of these per session).
+QUIET_TYPES = {"iframe", "worker", "service_worker", "shared_worker"}
 
 NETWORK_BUFFERS = {"maxTotalBufferSize": 100_000_000, "maxResourceBufferSize": 10_000_000}
 
@@ -73,6 +75,7 @@ DETECT_JS = r"""
     } : null;
     const ima = window.google && window.google.ima;
     r.ima = ima ? { version: ima.VERSION || null } : null;
+    r.jwplayer = typeof window.jwplayer === 'function' ? { version: window.jwplayer.version || null } : null;
     r.tcf = typeof window.__tcfapi === 'function';
     r.gpp = typeof window.__gpp === 'function';
     r.idGlobals = { ats: !!window.ats, id5: !!(window.ID5 || window.id5), uid2: !!(window.__uid2 || window.UID2) };
@@ -119,8 +122,11 @@ class TargetState:
 
     @property
     def label(self) -> str:
-        host = urlsplit(self.url).hostname or self.url[:40] or self.title[:40]
-        return f"[{self.type} {host}]"
+        if self.url.startswith("file:"):
+            host = "app"  # the Electron app's own UI, loaded from disk
+        else:
+            host = urlsplit(self.url).hostname or self.url[:40] or self.title[:40]
+        return f"[{self.type} {host}]".replace(" ]", "]")
 
 
 @dataclass
@@ -241,13 +247,16 @@ class Probe:
         self.targets[session_id] = state
         self.attached_target_ids.add(target_id)
         self.known_targets[target_id] = info
-        note = "  (attached late: may have missed early requests)" if late else ""
-        self.out.line(
-            "ATT",
-            state.label,
-            f"{state.title or ''} {state.url}{note}".strip(),
-            "yellow" if late else "cyan",
-        )
+        # Ad creatives churn through dozens of short-lived iframes and workers; listing each
+        # one buries the useful lines, so only pages (and anything attached late) print.
+        if late or self.verbose or state.type not in QUIET_TYPES:
+            note = "  (attached late: may have missed early requests)" if late else ""
+            self.out.line(
+                "ATT",
+                state.label,
+                f"{state.title or ''} {state.url}{note}".strip(),
+                "yellow" if late else "cyan",
+            )
         await self.setup_target(state, waiting=waiting)
 
     def _live_session_for(self, target_id: str) -> TargetState | None:
@@ -295,7 +304,8 @@ class Probe:
             return
         state.detached = True
         self.attached_target_ids.discard(state.target_id)
-        self.out.line("DET", state.label, "detached", "dim")
+        if self.verbose or state.type not in QUIET_TYPES:
+            self.out.line("DET", state.label, "detached", "dim")
 
     def on_target_created(self, params: dict[str, Any], _parent: str | None) -> None:
         info = params["targetInfo"]
@@ -310,7 +320,7 @@ class Probe:
             if state.target_id == info["targetId"] and state.url != info.get("url", state.url):
                 state.url = info.get("url", state.url)
                 state.title = info.get("title", state.title)
-                if self.verbose or state.type == "webview":
+                if self.verbose or state.type not in QUIET_TYPES:
                     self.out.line("NAV", state.label, state.url, "cyan")
 
     # -- network ----------------------------------------------------------------------
@@ -332,7 +342,7 @@ class Probe:
         match = self.classifier.classify(url)
         if match is None:
             host = urlsplit(url).hostname
-            if host:
+            if host and not self.classifier.is_ignored(host):
                 self.stats.unclassified_hosts[host] += 1
             return
         key = f"{match.category} / {match.vendor}"
@@ -455,7 +465,14 @@ class Probe:
         ]
         gpt = [s for s in detections if (s.detection or {}).get("gpt")]
         ima = [s for s in detections if (s.detection or {}).get("ima")]
-        webviews = [s for s in targets if s.type == "webview"]
+        jw = [s for s in detections if (s.detection or {}).get("jwplayer")]
+        # Where the ads actually live: any page-like target running Prebid or GPT.
+        # (In Medal this is a medal.tv/ads/... page, not a <webview>.)
+        ad_pages = [
+            s
+            for s in detections
+            if (s.detection or {}).get("gpt") or (s.detection or {}).get("prebid")
+        ]
         late = [s for s in targets if s.attached_late]
         st = self.stats
         return {
@@ -472,6 +489,7 @@ class Probe:
                 }
                 for s in targets
             ],
+            "targets_by_type": dict(Counter(s.type for s in targets)),
             "requests_total": st.requests_total,
             "requests_by_target_type": dict(st.requests_by_target_type),
             "ad_requests": dict(st.ad_requests.most_common()),
@@ -484,7 +502,7 @@ class Probe:
             else round(st.first_ad_request_s, 2),
             "verdict": {
                 "connected": True,
-                "webview_targets": len(webviews),
+                "ad_pages": [{"target": s.label, "type": s.type, "url": s.url} for s in ad_pages],
                 "prebid": [
                     {
                         "target": s.label,
@@ -494,6 +512,7 @@ class Probe:
                 ],
                 "gpt": [s.label for s in gpt],
                 "ima": [s.label for s in ima],
+                "jwplayer": [s.label for s in jw],
                 "ad_requests": sum(st.ad_requests.values()),
                 "late_attaches": [s.label for s in late],
             },
@@ -518,6 +537,8 @@ def describe_detection(d: dict[str, Any]) -> str:
         parts.append(f"GPT {d['gpt'].get('version') or ''} ({d['gpt'].get('slots')} slots)".strip())
     if d.get("ima"):
         parts.append(f"IMA {d['ima'].get('version') or ''}".strip())
+    if d.get("jwplayer"):
+        parts.append(f"JW Player {d['jwplayer'].get('version') or ''}".strip())
     flags = [name for name in ("tcf", "gpp") if d.get(name)]
     flags += [name for name, present in (d.get("idGlobals") or {}).items() if present]
     if flags and parts:
@@ -549,10 +570,13 @@ def print_verdict(out: Output, summary: dict[str, Any], run_dir: Path) -> None:
     no = "bold red"
     warn = "bold yellow"
     out.text("OK   Connected to DevTools", ok)
-    out.text(
-        f"{'OK  ' if v['webview_targets'] else 'NO  '} Webview targets attached: {v['webview_targets']}",
-        ok if v["webview_targets"] else no,
-    )
+    counts = ", ".join(f"{n} {t}" for t, n in sorted(summary.get("targets_by_type", {}).items()))
+    out.text(f"OK   Targets attached: {counts or 'none'}", ok)
+    if v["ad_pages"]:
+        for page in v["ad_pages"]:
+            out.text(f"OK   Ads run in {page['type']}: {page['url']}", ok)
+    else:
+        out.text("NO   No page with Prebid or GPT found (try a longer run)", no)
     if v["prebid"]:
         for p in v["prebid"]:
             out.text(
@@ -567,9 +591,13 @@ def print_verdict(out: Output, summary: dict[str, Any], run_dir: Path) -> None:
         f"{'OK  ' if v['gpt'] else '--  '} GPT: {', '.join(v['gpt']) or 'not detected'}",
         ok if v["gpt"] else warn,
     )
+    players = [f"IMA in {t}" for t in v["ima"]] + [
+        f"JW Player in {t}" for t in v.get("jwplayer", [])
+    ]
     out.text(
-        f"{'OK  ' if v['ima'] else '--  '} IMA: {', '.join(v['ima']) or 'not seen (often loads only when a video ad plays)'}",
-        ok if v["ima"] else warn,
+        f"{'OK  ' if players else '--  '} Video player: "
+        + (", ".join(players) or "none seen (often loads only when a video ad plays)"),
+        ok if players else warn,
     )
     first = summary.get("first_ad_request_s")
     out.text(
