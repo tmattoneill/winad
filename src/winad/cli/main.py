@@ -230,16 +230,30 @@ def capture(
     exe: Annotated[Path | None, typer.Option(help="Override the app executable path")] = None,
     verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Print every request")] = False,
     db: DbOption = None,
+    keep_days: Annotated[
+        int, typer.Option(help="First delete unlabelled sessions older than this (0: keep all)")
+    ] = 14,
     debug: Annotated[bool, typer.Option(help="Debug logging to stderr")] = False,
 ) -> None:
     """Capture the app's traffic, console and bodies into the database until stopped."""
     from winad.capture.session import CaptureSession, LiveApp
+    from winad.storage.db import Store
 
     if on_exit not in ("relaunch", "stop"):
         raise typer.BadParameter("--on-exit must be 'relaunch' or 'stop'")
     _setup_logging(debug)
     console = Console(highlight=False)
     out = RichOutput(console, time.monotonic())
+    if keep_days > 0:
+        store = Store(_db_path(db))
+        old = store.prunable(keep_days * 86400)
+        store.close()
+        if old:
+            n, files = _delete_sessions(_db_path(db), old, keep_recordings=False)
+            out.text(
+                f"Pruned {n} unlabelled session(s) older than {keep_days} days ({files} recordings).",
+                "dim",
+            )
     prof = load_profile(profile)
     session = CaptureSession(
         prof,
@@ -327,13 +341,21 @@ def _when(ts: float | None) -> str:
     return datetime.fromtimestamp(ts).strftime("%d %b %H:%M:%S") if ts else "-"
 
 
-@app.command()
+sessions_app = typer.Typer(help="List capture sessions (default) or delete them.")
+app.add_typer(sessions_app, name="sessions")
+
+
+@sessions_app.callback(invoke_without_command=True)
 def sessions(
+    ctx: typer.Context,
     limit: Annotated[int, typer.Option(help="How many to list")] = 20,
     db: DbOption = None,
 ) -> None:
     """List capture sessions, newest first."""
     from winad.storage.db import Store
+
+    if ctx.invoked_subcommand is not None:
+        return
 
     store = Store(_db_path(db))
     table = Table(
@@ -350,6 +372,140 @@ def sessions(
         )  # fmt: skip
     Console().print(table)
     store.close()
+
+
+def _delete_sessions(db_path: Path, ids: list[int], keep_recordings: bool) -> tuple[int, int]:
+    """Delete sessions; their raw recordings too (only files under WinAd's captures folder).
+    Returns (sessions deleted, recording files deleted)."""
+    from winad.storage.db import Store
+
+    captures = (data_dir() / "captures").resolve()
+    store = Store(db_path)
+    files = 0
+    try:
+        for session_id in ids:
+            for path in store.delete_session(session_id):
+                target = Path(path).resolve()
+                if keep_recordings or not target.is_relative_to(captures) or not target.exists():
+                    continue
+                target.unlink()
+                files += 1
+    finally:
+        store.close()
+    return len(ids), files
+
+
+@sessions_app.command("delete")
+def sessions_delete(
+    ids: Annotated[list[int], typer.Argument(help="Session ids to delete")],
+    keep_recordings: Annotated[
+        bool, typer.Option(help="Keep the raw cdp.jsonl recordings on disk")
+    ] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask for confirmation")] = False,
+    db: DbOption = None,
+) -> None:
+    """Delete sessions and everything captured in them (and their raw recordings)."""
+    if not yes and not typer.confirm(f"Delete session(s) {', '.join(map(str, ids))} permanently?"):
+        raise typer.Exit(code=1)
+    n, files = _delete_sessions(_db_path(db), ids, keep_recordings)
+    typer.echo(f"Deleted {n} session(s) and {files} recording file(s).")
+
+
+@app.command()
+def prune(
+    older_than: Annotated[
+        str, typer.Option(help="Delete sessions that started longer ago than this")
+    ] = "14d",
+    include_labelled: Annotated[
+        bool, typer.Option(help="Also delete sessions that have a label")
+    ] = False,
+    vacuum: Annotated[bool, typer.Option(help="Then shrink the database file")] = False,
+    yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask for confirmation")] = False,
+    db: DbOption = None,
+) -> None:
+    """Delete old sessions (labelled ones are kept unless --include-labelled)."""
+    from winad.storage.db import Store
+
+    cutoff = _since(older_than)
+    assert cutoff is not None
+    store = Store(_db_path(db))
+    ids = store.prunable(time.time() - cutoff, keep_labelled=not include_labelled)
+    store.close()
+    if not ids:
+        typer.echo("Nothing to prune.")
+    else:
+        if not yes and not typer.confirm(
+            f"Delete {len(ids)} session(s): {', '.join(map(str, ids))}?"
+        ):
+            raise typer.Exit(code=1)
+        n, files = _delete_sessions(_db_path(db), ids, keep_recordings=False)
+        typer.echo(f"Deleted {n} session(s) and {files} recording file(s).")
+    if vacuum:
+        store = Store(_db_path(db))
+        store.vacuum()
+        store.close()
+        typer.echo("Database compacted.")
+
+
+@app.command()
+def har(
+    output: Annotated[Path, typer.Option("--output", "-o", help="HAR file to write")],
+    session: Annotated[int | None, typer.Option(help="Session id (default: the latest)")] = None,
+    vendor: Annotated[str | None, typer.Option(help="Only this vendor (part of the name)")] = None,
+    category: Annotated[str | None, typer.Option(help="Only this category")] = None,
+    since: Annotated[str | None, typer.Option(help="Only the last 30s, 10m, 2h ...")] = None,
+    include_all: Annotated[
+        bool, typer.Option("--all", help="Every request, not just ad traffic")
+    ] = False,
+    db: DbOption = None,
+) -> None:
+    """Export a session as HAR 1.2 (opens in Chrome/Edge DevTools, Charles, Fiddler)."""
+    import json
+
+    from winad.export.har import build_har
+    from winad.storage.db import Store
+
+    store = Store(_db_path(db))
+    session_id = store.resolve_session(session)
+    if session_id is None:
+        typer.echo("No sessions yet.")
+        raise typer.Exit(code=1)
+    data = build_har(
+        store, session_id, vendor=vendor, category=category, since=_since(since),
+        include_all=include_all,
+    )  # fmt: skip
+    store.close()
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(json.dumps(data, ensure_ascii=False), encoding="utf-8")
+    typer.echo(f"Wrote {len(data['log']['entries'])} entries from session {session_id} to {output}")
+
+
+@app.command()
+def tail(
+    vendor: Annotated[str | None, typer.Option(help="Only this vendor (part of the name)")] = None,
+    category: Annotated[str | None, typer.Option(help="Only this category")] = None,
+    include_all: Annotated[
+        bool, typer.Option("--all", help="Every request, not just ad traffic")
+    ] = False,
+    db: DbOption = None,
+) -> None:
+    """Follow a running capture from another terminal: ad requests and Prebid/GPT events."""
+    from winad.cli.tail import follow
+    from winad.storage.db import Store
+
+    store = Store(_db_path(db))
+    try:
+        follow(
+            store,
+            Console(highlight=False),
+            vendor=vendor,
+            category=category,
+            ads_only=not include_all,
+        )
+    except KeyboardInterrupt:
+        pass
+    finally:
+        store.close()
 
 
 @app.command()

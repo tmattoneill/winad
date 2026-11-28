@@ -540,7 +540,54 @@ class Store:
         ).fetchall()
         return [{**dict(row), "data": json.loads(row["data"])} for row in rows]
 
-    # -- reads ------------------------------------------------------------------------
+    # -- retention --------------------------------------------------------------------
+
+    def delete_session(self, session_id: int) -> list[str]:
+        """Delete a session and everything captured in it; blobs no other session uses go too.
+        Returns the raw recording paths its runs wrote (the caller decides about the files)."""
+        runs = "SELECT id FROM runs WHERE session_id = ?"
+        rows = f"SELECT id FROM requests WHERE run_id IN ({runs})"
+        recordings = [
+            r["record_path"]
+            for r in self.db.execute(
+                "SELECT record_path FROM runs WHERE session_id = ?", (session_id,)
+            )
+            if r["record_path"]
+        ]
+        with self.transaction():
+            for table in ("parsed", "headers", "bodies"):
+                self.db.execute(f"DELETE FROM {table} WHERE request_row IN ({rows})", (session_id,))
+            for table in ("requests", "targets", "console", "websocket_frames", "ad_events"):
+                self.db.execute(f"DELETE FROM {table} WHERE run_id IN ({runs})", (session_id,))
+            self.db.execute("DELETE FROM runs WHERE session_id = ?", (session_id,))
+            self.db.execute("DELETE FROM sessions WHERE id = ?", (session_id,))
+            self.db.execute(
+                "DELETE FROM blobs WHERE sha256 NOT IN"
+                " (SELECT blob_sha256 FROM bodies WHERE blob_sha256 IS NOT NULL)"
+            )
+        return recordings
+
+    def prunable(
+        self, older_than: float, *, keep_labelled: bool = True, now: float | None = None
+    ) -> list[int]:
+        """Sessions that started more than `older_than` seconds ago. Labelled sessions are kept
+        unless keep_labelled is False; a session still running (no end) in the last day is
+        never pruned."""
+        now = now or time.time()
+        rows = self.db.execute(
+            "SELECT id, label, started_at, ended_at FROM sessions WHERE started_at < ?",
+            (now - older_than,),
+        ).fetchall()
+        return [
+            r["id"]
+            for r in rows
+            if not (keep_labelled and r["label"])
+            and not (r["ended_at"] is None and now - r["started_at"] < 86400)
+        ]
+
+    def vacuum(self) -> None:
+        """Give freed space back to the disk (slow on a big database)."""
+        self.db.execute("VACUUM")
 
     def resolve_session(self, session_id: int | None) -> int | None:
         """The given session, or the newest one."""
