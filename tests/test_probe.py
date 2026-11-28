@@ -1,41 +1,9 @@
 import asyncio
-from typing import Any
+
+from fakes import Collect, FakeConn, attach_event, settle
 
 from winad.core.classifier import Classifier
 from winad.probe import Probe, describe_detection
-
-
-class FakeConn:
-    """Records commands; answers with canned results."""
-
-    def __init__(self, results: dict[str, Any] | None = None, failing: set[str] | None = None):
-        self.closed = asyncio.Event()
-        self.sent: list[tuple[str, dict, str | None]] = []
-        self.handlers: dict[str, list] = {}
-        self.results = results or {}
-        self.failing = failing or set()
-
-    def on(self, method, handler):
-        self.handlers.setdefault(method, []).append(handler)
-
-    async def send(self, method, params=None, session_id=None, timeout=30.0):
-        from winad.cdp.connection import CdpError
-
-        self.sent.append((method, params or {}, session_id))
-        if method in self.failing:
-            raise CdpError(method, {"code": -32601, "message": "not found"})
-        return self.results.get(method, {})
-
-
-class Collect:
-    def __init__(self):
-        self.lines: list[tuple[str, str, str]] = []
-
-    def line(self, tag, label, message, style=""):
-        self.lines.append((tag, label, message))
-
-    def text(self, message, style=""):
-        self.lines.append(("TEXT", "", message))
 
 
 def make_probe(conn=None):
@@ -46,23 +14,19 @@ def make_probe(conn=None):
     return probe, conn, out
 
 
-def attach_event(session="S1", target="T1", type_="webview", waiting=True):
-    return {
-        "sessionId": session,
-        "targetInfo": {
-            "targetId": target,
-            "type": type_,
-            "url": "https://ads.example.com/",
-            "title": "",
-        },
-        "waitingForDebugger": waiting,
-    }
+def attach(probe, conn, event, parent=None):
+    """Deliver Target.attachedToTarget the way the connection's reader does."""
+    conn.emit("Target.attachedToTarget", event, parent)
 
 
 def test_attach_enables_domains_before_resuming() -> None:
-    probe, conn, out = make_probe()
-    asyncio.run(probe.on_attached(attach_event(), None))
-    methods = [m for m, _, sid in conn.sent if sid == "S1"]
+    async def scenario():
+        probe, conn, out = make_probe()
+        attach(probe, conn, attach_event())
+        return conn, out
+
+    conn, out = asyncio.run(scenario())
+    methods = conn.methods("S1")
     assert methods[-1] == "Runtime.runIfWaitingForDebugger"
     for needed in (
         "Target.setAutoAttach",
@@ -76,24 +40,13 @@ def test_attach_enables_domains_before_resuming() -> None:
     assert out.lines[0][0] == "ATT"
 
 
-def test_resumes_even_when_domains_fail() -> None:
-    conn = FakeConn(failing={"Page.enable", "Log.enable"})
-    probe, conn, _ = make_probe(conn)
-    asyncio.run(probe.on_attached(attach_event(type_="service_worker"), None))
-    methods = [m for m, _, _ in conn.sent]
-    assert "Page.enable" not in methods  # not page-like
-    assert methods[-1] == "Runtime.runIfWaitingForDebugger"
-
-
-def test_no_resume_when_target_was_not_paused() -> None:
-    probe, conn, _ = make_probe()
-    asyncio.run(probe.on_attached(attach_event(waiting=False), None))
-    assert "Runtime.runIfWaitingForDebugger" not in [m for m, _, _ in conn.sent]
-
-
 def test_ad_requests_counted_and_printed() -> None:
-    probe, _, out = make_probe()
-    asyncio.run(probe.on_attached(attach_event(), None))
+    probe, conn, out = make_probe()
+
+    async def scenario():
+        attach(probe, conn, attach_event())
+
+    asyncio.run(scenario())
     probe.on_request(
         {
             "requestId": "1",
@@ -159,7 +112,8 @@ def test_detection_and_verdict() -> None:
     probe, conn, out = make_probe(conn)
 
     async def scenario():
-        await probe.on_attached(attach_event(), None)
+        attach(probe, conn, attach_event())
+        await settle()
         await probe.detect_all()
 
     asyncio.run(scenario())
@@ -175,61 +129,14 @@ def test_describe_detection_empty_page() -> None:
     assert describe_detection({"url": "x", "prebid": [], "gpt": None, "ima": None}) == ""
 
 
-def test_start_attaches_to_missed_targets() -> None:
-    conn = FakeConn(
-        results={
-            "Target.getTargets": {
-                "targetInfos": [
-                    {"targetId": "T9", "type": "webview", "url": "https://ads.example.com/"},
-                    {"targetId": "B1", "type": "browser", "url": ""},
-                ]
-            }
-        }
-    )
-    probe, conn, _ = make_probe(conn)
-
-    async def scenario():
-        await probe.start()
-        # Patch the delay down: run the pending attach checks immediately.
-        await asyncio.gather(*list(probe._background))
-
-    import winad.probe as mod
-
-    original = mod.asyncio.sleep
-
-    async def no_sleep(_delay):
-        await original(0)
-
-    mod.asyncio.sleep = no_sleep  # type: ignore[assignment]
-    try:
-        asyncio.run(scenario())
-    finally:
-        mod.asyncio.sleep = original  # type: ignore[assignment]
-    attaches = [p for m, p, _ in conn.sent if m == "Target.attachToTarget"]
-    assert attaches == [{"targetId": "T9", "flatten": True}]
-
-
-def test_duplicate_attach_is_resumed_and_dropped() -> None:
-    probe, conn, _ = make_probe()
-
-    async def scenario():
-        await probe.on_attached(attach_event(session="S1", target="T1"), None)
-        await probe.on_attached(attach_event(session="S2", target="T1"), "S1")
-
-    asyncio.run(scenario())
-    assert list(probe.targets) == ["S1"]
-    s2 = [(m, p) for m, p, sid in conn.sent if sid == "S2"]
-    assert s2 == [("Runtime.runIfWaitingForDebugger", {})]
-    assert ("Target.detachFromTarget", {"sessionId": "S2"}, None) in conn.sent
-
-
 def test_library_line_not_repeated_when_only_counts_change() -> None:
     base = {"url": "x", "prebid": [{"name": "pbjs", "version": "v9.0.0"}], "videoElements": 0}
     conn = FakeConn(results={"Runtime.evaluate": {"result": {"value": base}}})
     probe, conn, out = make_probe(conn)
 
     async def scenario():
-        await probe.on_attached(attach_event(), None)
+        attach(probe, conn, attach_event())
+        await settle()
         await probe.detect_all()
         conn.results["Runtime.evaluate"] = {"result": {"value": {**base, "videoElements": 3}}}
         await probe.detect_all()
@@ -239,11 +146,11 @@ def test_library_line_not_repeated_when_only_counts_change() -> None:
 
 
 def test_iframes_attach_quietly_but_pages_print() -> None:
-    probe, _, out = make_probe()
+    probe, conn, out = make_probe()
 
     async def scenario():
-        await probe.on_attached(attach_event(session="S1", target="T1", type_="page"), None)
-        await probe.on_attached(attach_event(session="S2", target="T2", type_="iframe"), "S1")
+        attach(probe, conn, attach_event(session="S1", target="T1", type_="page"))
+        attach(probe, conn, attach_event(session="S2", target="T2", type_="iframe"), "S1")
 
     asyncio.run(scenario())
     assert [label for tag, label, _ in out.lines if tag == "ATT"] == ["[page ads.example.com]"]
@@ -255,13 +162,6 @@ def test_first_party_hosts_not_listed_as_unclassified() -> None:
     probe.on_request({"requestId": "1", "request": {"url": "https://cdn.medal.tv/x.js"}}, None)
     probe.on_request({"requestId": "2", "request": {"url": "https://new-vendor.example/x"}}, None)
     assert dict(probe.stats.unclassified_hosts) == {"new-vendor.example": 1}
-
-
-def test_app_ui_page_label() -> None:
-    from winad.probe import TargetState
-
-    state = TargetState("S", "T", "page", "file:///C:/Medal/app.asar/renderer.html", "")
-    assert state.label == "[page app]"
 
 
 def test_print_verdict_smoke(tmp_path) -> None:
@@ -276,7 +176,8 @@ def test_print_verdict_smoke(tmp_path) -> None:
     probe, _, out = make_probe(conn)
 
     async def scenario():
-        await probe.on_attached(attach_event(type_="page"), None)
+        attach(probe, conn, attach_event(type_="page"))
+        await settle()
         await probe.detect_all()
 
     asyncio.run(scenario())
@@ -285,3 +186,17 @@ def test_print_verdict_smoke(tmp_path) -> None:
     assert "Ads run in page: https://ads.example.com/" in text
     assert "Prebid v9.19.0" in text
     assert "JW Player in [page ads.example.com]" in text
+
+
+def test_summary_reports_pause_times() -> None:
+    async def scenario():
+        probe, conn, _ = make_probe()
+        attach(probe, conn, attach_event(type_="page"))
+        await settle()
+        return probe
+
+    probe = asyncio.run(scenario())
+    summary = probe.summary({})
+    assert summary["pauses"]["count"] == 1
+    assert summary["targets"][0]["paused_ms"] is not None
+    assert summary["session_counters"]["attached"] == 1

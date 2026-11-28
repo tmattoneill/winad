@@ -68,14 +68,21 @@ class Recorder:
             self._fh = None
 
 
+_CLOSED = "CDP connection closed while waiting for {}"
+
+
 class CdpConnection:
     def __init__(self, transport: Transport, recorder: Recorder | None = None):
         self._transport = transport
         self._recorder = recorder
         self._next_id = 0
-        self._pending: dict[int, tuple[str, asyncio.Future[dict[str, Any]]]] = {}
+        # id -> (method, session id, future). Entries leave when the reply arrives, the
+        # caller stops waiting, the target's session detaches, or the socket closes.
+        self._pending: dict[int, tuple[str, str | None, asyncio.Future[dict[str, Any]]]] = {}
         self._handlers: dict[str, list[EventHandler]] = defaultdict(list)
+        self._outgoing: asyncio.Queue[str] = asyncio.Queue()
         self._reader: asyncio.Task[None] | None = None
+        self._writer: asyncio.Task[None] | None = None
         self._handler_tasks: set[asyncio.Task[Any]] = set()
         self.closed = asyncio.Event()
         self.close_reason: BaseException | None = None
@@ -88,6 +95,39 @@ class CdpConnection:
 
     async def start(self) -> None:
         self._reader = asyncio.create_task(self._read_loop(), name="cdp-reader")
+        self._writer = asyncio.create_task(self._write_loop(), name="cdp-writer")
+
+    def post(
+        self,
+        method: str,
+        params: dict[str, Any] | None = None,
+        session_id: str | None = None,
+    ) -> asyncio.Future[dict[str, Any]]:
+        """Queue a command without waiting; returns a future for its result.
+
+        Messages go on the wire in exactly the order post() is called, so a burst such as
+        "enable domains, then resume the target" can be sent back to back. That matters:
+        Chromium answers some enable commands only after a paused target resumes, so
+        awaiting each reply before resuming stalls the target until the timeout.
+
+        The future fails with CdpError if the browser rejects the command, or with
+        ConnectionError if the socket or the target's session goes away first.
+        """
+        if self.closed.is_set():
+            raise ConnectionError(f"CDP connection is closed; cannot send {method}")
+        self._next_id += 1
+        msg_id = self._next_id
+        message: dict[str, Any] = {"id": msg_id, "method": method, "params": params or {}}
+        if session_id:
+            message["sessionId"] = session_id
+        future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
+        self._pending[msg_id] = (method, session_id, future)
+        future.add_done_callback(lambda _f: self._pending.pop(msg_id, None))
+        text = json.dumps(message, separators=(",", ":"))
+        if self._recorder:
+            self._recorder.write("out", text)
+        self._outgoing.put_nowait(text)
+        return future
 
     async def send(
         self,
@@ -97,34 +137,20 @@ class CdpConnection:
         timeout: float = 30.0,
     ) -> dict[str, Any]:
         """Send a command and wait for its result. Raises CdpError if the browser rejects it."""
-        if self.closed.is_set():
-            raise ConnectionError(f"CDP connection is closed; cannot send {method}")
-        self._next_id += 1
-        msg_id = self._next_id
-        message: dict[str, Any] = {"id": msg_id, "method": method, "params": params or {}}
-        if session_id:
-            message["sessionId"] = session_id
-        future: asyncio.Future[dict[str, Any]] = asyncio.get_running_loop().create_future()
-        self._pending[msg_id] = (method, future)
-        text = json.dumps(message, separators=(",", ":"))
-        if self._recorder:
-            self._recorder.write("out", text)
-        try:
-            await self._transport.send(text)
-            return await asyncio.wait_for(future, timeout)
-        finally:
-            self._pending.pop(msg_id, None)
+        return await asyncio.wait_for(self.post(method, params, session_id), timeout)
 
     async def close(self) -> None:
-        if self._reader is not None:
-            self._reader.cancel()
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await self._reader
+        for task in (self._reader, self._writer):
+            if task is not None:
+                task.cancel()
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
         for task in list(self._handler_tasks):
             task.cancel()
         with contextlib.suppress(Exception):  # already closed by the other side
             await self._transport.close()
         self.closed.set()
+        self._fail_pending(lambda _sid: True, _CLOSED)
 
     # -- internals --------------------------------------------------------------------
 
@@ -148,18 +174,32 @@ class CdpConnection:
             log.debug("CDP reader stopped: %r", exc)
         finally:
             self.closed.set()
-            for method, future in list(self._pending.values()):
-                if not future.done():
-                    future.set_exception(
-                        ConnectionError(f"CDP connection closed while waiting for {method}")
-                    )
+            self._fail_pending(lambda _sid: True, _CLOSED)
+
+    async def _write_loop(self) -> None:
+        try:
+            while True:
+                text = await self._outgoing.get()
+                await self._transport.send(text)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            self.close_reason = self.close_reason or exc
+            log.debug("CDP writer stopped: %r", exc)
+            self.closed.set()
+            self._fail_pending(lambda _sid: True, _CLOSED)
+
+    def _fail_pending(self, which: Callable[[str | None], bool], template: str) -> None:
+        for method, session_id, future in list(self._pending.values()):
+            if which(session_id) and not future.done():
+                future.set_exception(ConnectionError(template.format(method)))
 
     def _dispatch(self, message: dict[str, Any]) -> None:
         if "id" in message:
-            entry = self._pending.get(message["id"])
+            entry = self._pending.pop(message["id"], None)
             if entry is None:
-                return  # a reply to a command that already timed out
-            method, future = entry
+                return  # a reply to a command nobody is waiting for any more
+            method, _session, future = entry
             if future.done():
                 return
             if "error" in message:
@@ -173,6 +213,10 @@ class CdpConnection:
             return
         params = message.get("params") or {}
         session_id = message.get("sessionId")
+        if method == "Target.detachedFromTarget":
+            # Commands still waiting on that target will never be answered.
+            gone = params.get("sessionId")
+            self._fail_pending(lambda sid: sid == gone, "target detached while waiting for {}")
         for handler in self._handlers.get(method, ()):
             self._run_handler(handler, method, params, session_id)
 

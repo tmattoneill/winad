@@ -9,9 +9,11 @@ First run: 28 Nov 2026, Medal on Windows 11 ARM64 (Parallels), Chromium 152, ~2 
 ## How Medal is put together
 
 - **UI:** a `file://` page loaded from `app.asar` (`renderer.min.html`). Labelled `[page app]`.
-- **Ads:** a separate `page` target (an embedded Electron view, not a `<webview>` tag). It sits
-  blank until about 65 s after launch, then loads `https://medal.tv/ads/billboard_multi_large?...`
-  and reloads when app focus changes (`appState=focused` / `blurred`).
+- **Ads:** a separate `page` target (an embedded Electron view, not a `<webview>` tag). It
+  loads `https://medal.tv/ads/billboard_multi_large?...` about 8–9 s after launch and reloads
+  when app focus changes (`appState=focused` / `blurred`). *Corrected 28 Nov:* the probe first
+  reported ~65 s; that delay was the probe itself holding the page paused for 30 s (see
+  below).
 - **Creatives:** 100+ short-lived cross-site iframes (OOPIFs) and a few workers per session.
 - **Ad page URL parameters** carry Medal's first-party targeting: placement (`ap`), `ppid`,
   `uid`, `appState`, `locale`, consent flag, and `at` (base64 JSON with game and genre interests,
@@ -36,6 +38,20 @@ First run: 28 Nov 2026, Medal on Windows 11 ARM64 (Parallels), Chromium 152, ~2 
 - Iframes and workers attach quietly unless `--verbose`.
 - ~30 vendors added to `rules.yaml`; `ignore_hosts` keeps Medal's own traffic out of reports.
 - JW Player detection added.
+
+## Correction: the probe froze the ad page (fixed in Phase 1, M0)
+
+The Phase 0 probe awaited each `*.enable` reply before resuming a paused target. Chromium
+answers those replies for a new page only after it resumes, so the ad page sat paused for the
+full 30 s command timeout in every run, and in the first run ~35 creative iframes were held for
+3–12 s each. WinAd now posts the setup commands and `Runtime.runIfWaitingForDebugger` back to
+back (`winad/cdp/sessions.py`). Re-run on 28 Nov: ad page loading 0.5 s after attach, first ad
+request at +7 s after launch, WinAd's own attach-to-resume latency 0.2 ms p95.
+
+Chromium still takes time to acknowledge setup under load: during Prebid's user-sync burst
+(~21 iframes/s under x64 emulation) the resume is acknowledged in 147 ms median, 1.4 s p95.
+That is the browser's queue, not WinAd waiting. Each session summary reports the ack times
+(`pauses`, per-target `paused_ms`); WinAd's own latency is checked from recordings.
 
 ## Still open from Phase 0
 

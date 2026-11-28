@@ -4,6 +4,8 @@ Newest first. One line each, with the reason. Link a project doc when there's mo
 
 | Date | Decision | Why |
 | --- | --- | --- |
+| 2026-11-28 | Post target setup and resume back to back; never await setup replies before resuming | Awaiting froze Medal's ad page for 30 s per load ([phase 0 correction](phase-0-probe.md)) |
+| 2026-11-28 | Measure attach overhead as WinAd latency (attach → resume sent) separately from Chromium's resume ack | Ack time reflects Chromium's queue under load, which WinAd can't control |
 | 2026-11-28 | `CLAUDE.md` holds north-star instructions only; phase docs and findings live in `./project/`; tasks in `TODO.md` | Keep every session's starting context small and stable |
 | 2026-11-28 | Develop and run on the Windows 11 ARM64 VM; build with Claude Code there | Launching and observing Medal only works next to Medal |
 | 2026-11-28 | Video hooks target JW Player first, IMA second | Probe saw JW Player's VAST plugin, not IMA ([phase 0](phase-0-probe.md)) |

@@ -159,3 +159,72 @@ def test_recorder_writes_both_directions(tmp_path: Path) -> None:
     assert [line["dir"] for line in lines] == ["out", "in"]
     assert lines[0]["msg"]["method"] == "Target.getTargets"
     assert lines[1]["msg"]["result"] == {"targetInfos": []}
+
+
+def test_post_puts_commands_on_the_wire_in_call_order() -> None:
+    async def scenario():
+        t = FakeTransport()
+        conn = CdpConnection(t)
+        await conn.start()
+        futures = [conn.post(m, session_id="S1") for m in ("A.one", "B.two", "C.three")]
+        await _until(lambda: len(t.sent) == 3)
+        assert [m["method"] for m in t.sent] == ["A.one", "B.two", "C.three"]
+        assert [m["id"] for m in t.sent] == [1, 2, 3]
+        # Replies can come back in any order.
+        t.push({"id": 3, "result": {"n": 3}})
+        t.push({"id": 1, "result": {"n": 1}})
+        t.push({"id": 2, "error": {"code": 1, "message": "nope"}})
+        assert await futures[0] == {"n": 1}
+        assert await futures[2] == {"n": 3}
+        with pytest.raises(CdpError):
+            await futures[1]
+        await conn.close()
+
+    asyncio.run(scenario())
+
+
+def test_detached_target_fails_its_pending_commands_only() -> None:
+    async def scenario():
+        t = FakeTransport()
+        conn = CdpConnection(t)
+        await conn.start()
+        gone = conn.post("Network.enable", session_id="S1")
+        other = conn.post("Network.enable", session_id="S2")
+        await _until(lambda: len(t.sent) == 2)
+        t.push({"method": "Target.detachedFromTarget", "params": {"sessionId": "S1"}})
+        with pytest.raises(ConnectionError, match="target detached"):
+            await gone
+        assert not other.done()
+        t.push({"id": 2, "result": {}})
+        assert await other == {}
+        assert conn._pending == {}
+        await conn.close()
+
+    asyncio.run(scenario())
+
+
+def test_timed_out_command_does_not_leak() -> None:
+    async def scenario():
+        t = FakeTransport()
+        conn = CdpConnection(t)
+        await conn.start()
+        with pytest.raises(TimeoutError):
+            await conn.send("Slow.command", timeout=0.01)
+        assert conn._pending == {}
+        t.push({"id": 1, "result": {}})  # late reply is ignored
+        await asyncio.sleep(0)
+        await conn.close()
+
+    asyncio.run(scenario())
+
+
+def test_post_after_close_raises() -> None:
+    async def scenario():
+        t = FakeTransport()
+        conn = CdpConnection(t)
+        await conn.start()
+        await conn.close()
+        with pytest.raises(ConnectionError):
+            conn.post("Anything")
+
+    asyncio.run(scenario())

@@ -21,23 +21,13 @@ from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 from winad.cdp.connection import CdpError
+from winad.cdp.sessions import PAGE_LIKE, Connection, SessionManager, TargetListener, TargetState
 from winad.core.classifier import Classifier, Match
 
 log = logging.getLogger(__name__)
 
-# Applied at browser level and again inside every attached target, so iframes, webview
-# guests and workers inside them are caught too. waitForDebuggerOnStart pauses each new
-# target until we've enabled Network etc., so its first requests aren't missed.
-AUTO_ATTACH = {"autoAttach": True, "waitForDebuggerOnStart": True, "flatten": True}
-
-# Top-level target types we attach to ourselves if auto-attach didn't pick them up.
-TOP_LEVEL_TYPES = {"page", "webview", "service_worker", "shared_worker", "background_page", "other"}
-# Types that have a DOM and support the Page domain and library detection.
-PAGE_LIKE = {"page", "webview", "iframe", "background_page"}
 # Target types that only print with --verbose (Medal's ads create 100+ of these per session).
 QUIET_TYPES = {"iframe", "worker", "service_worker", "shared_worker"}
-
-NETWORK_BUFFERS = {"maxTotalBufferSize": 100_000_000, "maxResourceBufferSize": 10_000_000}
 
 AD_KEYWORDS = re.compile(
     r"prebid|pbjs|googletag|\bgpt\b|\bima\b|vast|id5|\bats\b|liveramp|rampid|uid2|\btcf\b|\bgpp\b|"
@@ -89,44 +79,9 @@ DETECT_JS = r"""
 """
 
 
-class Connection(Protocol):
-    """The parts of CdpConnection the probe uses (lets tests pass a fake)."""
-
-    closed: asyncio.Event
-
-    def on(self, method: str, handler: Any) -> None: ...
-    async def send(
-        self,
-        method: str,
-        params: dict[str, Any] | None = None,
-        session_id: str | None = None,
-        timeout: float = 30.0,
-    ) -> dict[str, Any]: ...
-
-
 class Output(Protocol):
     def line(self, tag: str, label: str, message: str, style: str = "") -> None: ...
     def text(self, message: str, style: str = "") -> None: ...
-
-
-@dataclass
-class TargetState:
-    session_id: str
-    target_id: str
-    type: str
-    url: str
-    title: str
-    attached_late: bool = False
-    detached: bool = False
-    detection: dict[str, Any] | None = None
-
-    @property
-    def label(self) -> str:
-        if self.url.startswith("file:"):
-            host = "app"  # the Electron app's own UI, loaded from disk
-        else:
-            host = urlsplit(self.url).hostname or self.url[:40] or self.title[:40]
-        return f"[{self.type} {host}]".replace(" ]", "]")
 
 
 @dataclass
@@ -141,7 +96,7 @@ class ProbeStats:
     first_ad_request_s: float | None = None
 
 
-class Probe:
+class Probe(TargetListener):
     def __init__(
         self,
         conn: Connection,
@@ -151,6 +106,7 @@ class Probe:
         verbose: bool = False,
         all_console: bool = False,
         clock: Any = time.monotonic,
+        sessions: SessionManager | None = None,
     ):
         self.conn = conn
         self.classifier = classifier
@@ -159,22 +115,21 @@ class Probe:
         self.all_console = all_console
         self._clock = clock
         self.t0 = clock()
-        self.targets: dict[str, TargetState] = {}  # by session id
-        self.attached_target_ids: set[str] = set()
-        self.known_targets: dict[str, dict[str, Any]] = {}  # by target id
+        self.sessions = sessions or SessionManager(conn, clock=clock)
         self.requests: dict[tuple[str | None, str], tuple[str, Match]] = {}
         self.stats = ProbeStats()
-        self._attaching: set[str] = set()
-        self._background: set[asyncio.Task[Any]] = set()
+
+    @property
+    def targets(self) -> dict[str, TargetState]:
+        """Every target attached this run, by session id."""
+        return self.sessions.targets
 
     # -- setup ------------------------------------------------------------------------
 
     def register(self) -> None:
+        self.sessions.register()
+        self.sessions.listen(self)
         on = self.conn.on
-        on("Target.attachedToTarget", self.on_attached)
-        on("Target.detachedFromTarget", self.on_detached)
-        on("Target.targetCreated", self.on_target_created)
-        on("Target.targetInfoChanged", self.on_target_info_changed)
         on("Network.requestWillBeSent", self.on_request)
         on("Network.responseReceived", self.on_response)
         on("Network.loadingFailed", self.on_loading_failed)
@@ -183,72 +138,17 @@ class Probe:
         on("Log.entryAdded", self.on_log_entry)
 
     async def start(self) -> None:
-        await self.conn.send("Target.setDiscoverTargets", {"discover": True})
-        await self.conn.send("Target.setAutoAttach", AUTO_ATTACH)
-        result = await self.conn.send("Target.getTargets")
-        for info in result.get("targetInfos", []):
-            self.known_targets[info["targetId"]] = info
-            if info.get("type") in TOP_LEVEL_TYPES:
-                self._spawn(self._ensure_attached(info["targetId"], delay=1.5))
+        await self.sessions.start()
 
     def elapsed(self) -> float:
         return self._clock() - self.t0
 
-    def _spawn(self, coro: Any) -> None:
-        task = asyncio.ensure_future(coro)
-        self._background.add(task)
-        task.add_done_callback(self._background.discard)
-
-    async def _ensure_attached(self, target_id: str, delay: float) -> None:
-        """Attach to a target ourselves if auto-attach hasn't within `delay` seconds."""
-        await asyncio.sleep(delay)
-        if target_id in self.attached_target_ids or target_id in self._attaching:
-            return
-        info = self.known_targets.get(target_id)
-        if info is None:
-            return
-        self._attaching.add(target_id)
-        try:
-            await self.conn.send("Target.attachToTarget", {"targetId": target_id, "flatten": True})
-            # The resulting Target.attachedToTarget event carries no hint that we attached
-            # manually, so mark it here.
-            for state in self.targets.values():
-                if state.target_id == target_id:
-                    state.attached_late = True
-        except CdpError as exc:
-            log.debug("attachToTarget %s failed: %s", target_id, exc)
-        finally:
-            self._attaching.discard(target_id)
-
     # -- target events ----------------------------------------------------------------
 
-    async def on_attached(self, params: dict[str, Any], parent_session: str | None) -> None:
-        session_id = params["sessionId"]
-        info = params["targetInfo"]
-        target_id = info["targetId"]
-        waiting = bool(params.get("waitingForDebugger"))
-        if self._live_session_for(target_id) is not None:
-            # Already attached through another path (e.g. a webview offered both at browser
-            # level and by its host page). A second session would double-count everything,
-            # so let the target run and drop the duplicate.
-            if waiting:
-                await self._try("Runtime.runIfWaitingForDebugger", {}, session_id)
-            await self._try_browser("Target.detachFromTarget", {"sessionId": session_id})
-            return
-        late = target_id in self._attaching
-        state = TargetState(
-            session_id=session_id,
-            target_id=target_id,
-            type=info.get("type", "?"),
-            url=info.get("url", ""),
-            title=info.get("title", ""),
-            attached_late=late,
-        )
-        self.targets[session_id] = state
-        self.attached_target_ids.add(target_id)
-        self.known_targets[target_id] = info
+    def target_attached(self, state: TargetState) -> None:
         # Ad creatives churn through dozens of short-lived iframes and workers; listing each
         # one buries the useful lines, so only pages (and anything attached late) print.
+        late = state.attached_late
         if late or self.verbose or state.type not in QUIET_TYPES:
             note = "  (attached late: may have missed early requests)" if late else ""
             self.out.line(
@@ -257,71 +157,14 @@ class Probe:
                 f"{state.title or ''} {state.url}{note}".strip(),
                 "yellow" if late else "cyan",
             )
-        await self.setup_target(state, waiting=waiting)
 
-    def _live_session_for(self, target_id: str) -> TargetState | None:
-        for state in self.targets.values():
-            if state.target_id == target_id and not state.detached:
-                return state
-        return None
-
-    async def _try_browser(self, method: str, params: dict[str, Any]) -> dict | None:
-        try:
-            return await self.conn.send(method, params)
-        except (CdpError, ConnectionError, TimeoutError) as exc:
-            log.debug("%s: %s", method, exc)
-            return None
-
-    async def setup_target(self, state: TargetState, waiting: bool) -> None:
-        """Enable the domains we need in a newly attached target, then let it run."""
-        sid = state.session_id
-        commands: list[tuple[str, dict[str, Any]]] = [
-            ("Target.setAutoAttach", AUTO_ATTACH),
-            ("Network.enable", NETWORK_BUFFERS),
-            ("Runtime.enable", {}),
-            ("Log.enable", {}),
-        ]
-        if state.type in PAGE_LIKE:
-            commands.append(("Page.enable", {}))
-        try:
-            await asyncio.gather(*(self._try(m, p, sid) for m, p in commands))
-        finally:
-            # Always resume, even if something above failed, or the target stays frozen.
-            if waiting:
-                await self._try("Runtime.runIfWaitingForDebugger", {}, sid)
-
-    async def _try(self, method: str, params: dict[str, Any], session_id: str) -> dict | None:
-        """Send a command; some targets (e.g. workers) don't support every domain, so ignore that."""
-        try:
-            return await self.conn.send(method, params, session_id)
-        except (CdpError, ConnectionError, TimeoutError) as exc:
-            log.debug("%s in %s: %s", method, session_id, exc)
-            return None
-
-    def on_detached(self, params: dict[str, Any], _parent: str | None) -> None:
-        state = self.targets.get(params.get("sessionId", ""))
-        if state is None:
-            return
-        state.detached = True
-        self.attached_target_ids.discard(state.target_id)
+    def target_detached(self, state: TargetState) -> None:
         if self.verbose or state.type not in QUIET_TYPES:
             self.out.line("DET", state.label, "detached", "dim")
 
-    def on_target_created(self, params: dict[str, Any], _parent: str | None) -> None:
-        info = params["targetInfo"]
-        self.known_targets[info["targetId"]] = info
-        if info.get("type") in TOP_LEVEL_TYPES:
-            self._spawn(self._ensure_attached(info["targetId"], delay=1.5))
-
-    def on_target_info_changed(self, params: dict[str, Any], _parent: str | None) -> None:
-        info = params["targetInfo"]
-        self.known_targets[info["targetId"]] = info
-        for state in self.targets.values():
-            if state.target_id == info["targetId"] and state.url != info.get("url", state.url):
-                state.url = info.get("url", state.url)
-                state.title = info.get("title", state.title)
-                if self.verbose or state.type not in QUIET_TYPES:
-                    self.out.line("NAV", state.label, state.url, "cyan")
+    def target_changed(self, state: TargetState, old_url: str) -> None:
+        if self.verbose or state.type not in QUIET_TYPES:
+            self.out.line("NAV", state.label, state.url, "cyan")
 
     # -- network ----------------------------------------------------------------------
 
@@ -421,7 +264,7 @@ class Probe:
 
     async def detect_all(self, print_changes: bool = True) -> list[TargetState]:
         """Run DETECT_JS in every live page-like target; returns targets with results."""
-        live = [s for s in self.targets.values() if s.type in PAGE_LIKE and not s.detached]
+        live = [s for s in self.sessions.live() if s.type in PAGE_LIKE]
         await asyncio.gather(*(self._detect(s, print_changes) for s in live))
         return [s for s in live if s.detection is not None]
 
@@ -485,6 +328,8 @@ class Probe:
                     "url": s.url,
                     "title": s.title,
                     "attached_late": s.attached_late,
+                    "paused_ms": None if s.paused_ms is None else round(s.paused_ms, 1),
+                    "setup_errors": s.setup_errors,
                     "detection": s.detection,
                 }
                 for s in targets
@@ -500,6 +345,8 @@ class Probe:
             "first_ad_request_s": None
             if st.first_ad_request_s is None
             else round(st.first_ad_request_s, 2),
+            "pauses": self.sessions.pause_stats(),
+            "session_counters": dict(self.sessions.counters),
             "verdict": {
                 "connected": True,
                 "ad_pages": [{"target": s.label, "type": s.type, "url": s.url} for s in ad_pages],

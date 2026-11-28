@@ -12,12 +12,36 @@ Phase 3); this phase gets every request, response, body and console event captur
 - Medal restarting or updating mid-session is detected and capture resumes on its own.
 - Replay tests over recorded sessions pass without launching Medal.
 
+## What the Phase 0 recordings changed
+
+Checked against all three 28 Nov recordings before building; these override the sections below
+where they disagree.
+
+- **Never await setup before resume.** The probe's await froze the ad page for 30 s. Fixed in
+  M0 ([details](phase-0-probe.md)).
+- **Key requests by `requestId` per app run, not `(session, requestId)`.** 75–92 requests per
+  run start in one session and finish in another (iframe documents start in the parent page,
+  worker scripts in the page). No `requestId` had `requestWillBeSent` in two sessions.
+- **ExtraInfo arrives first for 66–200 requests per run;** a few requests have more or fewer
+  ExtraInfo events than hops. Redirect chains reach 5 hops.
+- **Body fetches can race target detach** (2–28 requests per run finish < 250 ms before their
+  target goes away). Record the failure rather than hide it.
+- **Volumes are small:** ~5 requests/s, ad response bodies ~1.7 MB per 5 min. Initiator stacks
+  are the largest field; store a trimmed form.
+- **Attach overhead:** acceptance is WinAd's own latency (attach seen → resume sent), not
+  Chromium's ack time, which reaches ~1.4 s p95 during user-sync bursts under emulation.
+
+## Implementation order
+
+M0 session manager (done) → M1 redacted fixtures and replay → M2 network tracker → M3 bodies →
+M4 console → M5 SQLite store → M6 capture session, relaunch and CLI → M7 2-hour soak.
+
 ## Modules
 
 | Module | Responsibility |
 | --- | --- |
 | `winad/cdp/sessions.py` | Session manager, extracted from `probe.py`: browser-level auto-attach, recursive child auto-attach, pause-on-start, de-duplicated attaches, late-attach fallback, target registry with type/URL updates. Emits target lifecycle events. |
-| `winad/capture/network.py` | Request tracker: correlates `requestWillBeSent`, `requestWillBeSentExtraInfo`, `responseReceived`, `responseReceivedExtraInfo`, `dataReceived`, `loadingFinished`, `loadingFailed` per (session, requestId). Each redirect hop becomes its own record linked to the next. ExtraInfo can arrive before or after its main event; handle both orders. Tracks WebSockets (created, frames, closed) for classified hosts. |
+| `winad/capture/network.py` | Request tracker: correlates `requestWillBeSent`, `requestWillBeSentExtraInfo`, `responseReceived`, `responseReceivedExtraInfo`, `dataReceived`, `loadingFinished`, `loadingFailed` per `requestId` within an app run (events from any session merge). Each redirect hop becomes its own record linked to the next. ExtraInfo can arrive before or after its main event; handle both orders. Tracks WebSockets (created, frames, closed) for classified hosts. |
 | `winad/capture/bodies.py` | Body policy: fetch `Network.getResponseBody` immediately on `loadingFinished` for ad-classified requests; request bodies from `postData`, or `Network.getRequestPostData` when `hasPostData` is set without data. Cap 2 MB; images, video and fonts get size, MIME and SHA-256 only. |
 | `winad/capture/console.py` | Console API calls, exceptions and `Log.entryAdded` as records (level, text, source, stack, target). |
 | `winad/storage/db.py` | SQLite in WAL mode; one writer task fed by a bounded `asyncio.Queue`; batched inserts; schema migrations by version number. |

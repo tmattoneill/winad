@@ -5,7 +5,8 @@ into their `project/phase-*.md` doc.
 
 ## Phase 1: capture core ([spec](project/phase-1-capture-core.md))
 
-- [ ] Extract the session manager from `probe.py` into `winad/cdp/sessions.py`; probe uses it
+- [x] Extract the session manager from `probe.py` into `winad/cdp/sessions.py`; probe uses it
+  (also fixes the 30 s ad-page freeze: setup and resume are now posted back to back)
 - [ ] `tools/make_fixture.py`: cut and redact a short fixture from a recording
 - [ ] Network request tracker: redirect hops, ExtraInfo pairing (both orders), timings, failures
 - [ ] WebSocket tracking for classified hosts
