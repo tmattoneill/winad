@@ -32,7 +32,7 @@ into their `project/phase-*.md` doc.
 - [ ] Library detection in all frames, not just each target's main frame (video players in creative iframes)
 - [ ] Parse the ad page URL's targeting parameters (`ap`, `ppid`, `appState`, base64 `at`) as a data signal (Phase 3)
 - [ ] JW Player event hooks for video (Phase 3); IMA second
-- [ ] Identify unknown hosts: `ad-score.com`, `omni-dex.io`, `clean.gg`, owner of `cootlogix.com`
+- [ ] Identify unknown hosts: `ad-score.com`, `clean.gg`; confirm the companies behind bidders `cootlogix.com`, `omni-dex.io`, `yellowblue.io`, `iionads.com`
 - [ ] Confirm Medal's outstream renderer, and whether Aditude's player is JW Player-based
 - [ ] Option to launch the app onto the logged-in desktop when WinAd runs over SSH
 - [ ] Phase 2: HAR export, REST + SSE API, CLI, retention

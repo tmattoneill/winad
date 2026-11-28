@@ -99,6 +99,30 @@ def test_vendors_seen_in_medal_probe(clf: Classifier, url: str, vendor: str) -> 
     assert match is not None and match.vendor == vendor
 
 
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        # The Trade Desk bids direct through its Prebid adapter; the rest of adsrvr.org is sync.
+        ("https://direct.adsrvr.org/bid/bidder/abc123", ("The Trade Desk", "ssp")),
+        ("https://vat-bid.adsrvr.org/bid/feedback/openx?t=1", ("The Trade Desk (bid feedback)", "ssp")),
+        ("https://match.adsrvr.org/track/usersync?us_privacy=1", ("The Trade Desk", "identity")),
+        ("https://exchange.omni-dex.io/prebid/multi/x", ("Omnidex", "ssp")),
+        ("https://hb.yellowblue.io/hb-multi", ("Yellowblue", "ssp")),
+        ("https://ads-2474f.iionads.com/hb", ("Iion", "ssp")),
+        ("https://bids.newexchange.example/prebid/multi/1", ("Unknown Prebid bidder", "ssp")),
+        ("https://bids.newexchange.example/hb-multi", ("Unknown Prebid bidder", "ssp")),
+    ],
+)  # fmt: skip
+def test_bidders_seen_in_soak(clf: Classifier, url: str, expected: tuple[str, str]) -> None:
+    match = clf.classify(url)
+    assert match is not None and (match.vendor, match.category) == expected
+
+
+def test_prebid_path_catch_all_is_anchored(clf: Classifier) -> None:
+    assert clf.classify("https://x.example/hbx") is None
+    assert clf.classify("https://x.example/assets/prebid-logo.png") is None
+
+
 def test_first_party_hosts_ignored(clf: Classifier) -> None:
     assert clf.classify("https://api-v2.medal.tv/hls/x/master.m3u8") is None
     assert clf.is_ignored("cdn.medal.tv")

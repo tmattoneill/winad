@@ -112,6 +112,19 @@ rules:
   - { vendor: Eskimi, category: ssp, match: { host_suffix: [eskimi.com] } }
   - { vendor: Pubx.ai, category: ad_tech, match: { host_suffix: [pbxai.com, pubx.ai] } }
   - { vendor: Flashtalking, category: ad_server, match: { host_suffix: [flashtalking.com] } }
+  # Seen in the Phase 1 soak (28 Nov 2026). Names are from the endpoint host; the bid
+  # requests are Prebid OpenRTB-style POSTs from the ad page.
+  - { vendor: Omnidex, category: ssp, match: { host_suffix: [omni-dex.io] } }
+  - { vendor: Yellowblue, category: ssp, match: { host_suffix: [yellowblue.io] } }
+  - { vendor: Iion, category: ssp, match: { host_suffix: [iionads.com] } }
+  # The Trade Desk's Prebid adapter bids direct; its win/loss feedback comes from *-bid hosts.
+  # Everything else on adsrvr.org is ID sync (see Identity).
+  - vendor: The Trade Desk
+    category: ssp
+    match: { host_suffix: [direct.adsrvr.org], path_contains: [/bid/bidder] }
+  - vendor: The Trade Desk (bid feedback)
+    category: ssp
+    match: { host_suffix: [adsrvr.org], path_contains: [/bid/feedback] }
 
   # --- Identity -------------------------------------------------------------------
   - { vendor: ID5, category: identity, match: { host_suffix: [id5-sync.com] } }
@@ -143,3 +156,5 @@ rules:
   - { vendor: Unknown (VAST), category: video, match: { path_regex: "(/vast|vast[\\w\\-]*\\.xml)" } }
   # Bidder endpoints often live on prebid.<vendor>.com; a new one lands here until named above.
   - { vendor: Unknown Prebid bidder, category: ssp, match: { host_contains: [prebid] } }
+  # ... or on a Prebid-style path (/prebid/..., /hb, /hb-multi) of an unnamed host.
+  - { vendor: Unknown Prebid bidder, category: ssp, match: { path_regex: "^/(prebid|hb|hb-multi)(/|$)" } }
