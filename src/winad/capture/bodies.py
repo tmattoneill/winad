@@ -5,9 +5,12 @@ fetch is posted synchronously from the tracker's loadingFinished hook, on the se
 delivered the response. The request record is held until the fetch completes, so it is stored
 with its body. Failures (evicted body, detached target, timeout) are recorded on the body.
 
-Policy (ad-classified requests only):
-- text (JSON, JavaScript, HTML, XML/VAST, playlists): stored, capped at 2 MB
-- images, fonts, ad library scripts (Prebid, GPT): size, MIME and SHA-256 only
+Policy, for ad-classified requests and anything else the ad page (or a frame under it) loads:
+- images: kept as creatives, once each, in the content-addressed blobs table; images under
+  200 bytes are tracking pixels and only their size is recorded
+- text (JSON, JavaScript, HTML, XML/VAST, playlists) from classified vendors: stored, capped at
+  2 MB; from unclassified hosts only HTML documents (creative markup) are kept
+- fonts and ad library scripts (Prebid, GPT): size, MIME and SHA-256 only
 - media, or anything over the cap on the wire: not fetched; size and MIME only
 """
 
@@ -28,8 +31,9 @@ from winad.cdp.sessions import Connection
 
 log = logging.getLogger(__name__)
 
-STORE, HASH, SKIP = "store", "hash", "skip"
+STORE, HASH, SKIP, BLOB = "store", "hash", "skip", "blob"
 DEFAULT_CAP = 2 * 1024 * 1024
+PIXEL_BYTES = 200  # images smaller than this are tracking pixels, not creatives
 
 _TEXT_TYPES = (
     "application/json",
@@ -46,14 +50,28 @@ _FONT_TYPES = ("application/font", "application/x-font", "application/vnd.ms-fon
 
 
 def body_policy(
-    mime_type: str | None, category: str | None, encoded_size: int | None, cap: int = DEFAULT_CAP
+    mime_type: str | None,
+    category: str | None,
+    encoded_size: int | None,
+    cap: int = DEFAULT_CAP,
+    *,
+    resource_type: str | None = None,
+    decoded_size: int | None = None,
 ) -> str:
+    """What to do with a response body. `category` None means an unclassified request from
+    the ad page tree (classified-or-ad-context is decided by the caller)."""
     mime = (mime_type or "").split(";", 1)[0].strip().lower()
     if mime.startswith(("video/", "audio/")) or (encoded_size or 0) > cap:
         return SKIP
-    if mime.startswith(("image/", "font/")) or mime.startswith(_FONT_TYPES):
+    if mime.startswith("image/"):
+        if decoded_size is not None and 0 < decoded_size < PIXEL_BYTES:
+            return SKIP  # a tracking pixel
+        return BLOB
+    if mime.startswith("font/") or mime.startswith(_FONT_TYPES):
         return HASH
     is_text = mime.startswith("text/") or mime in _TEXT_TYPES or mime.endswith(("+json", "+xml"))
+    if category is None:
+        return STORE if is_text and resource_type == "Document" else SKIP
     if category == "ad_library" and "javascript" in mime:
         return HASH  # Prebid, GPT and the like: large, public, identified by hash
     return STORE if is_text else HASH
@@ -85,8 +103,21 @@ class BodyCollector:
 
     # -- hooks (synchronous, from the tracker) ----------------------------------------
 
+    def _wanted(self, record: RequestRecord) -> bool:
+        return record.kind == "http" and (record.is_ad or record.ad_context)
+
+    def _policy(self, record: RequestRecord) -> str:
+        return body_policy(
+            record.mime_type,
+            record.category,
+            record.encoded_data_length,
+            self.cap,
+            resource_type=record.resource_type,
+            decoded_size=record.data_length or None,
+        )
+
     def on_finished(self, record: RequestRecord) -> None:
-        if record.kind != "http" or not record.is_ad:
+        if not self._wanted(record):
             return
         self._request_body(record)
         if (
@@ -95,9 +126,7 @@ class BodyCollector:
             and record.data_length == 0
         ):
             return
-        policy = body_policy(
-            record.mime_type, record.category, record.encoded_data_length, self.cap
-        )
+        policy = self._policy(record)
         if policy == SKIP:
             self.counters["response_skipped"] += 1
             record.bodies.append(
@@ -109,7 +138,7 @@ class BodyCollector:
         self._enqueue("response", record)
 
     def on_failed(self, record: RequestRecord) -> None:
-        if record.kind == "http" and record.is_ad:
+        if self._wanted(record):
             self._request_body(record)
 
     def _request_body(self, record: RequestRecord) -> None:
@@ -153,11 +182,7 @@ class BodyCollector:
             mime = record.mime_type if direction == "response" else None
             # Same decision as before the fetch (size on the wire); a text body that is
             # larger once decoded is stored truncated, not dropped.
-            policy = (
-                body_policy(mime, record.category, record.encoded_data_length, self.cap)
-                if direction == "response"
-                else STORE
-            )
+            policy = self._policy(record) if direction == "response" else STORE
             record.bodies.append(self._make(direction, mime, data, encoded, policy))
             self.counters[f"{direction}_{policy}"] += 1
         except (CdpError, ConnectionError, TimeoutError, binascii.Error) as exc:
@@ -177,6 +202,10 @@ class BodyCollector:
         self, direction: str, mime: str | None, data: bytes, encoded: bool, policy: str
     ) -> BodyRecord:
         digest = hashlib.sha256(data).hexdigest()
+        if policy == BLOB and len(data) <= self.cap:
+            return BodyRecord(
+                direction, mime, len(data), digest, data, base64=encoded, to_blob=True
+            )
         if policy != STORE:
             return BodyRecord(direction, mime, len(data), digest, None, base64=encoded)
         truncated = len(data) > self.cap

@@ -1,0 +1,163 @@
+"""Creatives: image dimensions, the creative list, markup from bids, export."""
+
+import json
+import struct
+import time
+from pathlib import Path
+
+import pytest
+
+from winad.analysis import creatives as cr
+from winad.analysis.run import analyse_session
+from winad.capture.records import BodyRecord, RequestRecord
+from winad.core.images import extension, image_size
+from winad.storage.db import Item, Store
+
+PNG_SIG = bytes.fromhex("89504e470d0a1a0a")
+
+
+def png(w: int, h: int, pad: int = 400) -> bytes:
+    return (
+        PNG_SIG
+        + struct.pack(">I", 13)
+        + b"IHDR"
+        + struct.pack(">II", w, h)
+        + b"\x08\x02\x00\x00\x00"
+        + b"x" * pad
+    )
+
+
+def gif(w: int, h: int) -> bytes:
+    return b"GIF89a" + struct.pack("<HH", w, h) + b"x" * 300
+
+
+def jpeg(w: int, h: int) -> bytes:
+    app0 = b"\xff\xe0" + struct.pack(">H", 16) + b"JFIF\x00" + b"\x00" * 9
+    sof = b"\xff\xc0" + struct.pack(">HBHH", 17, 8, h, w) + b"\x03" + b"\x00" * 9
+    return b"\xff\xd8" + app0 + sof + b"x" * 300
+
+
+def webp_vp8x(w: int, h: int) -> bytes:
+    body = (
+        b"VP8X"
+        + struct.pack("<I", 10)
+        + b"\x00\x00\x00\x00"
+        + (w - 1).to_bytes(3, "little")
+        + (h - 1).to_bytes(3, "little")
+    )
+    return b"RIFF" + struct.pack("<I", len(body) + 4) + b"WEBP" + body
+
+
+@pytest.mark.parametrize(
+    ("data", "size"),
+    [(png(300, 250), (300, 250)), (gif(728, 90), (728, 90)), (jpeg(970, 250), (970, 250)),
+     (webp_vp8x(320, 50), (320, 50)), (b"not an image", None), (PNG_SIG, None)],
+)  # fmt: skip
+def test_image_size(data: bytes, size: tuple[int, int] | None) -> None:
+    assert image_size(data) == size
+
+
+def test_extension() -> None:
+    assert extension("image/png; charset=binary") == "png"
+    assert extension(None, gif(1, 1)) == "gif"
+    assert extension("application/octet-stream", b"??") == "bin"
+
+
+def request(rid: str, url: str, **kw) -> RequestRecord:
+    base = dict(request_id=rid, seq=0, hop=0, session_id="S1", url=url, method="GET",
+                status=200, outcome="finished", wall_time=time.time())  # fmt: skip
+    return RequestRecord(**{**base, **kw})
+
+
+@pytest.fixture
+def store(tmp_path: Path):
+    s = Store(tmp_path / "w.db")
+    sid = s.begin_session("medal", None)
+    run = s.begin_run(sid)
+    banner, logo = png(300, 250), png(16, 16)
+
+    def image(rid: str, data: bytes, url: str) -> RequestRecord:
+        r = request(rid, url, mime_type="image/png", ad_context=True)
+        r.bodies = [
+            BodyRecord(
+                "response", "image/png", len(data), f"sha-{len(data)}-{rid[0]}", data, to_blob=True
+            )
+        ]
+        return r
+
+    adm = '<div><img src="https://insight.adsrvr.org/track/imp"></div>'
+    vast = '<VAST version="4.0"><Ad><InLine><AdSystem>DBM</AdSystem><Creatives><Creative><Linear><MediaFiles><MediaFile type="video/mp4" width="640" height="360">https://media.example/v.mp4?cb=1</MediaFile><MediaFile type="video/webm">https://media.example/v.webm</MediaFile></MediaFiles></Linear></Creative></Creatives></InLine></Ad></VAST>'
+    pbs = request(
+        "p1", "https://pbs.example/openrtb2/auction", method="POST", mime_type="application/json"
+    )
+    pbs.post_data = json.dumps({"imp": [{"id": "1", "banner": {}}]})
+    response = {
+        "seatbid": [
+            {
+                "seat": "rubicon",
+                "bid": [
+                    {"price": 0.5, "w": 300, "h": 250, "adm": adm, "adomain": ["brand.example"]}
+                ],
+            }
+        ]
+    }
+    pbs.bodies = [
+        BodyRecord("request", None, 10, "r", pbs.post_data.encode()),
+        BodyRecord("response", "application/json", 10, "s", json.dumps(response).encode()),
+    ]
+    vast_resp = request("v1", "https://ads.example/vast", mime_type="text/xml", category="video")
+    vast_resp.bodies = [BodyRecord("response", "text/xml", len(vast), "v", vast.encode())]
+    items = [
+        image("i1", banner, "https://tpc.googlesyndication.com/simgad/1"),
+        image("i2", banner, "https://tpc.googlesyndication.com/simgad/1?again"),  # same creative again
+        image("l1", logo, "https://cdn.example/adchoices.png"),
+        pbs, vast_resp,
+        request("m1", "https://media.example/v.mp4?cb=2", mime_type="video/mp4"),  # played
+    ]  # fmt: skip
+    s.write_batch([Item("request", run, r) for r in items])
+    analyse_session(s, sid)
+    yield s, sid
+    s.close()
+
+
+def test_images_listed_once_with_sightings(store) -> None:
+    s, sid = store
+    [creative] = cr.images(s, sid)
+    assert (creative["width"], creative["height"], creative["seen"]) == (300, 250, 2)
+    assert creative["hosts"] == ["tpc.googlesyndication.com"]
+    with_icons = cr.images(s, sid, include_icons=True)
+    assert len(with_icons) == 2 and with_icons[1]["icon"]
+
+
+def test_markup_from_bids(store) -> None:
+    s, sid = store
+    [m] = cr.markup(s, sid)
+    assert (m["kind"], m["vendor"], m["seat"], m["price"], m["size"]) == (
+        "html",
+        "Prebid Server",
+        "rubicon",
+        0.5,
+        "300x250",
+    )
+    assert m["adomain"] == ["brand.example"] and m["buyers"] == ["The Trade Desk"]
+
+
+def test_video_media_matched_by_host_and_path(store) -> None:
+    s, sid = store
+    media = {m["type"]: m for m in cr.video_media(s, sid)}
+    assert media["video/mp4"]["requested"] and media["video/mp4"]["size"] == "640x360"
+    assert not media["video/webm"]["requested"]
+
+
+def test_export_writes_images_and_markup_as_text(store, tmp_path: Path) -> None:
+    s, sid = store
+    out = tmp_path / "creatives"
+    counts = cr.export(s, sid, out)
+    assert counts == {"images": 1, "markup": 1, "video_media": 2}
+    files = sorted(p.name for p in out.iterdir())
+    [image] = [f for f in files if f.endswith(".png")]
+    assert (out / image).read_bytes().startswith(PNG_SIG)
+    [html] = [f for f in files if f.endswith(".html.txt")]  # never a live .html file
+    assert "adsrvr.org" in (out / html).read_text(encoding="utf-8")
+    index = json.loads((out / "index.json").read_text(encoding="utf-8"))
+    assert index["images"][0]["file"] == image and "markup" not in index["markup"][0]

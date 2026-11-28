@@ -483,6 +483,65 @@ def check(
 
 
 @app.command()
+def creatives(
+    session: Annotated[int | None, typer.Option(help="Session id (default: the latest)")] = None,
+    out: Annotated[
+        Path | None, typer.Option("--out", help="Write the creatives to this folder")
+    ] = None,
+    all_images: Annotated[
+        bool, typer.Option("--all", help="Include icons and logos under 50 px")
+    ] = False,
+    db: DbOption = None,
+) -> None:
+    """The ads a session served: image creatives, bid markup (HTML/VAST) and video media."""
+    from winad.analysis import creatives as cr
+    from winad.storage.db import Store
+
+    store = Store(_db_path(db))
+    session_id = store.resolve_session(session)
+    if session_id is None:
+        typer.echo("No sessions yet.")
+        raise typer.Exit(code=1)
+    console = Console(highlight=False)
+    imgs = cr.images(store, session_id, include_icons=all_images)
+    table = Table(title=f"Image creatives, session {session_id}", title_justify="left")
+    for col in ("sha", "type", "size", "KB", "seen", "host", "vendor"):
+        table.add_column(col, no_wrap=col in ("sha", "host"), overflow="ellipsis", max_width=30)
+    for img in imgs[:60]:
+        dims = f"{img['width']}x{img['height']}" if img["width"] else "?"
+        table.add_row(
+            img["sha256"][:8], (img["mime_type"] or "?").replace("image/", ""), dims,
+            f"{img['size'] / 1024:.1f}", str(img["seen"]), img["hosts"][0] if img["hosts"] else "",
+            ", ".join(img["vendors"]) or "-",
+        )  # fmt: skip
+    console.print(table)
+    if len(imgs) > 60:
+        console.print(Text(f"... and {len(imgs) - 60} more (use --out to export all)", style="dim"))
+    marks = cr.markup(store, session_id)
+    if marks:
+        mt = Table(title="Creatives inside bids (HTML / VAST markup)", title_justify="left")
+        for col in ("kind", "vendor", "price", "size", "advertiser", "buyer", "seen"):
+            mt.add_column(col, overflow="ellipsis", max_width=28)
+        for m in marks[:40]:
+            mt.add_row(
+                m["kind"], m["vendor"] or "-", f"{m['price']:g}", m["size"] or "-",
+                ", ".join(m["adomain"][:2]) or "-", ", ".join(m["buyers"]) or "-", str(m["seen"]),
+            )  # fmt: skip
+        console.print(mt)
+    media = cr.video_media(store, session_id)
+    if media:
+        played = sum(1 for m in media if m["requested"])
+        console.print(Text(f"Video media files in VAST: {len(media)} ({played} requested)"))
+    if out is not None:
+        counts = cr.export(store, session_id, out, include_icons=all_images)
+        console.print(Text(
+            f"Wrote {counts['images']} images and {counts['markup']} markup files to {out} "
+            "(markup as .txt: opening ad HTML would fire its tracking)", style="green",
+        ))  # fmt: skip
+    store.close()
+
+
+@app.command()
 def analyse(
     session: Annotated[int | None, typer.Argument(help="Session id (default: the latest)")] = None,
     db: DbOption = None,

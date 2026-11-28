@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 
 from winad.capture.records import AdEventRecord, ConsoleRecord, FrameRecord, RequestRecord
 from winad.cdp.sessions import TargetState
+from winad.core.images import image_size
 from winad.storage.codec import DEFAULT_CODEC, compress, decompress
 
 log = logging.getLogger(__name__)
@@ -436,11 +437,15 @@ class Store:
         self, sha256: str, data: bytes, mime_type: str | None, seen_at: float | None = None
     ) -> str:
         """Store content once by its hash (a creative served 50 times is one row)."""
+        size = image_size(data) if (mime_type or "").startswith("image/") else None
         self.db.execute(
-            "INSERT OR IGNORE INTO blobs (sha256, mime_type, size, codec, data, first_seen)"
-            " VALUES (?, ?, ?, ?, ?, ?)",
-            (sha256, mime_type, len(data), self.codec, compress(data, self.codec), seen_at),
-        )
+            "INSERT OR IGNORE INTO blobs (sha256, mime_type, size, width, height, codec, data,"
+            " first_seen) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                sha256, mime_type, len(data), size[0] if size else None,
+                size[1] if size else None, self.codec, compress(data, self.codec), seen_at,
+            ),
+        )  # fmt: skip
         return sha256
 
     def _insert_frame(self, run_id: int, f: FrameRecord) -> None:

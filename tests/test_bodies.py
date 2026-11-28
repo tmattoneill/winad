@@ -5,7 +5,7 @@ import hashlib
 import pytest
 from fakes import FakeConn, settle
 
-from winad.capture.bodies import HASH, SKIP, STORE, BodyCollector, body_policy
+from winad.capture.bodies import BLOB, HASH, SKIP, STORE, BodyCollector, body_policy
 from winad.capture.network import NetworkTracker
 from winad.capture.records import RequestRecord
 from winad.cdp.connection import CdpError
@@ -25,7 +25,8 @@ PBS = "https://prebid-server.rubiconproject.com/openrtb2/auction"
         ("application/vnd.apple.mpegurl", "video", 1000, STORE),
         ("application/javascript", "ssp", 1000, STORE),
         ("application/javascript", "ad_library", 1000, HASH),
-        ("image/gif", "identity", 43, HASH),
+        ("image/gif", "identity", 43, BLOB),  # creative; pixels are judged by decoded size
+        ("application/javascript", None, 1000, SKIP),  # unclassified ad-page script
         ("font/woff2", "ad_tech", 10, HASH),
         ("video/mp4", "video", 1000, SKIP),
         ("application/json", "ssp", 3 * 1024 * 1024, SKIP),
@@ -130,16 +131,36 @@ def test_record_waits_for_its_body() -> None:
     assert h.records[0].bodies[0].data == b"ok"
 
 
-def test_images_are_hashed_not_stored() -> None:
+def test_images_are_kept_once_as_creatives_and_pixels_skipped() -> None:
+    png = base64.b64encode(bytes.fromhex("89504e470d0a1a0a") + b"x" * 500).decode()
+
     async def scenario():
-        h = Harness(respond=body_reply("GIF89a", b64=True))
+        h = Harness(respond=lambda m, p, s: {"body": png, "base64Encoded": True})
         h.request("1")
-        h.finish("1", mime="image/gif")
+        h.finish("1", mime="image/png", size=508)
+        h.request("2")
+        h.finish("2", mime="image/gif", size=43)  # a tracking pixel: not fetched
         await settle()
         return h
 
-    [body] = asyncio.run(scenario()).records[0].bodies
-    assert body.data is None and body.size == 6 and body.sha256 and body.base64
+    h = asyncio.run(scenario())
+    by_id = {r.request_id: r for r in h.records}
+    [creative] = by_id["1"].bodies
+    assert (
+        creative.to_blob
+        and creative.data is not None
+        and creative.data.startswith(bytes.fromhex("89504e47"))
+    )
+    assert creative.size == 508 and creative.sha256
+    [pixel] = by_id["2"].bodies
+    assert pixel.data is None and pixel.sha256 is None and not pixel.to_blob
+
+
+def test_body_policy_for_unclassified_ad_page_requests() -> None:
+    assert body_policy("text/html", None, 1000, resource_type="Document") == STORE
+    assert body_policy("text/html", None, 1000, resource_type="Script") == SKIP
+    assert body_policy("image/jpeg", None, 20_000, decoded_size=20_000) == BLOB
+    assert body_policy("image/gif", None, 43, decoded_size=43) == SKIP
 
 
 def test_media_is_not_fetched() -> None:
