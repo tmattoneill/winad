@@ -13,7 +13,7 @@ into their `project/phase-*.md` doc.
 - [x] Network request tracker: redirect hops, ExtraInfo pairing (both orders), timings, failures (`winad/capture/network.py`)
 - [x] WebSocket tracking: one record per socket; frames stored for classified hosts
 - [x] Body capture policy with caps; request bodies via `postData` / `getRequestPostData` (`winad/capture/bodies.py`)
-- [ ] Console, exception and log records
+- [x] Console, exception and log records (`winad/capture/console.py`)
 - [ ] SQLite store: schema v1, WAL, single writer task, migrations
 - [x] Body compression (zstd on 3.14, zlib fallback) (`winad/storage/codec.py`)
 - [ ] Capture session orchestration with reconnect on app exit or update

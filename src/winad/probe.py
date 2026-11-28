@@ -21,6 +21,7 @@ from typing import Any, Protocol
 from urllib.parse import urlsplit
 
 from winad.cdp.connection import CdpError
+from winad.cdp.remote import format_args
 from winad.cdp.sessions import PAGE_LIKE, Connection, SessionManager, TargetListener, TargetState
 from winad.core.classifier import Classifier, Match
 
@@ -232,7 +233,7 @@ class Probe(TargetListener):
     def on_console(self, params: dict[str, Any], session_id: str | None) -> None:
         level = params.get("type", "log")
         self.stats.console_levels[level] += 1
-        text = " ".join(_format_remote_object(a) for a in params.get("args", []))
+        text = format_args(params.get("args", []))
         important = level in ("error", "warning", "assert")
         if self.all_console or important or AD_KEYWORDS.search(text):
             style = {"error": "red", "warning": "yellow", "assert": "red"}.get(level, "")
@@ -393,13 +394,6 @@ def describe_detection(d: dict[str, Any]) -> str:
     elif flags:
         parts.append("ad-related globals: " + ", ".join(flags))
     return " | ".join(parts)
-
-
-def _format_remote_object(obj: dict[str, Any]) -> str:
-    if "value" in obj:
-        value = obj["value"]
-        return value if isinstance(value, str) else json.dumps(value)[:300]
-    return str(obj.get("description") or obj.get("unserializableValue") or obj.get("type", ""))
 
 
 def new_run_dir(base: Path) -> Path:

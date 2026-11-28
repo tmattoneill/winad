@@ -117,3 +117,21 @@ class FrameRecord:
     size: int
     payload: str
     truncated: bool = False
+
+
+@dataclass
+class ConsoleRecord:
+    """A console message, uncaught exception or browser log entry, as DevTools shows them."""
+
+    kind: str  # "console", "exception" or "log"
+    level: str  # console type (log, warning, error, ...) or log level
+    text: str
+    session_id: str | None
+    wall_time: float | None  # epoch seconds
+    source: str | None = None  # log source (network, security, ...) or "console-api"
+    url: str | None = None
+    line: int | None = None
+    column: int | None = None
+    stack: list[dict[str, Any]] | None = None
+    network_request_id: str | None = None  # Log entries about a request link to it
+    truncated: bool = False
