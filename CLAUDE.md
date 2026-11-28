@@ -51,9 +51,11 @@ Unix/macOS experience; Windows is the new part.
 | `TODO.md` | Current tasks and backlog |
 | `README.md` | Setup and usage for people running WinAd |
 
-Code map: `src/winad/cli/` (commands), `probe.py` (Phase 0), `cdp/` (DevTools client),
-`launcher.py` (find/close/launch the app), `core/classifier.py` + `config/rules.yaml`
-(vendor rules), `config/profiles/` (app profiles).
+Code map: `src/winad/cli/` (commands), `probe.py` (Phase 0), `cdp/` (DevTools client,
+session manager, replay, fixture redaction), `capture/` (network tracker, bodies, console,
+pipeline, capture session), `storage/` (SQLite store, codec), `launcher.py`
+(find/close/launch the app), `core/classifier.py` + `config/rules.yaml` (vendor rules),
+`config/profiles/` (app profiles), `tools/make_fixture.py` (redacted test fixtures).
 
 The full build plan lives in the "WinAd: Electron Ad Monitor Build Plan" doc in Matt's
 claude.ai WinAd project; `project/plan.md` is the working summary.

@@ -161,3 +161,13 @@ def test_failed_heartbeat_counts_as_an_exit(tmp_path: Path) -> None:
     result = asyncio.run(session.run())
     assert result.runs[0]["reason"] == HEARTBEAT_FAILED
     assert app.starts >= 2
+
+
+def test_health_samples_recorded(tmp_path: Path) -> None:
+    session, _, _ = make(tmp_path, lambda n, c: None, duration=0.15, health_every=0.03)
+    result = asyncio.run(session.run())
+    samples = result.runs[0]["health"]
+    assert len(samples) >= 2
+    assert {"rss_mb", "queue", "dropped", "open_requests", "live_targets", "records"} <= samples[
+        0
+    ].keys()

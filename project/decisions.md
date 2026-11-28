@@ -4,6 +4,9 @@ Newest first. One line each, with the reason. Link a project doc when there's mo
 
 | Date | Decision | Why |
 | --- | --- | --- |
+| 2026-11-28 | Insert-only store: each record written once, when complete; live output comes from memory | Simple single-writer store; no partial rows to reconcile |
+| 2026-11-28 | Key requests by requestId per app run, not (session, requestId) | Iframe documents and worker scripts start in one target and finish in another |
+| 2026-11-28 | When the app exits mid-capture, relaunch it (max 5 per 10 min); `--on-exit stop` to end instead | Medal restarts itself without the debug flag after updates |
 | 2026-11-28 | Post target setup and resume back to back; never await setup replies before resuming | Awaiting froze Medal's ad page for 30 s per load ([phase 0 correction](phase-0-probe.md)) |
 | 2026-11-28 | Measure attach overhead as WinAd latency (attach → resume sent) separately from Chromium's resume ack | Ack time reflects Chromium's queue under load, which WinAd can't control |
 | 2026-11-28 | `CLAUDE.md` holds north-star instructions only; phase docs and findings live in `./project/`; tasks in `TODO.md` | Keep every session's starting context small and stable |

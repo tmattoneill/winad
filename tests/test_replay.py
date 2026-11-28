@@ -138,8 +138,26 @@ def test_reference_counts() -> None:
         "open": 1,
         "websockets": 0,
         "requests_by_target_type": {"iframe": 1, "page": 2},
+        "late_terminal_events": 0,
         "other_request_ids": 2,
     }
+
+
+def test_reference_first_terminal_event_decides() -> None:
+    """Seen live: a DNS-failed iframe navigation, then its error page 'finishes' in the child."""
+    messages = [
+        attach(1.0, "P", "TP", "page"),
+        rws(2.0, "D", "https://t.example/min.html", "P"),
+        ev(
+            2.1,
+            "Network.loadingFailed",
+            {"requestId": "D", "errorText": "net::ERR_NAME_NOT_RESOLVED"},
+            "P",
+        ),
+        ev(2.2, "Network.loadingFinished", {"requestId": "D"}, "C"),
+    ]
+    counts = reference_counts(messages)
+    assert (counts["failed"], counts["finished"], counts["late_terminal_events"]) == (1, 0, 1)
 
 
 @pytest.mark.skipif(not STARTUP.exists(), reason="fixture not generated")

@@ -47,6 +47,7 @@ class Pipeline(TargetListener):
         self.console = ConsoleCollector(conn)
         self.records = 0
         self.console_records = 0
+        self.health: list[dict[str, Any]] = []  # per-minute samples from the capture session
 
         self.sessions.register()
         self.tracker.register()
@@ -89,6 +90,7 @@ class Pipeline(TargetListener):
             "non_web_requests": dict(self.tracker.non_web),
             "bodies": dict(self.bodies.counters),
             "console_levels": dict(self.console.counters),
+            "health": self.health,
         }
 
     # -- sinks ------------------------------------------------------------------------

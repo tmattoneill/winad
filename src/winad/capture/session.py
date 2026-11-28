@@ -122,6 +122,7 @@ class CaptureSession:
         out: Output | None = None,
         verbose: bool = False,
         heartbeat_every: float = 30.0,
+        health_every: float = 60.0,
         tick_every: float = 1.0,
         max_relaunches: int = 5,
         clock: Callable[[], float] = time.monotonic,
@@ -138,6 +139,7 @@ class CaptureSession:
         self.out = out
         self.verbose = verbose
         self.heartbeat_every = heartbeat_every
+        self.health_every = health_every
         self.tick_every = tick_every
         self.max_relaunches = max_relaunches
         self._clock = clock
@@ -232,7 +234,7 @@ class CaptureSession:
             await pipeline.start()
             if first:
                 self._say("Capturing. Use the app normally; press Ctrl+C to stop.\n", "bold")
-            reason = await self._watch(conn, pipeline, deadline)
+            reason = await self._watch(conn, pipeline, deadline, writer)
         except asyncio.CancelledError:
             _uncancel()  # Ctrl+C: finish this run cleanly, then stop
             reason = STOPPED
@@ -250,8 +252,10 @@ class CaptureSession:
                 recorder.close()
         return reason, {"run_id": run_id, "reason": reason, **pipeline.stats()}
 
-    async def _watch(self, conn: Any, pipeline: Pipeline, deadline: float | None) -> str:
-        last_beat = self._clock()
+    async def _watch(
+        self, conn: Any, pipeline: Pipeline, deadline: float | None, writer: StoreWriter
+    ) -> str:
+        last_beat = last_health = self._clock()
         while True:
             if conn.closed.is_set():
                 return APP_EXITED
@@ -265,12 +269,47 @@ class CaptureSession:
                 except (CdpError, ConnectionError, TimeoutError):
                     return APP_EXITED if conn.closed.is_set() else HEARTBEAT_FAILED
                 last_beat = self._clock()
+            if now - last_health >= self.health_every:
+                self._health(pipeline, writer)
+                last_health = now
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(conn.closed.wait(), timeout=self.tick_every)
+
+    def _health(self, pipeline: Pipeline, writer: StoreWriter) -> None:
+        """A per-minute sample for soak tests: memory, backlog, open requests."""
+        sample = {
+            "t": round(time.time(), 1),
+            "rss_mb": _rss_mb(),
+            "queue": writer.queue.qsize(),
+            "max_queue": writer.max_depth,
+            "dropped": writer.dropped,
+            "open_requests": pipeline.tracker.open_count,
+            "live_targets": len(pipeline.sessions.live()),
+            "records": pipeline.records,
+        }
+        pipeline.health.append(sample)
+        if self.out is not None:
+            self.out.line(
+                "STA",
+                "[winad]",
+                f"{sample['rss_mb']} MB, queue {sample['queue']} (max {sample['max_queue']}), "
+                f"dropped {sample['dropped']}, open requests {sample['open_requests']}, "
+                f"targets {sample['live_targets']}, stored {sample['records']}",
+                "dim",
+            )
 
     def _say(self, message: str, style: str = "") -> None:
         if self.out is not None:
             self.out.text(message, style)
+
+
+def _rss_mb() -> float | None:
+    try:
+        import psutil
+
+        return round(psutil.Process().memory_info().rss / 2**20, 1)
+    except Exception:  # pragma: no cover - psutil missing or access denied
+        return None
 
 
 def _uncancel() -> None:

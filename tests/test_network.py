@@ -473,3 +473,13 @@ def test_request_extra_matched_by_request_time_not_order() -> None:
     first, second = h.records
     assert first.request_headers_raw is None
     assert second.request_headers_raw == {"cookie": "hop1"}
+
+
+def test_failed_navigation_then_error_page_finish_stays_failed() -> None:
+    h = Harness()
+    h.request("D", "https://t.example/min.html", session="PAGE")
+    h.emit("loadingFailed", {"requestId": "D", "errorText": "net::ERR_NAME_NOT_RESOLVED"}, "PAGE")
+    h.emit("loadingFinished", {"requestId": "D", "encodedDataLength": 0}, "FRAME")
+    [r] = h.records
+    assert r.outcome == "failed" and r.error_text == "net::ERR_NAME_NOT_RESOLVED"
+    assert h.tracker.counters["orphan_finish"] == 1

@@ -12,6 +12,46 @@ Phase 3); this phase gets every request, response, body and console event captur
 - Medal restarting or updating mid-session is detected and capture resumes on its own.
 - Replay tests over recorded sessions pass without launching Medal.
 
+## Status (28 Nov 2026)
+
+M0–M6 built and pushed; M7 (2-hour soak) is the remaining acceptance step.
+
+| Done-when criterion | Status |
+| --- | --- |
+| 2-hour session without crashes, no missed first requests | **Pending soak.** 6-minute live run: 0 late attaches, 0 dropped records |
+| Request counts match the raw recording | **Met.** `winad verify` / `winad replay`: every count matches on all four Phase 0 recordings and both runs of the live test |
+| Redirect chain, raw headers, timings, outcome; ad bodies | **Met.** All 42 Prebid Server requests in the live run stored request and response bodies; 4 of ~690 ad body fetches failed (target detached, timeout) and are recorded as errors |
+| Restart/update detected, capture resumes | **Met** for a crash (Medal force-killed at 2 min: new run, ad page back within ~5 s). A real auto-update not yet observed |
+| Replay tests pass without Medal | **Met.** 172 tests, ~5 s |
+
+### Findings while building
+
+- **Attach overhead:** WinAd posts resume ≤ 3.4 ms after a target attaches (max over the live
+  run). Chromium's acknowledgement is 210 ms median; p95 1.2 s warm and 4.5 s during a cold
+  app start under x64 emulation. The 250 ms p95 target in the plan measured the browser, not
+  WinAd; the per-session `pauses` stat reports Chromium's figure.
+- **Failed requests carry their real status in ExtraInfo** (CORS 401s, ORB-blocked 200s): 26 of
+  31 failed requests in the fixture now show it.
+- **A failed iframe navigation is followed by `loadingFinished`** for Chromium's error page in
+  the child target. The first terminal event decides the outcome.
+- **304 revalidations:** the network answers 304 and Chromium reports the cached 200; counted,
+  not flagged.
+- **Store growth:** ~4.5 MB per minute of Medal use (~550 MB per 2 hours). Biggest items: compact
+  initiator stacks (5 MB per 6 min), raw headers and cookie lists (8 MB), ad bodies (6 MB
+  compressed). Retention comes in Phase 2; trimming is possible if it matters sooner.
+
+### Soak test (M7)
+
+```powershell
+uv run winad capture medal --record --duration 7200 --label soak-2h
+# use Medal normally; once, quit Medal from the tray and let WinAd relaunch it
+uv run winad verify            # every check OK
+uv run winad sessions          # 0 dropped / 0 failed in the summary line
+```
+
+Pass: no crash, `verify` all OK, 0 dropped records, 0 late attaches on page targets, flat `STA`
+memory line.
+
 ## What the Phase 0 recordings changed
 
 Checked against all three 28 Nov recordings before building; these override the sections below
@@ -33,8 +73,8 @@ where they disagree.
 
 ## Implementation order
 
-M0 session manager (done) → M1 redacted fixtures and replay → M2 network tracker → M3 bodies →
-M4 console → M5 SQLite store → M6 capture session, relaunch and CLI → M7 2-hour soak.
+M0 session manager → M1 redacted fixtures and replay → M2 network tracker → M3 bodies →
+M4 console → M5 SQLite store → M6 capture session, relaunch and CLI (all done) → M7 2-hour soak.
 
 ## Modules
 

@@ -23,7 +23,7 @@ def reference_counts(messages: Iterable[RecordedMessage]) -> dict[str, Any]:
     failed: set[str] = set()
     seen_network: set[str] = set()
     by_type: Counter[str] = Counter()
-    hops = redirects = websockets = 0
+    hops = redirects = websockets = late_terminal = 0
 
     for m in messages:
         if not m.is_event:
@@ -47,10 +47,15 @@ def reference_counts(messages: Iterable[RecordedMessage]) -> dict[str, Any]:
             if rid not in requests:
                 requests.add(rid)
                 by_type[session_type.get(m.session_id or "", "browser")] += 1
-        elif method == "Network.loadingFinished":
-            finished.add(rid)
-        elif method == "Network.loadingFailed":
-            failed.add(rid)
+        elif method in ("Network.loadingFinished", "Network.loadingFailed"):
+            # The first terminal event decides. A failed iframe navigation (e.g. DNS error)
+            # is followed by loadingFinished for Chromium's error page in the child target.
+            if rid in finished or rid in failed:
+                late_terminal += 1
+            elif method == "Network.loadingFinished":
+                finished.add(rid)
+            else:
+                failed.add(rid)
         elif method == "Network.webSocketCreated":
             websockets += 1
 
@@ -63,6 +68,7 @@ def reference_counts(messages: Iterable[RecordedMessage]) -> dict[str, Any]:
         "open": len(requests - finished - failed),
         "websockets": websockets,
         "requests_by_target_type": dict(sorted(by_type.items())),
+        "late_terminal_events": late_terminal,
         # Network events for requests whose requestWillBeSent we never saw (or that weren't
         # web requests, e.g. file:// scripts loaded before we attached).
         "other_request_ids": len(seen_network - requests),
