@@ -1,0 +1,213 @@
+"""Parsers (bids, VAST, GAM, IDs) and the analysis runner."""
+
+import asyncio
+import json
+from pathlib import Path
+
+import pytest
+
+from winad.analysis.bids import parse_bid_request, parse_bid_response
+from winad.analysis.gam import is_gam_request, parse_gam_request, parse_ldjh
+from winad.analysis.ids import find_id_sources, provider
+from winad.analysis.run import analyse_session
+from winad.analysis.vast import looks_like_vast, parse_vast
+from winad.capture.offline import replay_recording
+from winad.core.classifier import Classifier
+from winad.storage.db import Store
+
+STARTUP = Path(__file__).parent / "fixtures" / "medal-startup-45s.redacted.jsonl.gz"
+
+
+@pytest.fixture(scope="module")
+def clf() -> Classifier:
+    return Classifier.load_default()
+
+
+# -- bid requests ------------------------------------------------------------------------
+
+
+def test_openrtb_request() -> None:
+    body = {
+        "id": "r1",
+        "imp": [
+            {"id": "1", "tagid": "/1/medal_400x300", "bidfloor": 0.02,
+             "banner": {"format": [{"w": 400, "h": 300}, {"w": 300, "h": 250}]}},
+            {"id": "2", "video": {"w": 640, "h": 360, "placement": 5, "plcmt": 4,
+                                  "mimes": ["video/mp4"], "protocols": [2, 3]}},
+        ],
+        "user": {"ext": {"eids": [{"source": "id5-sync.com", "uids": [{"id": "x"}]},
+                                  {"source": "liveramp.com", "uids": [{"id": "y"}]}]}},
+    }  # fmt: skip
+    r = parse_bid_request(json.dumps(body))
+    assert r is not None
+    assert r["format"] == "openrtb" and r["imps"] == 2
+    assert r["media"] == ["banner", "video"]
+    assert {"400x300", "300x250", "640x360"} <= set(r["sizes"])
+    assert r["floors"] == [0.02]
+    assert r["video"]["placement"] == [5] and r["video"]["plcmt"] == [4]
+    assert r["id_sources"] == ["id5-sync.com", "liveramp.com"]
+
+
+def test_custom_request_formats() -> None:
+    kueez = {"bidId": "b1", "adUnitCode": "ad-1", "sizes": ["300x250"],
+             "mediaTypes": {"video": {"context": "outstream", "placement": 5, "playerSize": [[640, 360]],
+                                      "mimes": ["video/mp4"], "protocols": [2]}}}  # fmt: skip
+    r = parse_bid_request(json.dumps(kueez))
+    assert r is not None and r["format"] == "custom"
+    assert r["media"] == ["video"] and r["video"]["context"] == ["outstream"]
+    assert {"300x250", "640x360"} <= set(r["sizes"])
+    assert parse_bid_request("not json at all") is None
+
+
+def test_user_id_sources_from_userid_objects() -> None:
+    medianet = {
+        "ext": {"user_id": {"id5id": {"uid": "x"}, "idl_env": "y", "pubcid": "z", "criteoId": ""}}
+    }
+    assert find_id_sources(medianet) == ["id5-sync.com", "liveramp.com", "pubcid.org"]
+    assert provider("id5-sync.com") == "ID5" and provider("adserver.org") == "TDID (Trade Desk)"
+
+
+# -- bid responses -----------------------------------------------------------------------
+
+
+def test_empty_and_204_responses_are_no_bids() -> None:
+    assert parse_bid_response("", 200) == {"format": "empty", "no_bid": True, "bids": []}
+    assert parse_bid_response(None, 204)["no_bid"] is True  # type: ignore[index]
+    assert parse_bid_response("<html>", 200) is None
+
+
+def test_openrtb_response_with_buyer_and_pbs_detail(clf: Classifier) -> None:
+    body = {
+        "id": "r1", "cur": "USD",
+        "seatbid": [{"seat": "rubicon", "bid": [{
+            "price": 0.42, "w": 300, "h": 250, "crid": "c1", "adomain": ["brand.example"],
+            "adm": '<div><img src="https://insight.adsrvr.org/track/imp?x=1"></div>'}]}],
+        "ext": {"responsetimemillis": {"rubicon_s2s": 120, "ix_s2s": 300},
+                "errors": {"ix_s2s": [{"code": 1, "message": "timeout"}]}},
+    }  # fmt: skip
+    r = parse_bid_response(json.dumps(body), 200, clf)
+    assert r is not None and r["format"] == "openrtb" and r["no_bid"] is False
+    [bid] = r["bids"]
+    assert (bid["price"], bid["size"], bid["seat"], bid["media"]) == (
+        0.42,
+        "300x250",
+        "rubicon",
+        "banner",
+    )
+    assert bid["buyers"] == ["The Trade Desk"] and bid["adomain"] == ["brand.example"]
+    assert r["pbs"]["responsetimemillis"]["ix_s2s"] == 300
+    nbr = parse_bid_response(json.dumps({"id": "r1", "nbr": 2}), 200)
+    assert nbr is not None and nbr["no_bid"] and nbr["nbr"] == 2
+
+
+@pytest.mark.parametrize(
+    ("body", "bids"),
+    [
+        ({"results": [], "cid": "x"}, 0),  # Kueez family, no bid
+        ({"results": [{"cpm": 0.31, "width": 300, "height": 250, "ad": "<div/>"}]}, 1),
+        ({"creatives": [], "syncs": []}, 0),  # CPMStar
+        ({"nobids": True}, 0),  # OneTag
+        ({"bids": []}, 0),  # Unruly
+        ({"r": {"ad-1": [{"b": [{"cpm": 0.0}]}]}}, 0),  # zero price is not a bid
+        ({"bids": [{"cpm": "0.55", "vastXml": "<VAST version='4.0'/>", "mediaType": "video"}]}, 1),
+    ],
+)
+def test_custom_response_formats(body: dict, bids: int) -> None:
+    r = parse_bid_response(json.dumps(body), 200)
+    assert r is not None and len(r["bids"]) == bids and r["no_bid"] is (bids == 0)
+    if bids and "vastXml" in json.dumps(body):
+        assert r["bids"][0]["media"] == "video" and r["bids"][0]["vast"]
+
+
+# -- VAST --------------------------------------------------------------------------------
+
+INLINE = """<?xml version="1.0" encoding="UTF-8"?>
+<VAST version="4.0"><Ad id="a1"><InLine>
+  <AdSystem>DBM</AdSystem><AdTitle>Spot</AdTitle><Advertiser>Brand</Advertiser>
+  <Impression><![CDATA[https://t.example/imp]]></Impression>
+  <Error><![CDATA[https://t.example/err?code=[ERRORCODE]]]></Error>
+  <Creatives><Creative id="c9"><Linear><Duration>00:00:15</Duration>
+    <TrackingEvents><Tracking event="start"><![CDATA[https://t.example/start]]></Tracking>
+      <Tracking event="firstQuartile"><![CDATA[https://t.example/q1]]></Tracking></TrackingEvents>
+    <VideoClicks><ClickThrough><![CDATA[https://brand.example/]]></ClickThrough></VideoClicks>
+    <MediaFiles><MediaFile delivery="progressive" type="video/mp4" width="1280" height="720" bitrate="2000">
+      <![CDATA[https://media.example/v.mp4]]></MediaFile></MediaFiles>
+  </Linear></Creative></Creatives></InLine></Ad></VAST>"""
+
+
+def test_inline_vast() -> None:
+    v = parse_vast(INLINE)
+    assert v is not None and v["version"] == "4.0" and v["empty"] is False
+    [ad] = v["ads"]
+    assert (ad["kind"], ad["ad_system"], ad["advertiser"]) == ("inline", "DBM", "Brand")
+    assert ad["creative_ids"] == ["c9"] and ad["durations"] == ["00:00:15"]
+    assert ad["media_files"][0]["type"] == "video/mp4" and ad["media_files"][0]["url"].endswith(
+        "v.mp4"
+    )
+    assert ad["tracking"]["firstQuartile"] == ["https://t.example/q1"]
+    assert ad["impressions"] == ["https://t.example/imp"]
+
+
+def test_wrapper_empty_and_non_vast() -> None:
+    wrapper = '<VAST version="3.0"><Ad><Wrapper><AdSystem>X</AdSystem><VASTAdTagURI>https://n.example/vast</VASTAdTagURI></Wrapper></Ad></VAST>'
+    v = parse_vast(wrapper)
+    assert v is not None and v["ads"][0]["kind"] == "wrapper"
+    assert v["ads"][0]["wrapper_url"] == "https://n.example/vast"
+    empty = parse_vast('<VAST version="4.0"><Error>https://t.example/e</Error></VAST>')
+    assert empty is not None and empty["empty"] and empty["errors"] == ["https://t.example/e"]
+    assert not looks_like_vast('var tpl = "<VAST version=4.0>";')  # a script mentioning VAST
+    unsafe = parse_vast('<?xml version="1.0"?><!DOCTYPE x [<!ENTITY a "b">]><VAST/>')
+    assert unsafe is not None and "error" in unsafe
+
+
+# -- GAM ---------------------------------------------------------------------------------
+
+
+def test_gpt_display_request() -> None:
+    url = (
+        "https://securepubads.g.doubleclick.net/gampad/ads?iu_parts=22887417833,medal_400x300,medal_728"
+        "&enc_prev_ius=/0/1,/0/2&prev_iu_szs=400x300|300x250,728x90"
+        "&prev_scp=hb_bidder%3Dkueezrtb%26hb_pb%3D0.40%26tude%3Dtrue|refresh_count%3D2"
+        "&cust_params=is_home%3Dtrue&correlator=123&output=ldjh&gdpr=1&gdpr_consent=CQ&ppid=p"
+    )
+    assert is_gam_request(url)
+    g = parse_gam_request(url)
+    assert g["kind"] == "display" and g["correlator"] == "123"
+    first, second = g["slots"]
+    assert first["ad_unit"] == "/22887417833/medal_400x300" and first["sizes"] == [
+        "400x300",
+        "300x250",
+    ]
+    assert first["hb"] == {"hb_bidder": "kueezrtb", "hb_pb": "0.40"}
+    assert second["ad_unit"] == "/22887417833/medal_728" and second["hb"] == {}
+    assert g["page_targeting"] == {"is_home": "true"}
+    assert g["has_gdpr_consent"] and g["has_ppid"]
+
+
+def test_video_request_and_ldjh_response() -> None:
+    url = "https://pubads.g.doubleclick.net/gampad/ads?iu=/1/medal_video&sz=640x360&output=vast&cust_params=hb_bidder%3Dix%26hb_cache_id%3Dc1"
+    g = parse_gam_request(url)
+    assert g["kind"] == "video" and g["slots"][0]["hb"] == {"hb_bidder": "ix", "hb_cache_id": "c1"}
+    body = '{"/1/medal_400x300":["html",0,null,null,0,280,336,1]}\n<html>creative</html>'
+    assert parse_ldjh(body) == {
+        "slots": [{"ad_unit": "/1/medal_400x300", "type": "html", "size": "336x280"}]
+    }
+    assert not is_gam_request("https://cm.g.doubleclick.net/pixel")
+
+
+# -- runner ------------------------------------------------------------------------------
+
+
+@pytest.mark.skipif(not STARTUP.exists(), reason="fixture not generated")
+def test_analyse_replayed_fixture_is_rerunnable(tmp_path: Path) -> None:
+    db = tmp_path / "w.db"
+    session_id, _, _ = asyncio.run(replay_recording(STARTUP, db))
+    store = Store(db)
+    first = analyse_session(store, session_id)
+    assert first.get("bid_request", 0) > 20 and first.get("gam_request", 0) > 0
+    again = analyse_session(store, session_id)
+    assert {k: v for k, v in again.items() if k != "reclassified"} == {
+        k: v for k, v in first.items() if k != "reclassified"
+    }
+    assert "reclassified" not in again  # nothing left to re-label the second time
+    store.close()

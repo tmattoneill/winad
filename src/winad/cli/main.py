@@ -276,7 +276,32 @@ def capture(
         f"{w.get('failed', 0)} failed) in {_db_path(db)}",
         style,
     )
-    out.text(f"Next: winad requests --session {result.session_id} --ads")
+    counts = _analyse(_db_path(db), result.session_id)
+    out.text(f"Analysed: {_describe_counts(counts)}")
+    out.text(f"Next: winad check --session {result.session_id}")
+
+
+def _analyse(db_path: Path, session_id: int) -> dict[str, int]:
+    from winad.analysis.run import analyse_session
+    from winad.storage.db import Store
+
+    store = Store(db_path)
+    try:
+        return analyse_session(store, session_id)
+    finally:
+        store.close()
+
+
+def _describe_counts(counts: dict[str, int]) -> str:
+    labels = {
+        "bid_request": "bid requests",
+        "bid_response": "bid responses",
+        "gam_request": "GAM requests",
+        "vast": "VAST responses",
+        "reclassified": "re-labelled by current rules",
+    }
+    parts = [f"{counts[k]} {label}" for k, label in labels.items() if counts.get(k)]
+    return ", ".join(parts) or "nothing to parse"
 
 
 def _since(value: str | None) -> float | None:
@@ -381,8 +406,26 @@ def replay(
     store = Store(_db_path(db))
     ok = _print_checks(verify_run(store, run_id, recording))
     store.close()
+    typer.echo(f"Analysed: {_describe_counts(_analyse(_db_path(db), session_id))}")
     if not ok:
         raise typer.Exit(code=1)
+
+
+@app.command()
+def analyse(
+    session: Annotated[int | None, typer.Argument(help="Session id (default: the latest)")] = None,
+    db: DbOption = None,
+) -> None:
+    """Re-run the parsers (and current vendor rules) over a stored session."""
+    from winad.storage.db import Store
+
+    store = Store(_db_path(db))
+    session_id = store.resolve_session(session)
+    store.close()
+    if session_id is None:
+        typer.echo("No sessions yet.")
+        raise typer.Exit(code=1)
+    typer.echo(f"Session {session_id}: {_describe_counts(_analyse(_db_path(db), session_id))}")
 
 
 @app.command()
