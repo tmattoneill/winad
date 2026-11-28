@@ -69,10 +69,70 @@ class Rule:
         )
 
 
+def _norm(name: str) -> str:
+    """Lower-case letters and digits only: "Media.net" -> "medianet"."""
+    return re.sub(r"[^a-z0-9]", "", name.lower())
+
+
+def _host_pattern(hosts: tuple[str, ...]) -> re.Pattern[str]:
+    """Any of `hosts` (or a subdomain) appearing as a host inside free text or markup."""
+    alternatives = "|".join(re.escape(h) for h in hosts)
+    return re.compile(rf"(?<![\w.-])(?:[\w-]+\.)*(?:{alternatives})(?![\w.-]*[\w-])", re.I)
+
+
 class Classifier:
-    def __init__(self, rules: list[Rule], ignore_hosts: tuple[str, ...] = ()):
+    def __init__(
+        self,
+        rules: list[Rule],
+        ignore_hosts: tuple[str, ...] = (),
+        bidder_codes: dict[str, str] | None = None,
+        buyers: dict[str, tuple[str, ...]] | None = None,
+    ):
         self.rules = rules
         self.ignore_hosts = tuple(h.lower() for h in ignore_hosts)
+        self.bidder_codes = {k.lower(): v for k, v in (bidder_codes or {}).items()}
+        self.buyers = {b: tuple(h.lower() for h in hosts) for b, hosts in (buyers or {}).items()}
+        self._buyer_patterns = [(b, _host_pattern(h)) for b, h in self.buyers.items() if h]
+
+    def vendors(self) -> list[str]:
+        """Every vendor name in the rules, in rule order, without duplicates."""
+        return list(dict.fromkeys(r.vendor for r in self.rules))
+
+    def vendor_for_code(self, code: str | None) -> str | None:
+        """The vendor behind a Prebid bidder code or PBS seat ("ttd" -> "The Trade Desk")."""
+        if not code:
+            return None
+        known = self.bidder_codes.get(code.lower())
+        if known:
+            return known
+        key = _norm(code)
+        for vendor in self.vendors():
+            name = _norm(vendor)
+            if name and (name == key or (len(name) >= 4 and key.startswith(name))):
+                return vendor
+        return None
+
+    def resolve(self, query: str) -> list[str]:
+        """Vendor names a person means by `query`: a bidder code, a vendor or buyer name, or
+        part of one. An exact code or name wins; otherwise every name containing it."""
+        code = self.bidder_codes.get(query.lower())
+        if code:
+            return [code]
+        names = list(dict.fromkeys([*self.vendors(), *self.buyers]))
+        key = _norm(query)
+        exact = [n for n in names if _norm(n) == key]
+        if exact:
+            return exact
+        by_code = self.vendor_for_code(query)
+        if by_code:
+            return [by_code]
+        return [n for n in names if key and key in _norm(n)]
+
+    def buyers_in(self, text: str | None) -> list[str]:
+        """DSPs whose hosts appear in a bid's markup or URLs, in rule order."""
+        if not text:
+            return []
+        return [b for b, pattern in self._buyer_patterns if pattern.search(text)]
 
     def is_ignored(self, host: str) -> bool:
         """First-party/app hosts that are never ads and shouldn't clutter reports."""
@@ -99,9 +159,15 @@ class Classifier:
     @classmethod
     def from_yaml(cls, text: str) -> Classifier:
         raw = yaml.safe_load(text) or {}
+        buyers = {
+            str(entry["buyer"]): tuple(str(h) for h in entry.get("hosts") or ())
+            for entry in raw.get("buyers") or []
+        }
         return cls(
             [Rule.from_dict(r) for r in raw.get("rules") or []],
             tuple(str(h) for h in raw.get("ignore_hosts") or ()),
+            {str(k): str(v) for k, v in (raw.get("bidder_codes") or {}).items()},
+            buyers,
         )
 
     @classmethod

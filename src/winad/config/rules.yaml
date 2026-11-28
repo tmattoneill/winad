@@ -19,6 +19,69 @@ ignore_hosts:
   - medal.tv
   - firestore.googleapis.com
 
+# Prebid bidder codes (and Prebid Server seat names) -> vendor name used in the rules below.
+# Lets `winad check ttd` find The Trade Desk, and maps Prebid hook events to vendors.
+# A code not listed here is matched to a vendor by name where it can be (e.g. "kueezrtb").
+bidder_codes:
+  ttd: The Trade Desk
+  rubicon: Magnite
+  ix: Index Exchange
+  pubmatic: PubMatic
+  openx: OpenX
+  criteo: Criteo
+  appnexus: Microsoft (Xandr)
+  msft: Microsoft (Xandr)
+  triplelift: TripleLift
+  sharethrough: Sharethrough
+  smartadserver: Equativ
+  equativ: Equativ
+  teads: Teads
+  sovrn: Sovrn
+  onetag: OneTag
+  yieldmo: Yieldmo
+  medianet: Media.net
+  adf: Adform
+  adform: Adform
+  pulsepoint: PulsePoint
+  sonobi: Sonobi
+  gumgum: GumGum
+  kargo: Kargo
+  unruly: Nexxen (Unruly)
+  rhythmone: Nexxen (Unruly)
+  inmobi: InMobi
+  kueezrtb: Kueez
+  vidazoo: Vidazoo
+  cpmstar: CPMStar
+  nobid: NoBid
+  nexx360: Nexx360
+  smilewanted: SmileWanted
+  smaato: Smaato
+  admatic: AdMatic
+  amx: AMX
+  rtbhouse: RTB House
+  33across: 33Across
+  sparteo: Sparteo
+  outbrain: Outbrain
+  eskimi: Eskimi
+  omnidex: Omnidex
+
+# Buyers (DSPs) recognised by hosts that appear inside a bid: its adm markup, nurl, burl or
+# tracking URLs. Answers "which DSP bought this impression through that SSP".
+buyers:
+  - { buyer: The Trade Desk, hosts: [adsrvr.org] }
+  - { buyer: Google DV360, hosts: [bid.g.doubleclick.net] }
+  - { buyer: Amazon DSP, hosts: [amazon-adsystem.com] }
+  - { buyer: Criteo, hosts: [criteo.com, criteo.net] }
+  - { buyer: Yahoo DSP, hosts: [ads.yahoo.com] }
+  - { buyer: MediaMath, hosts: [mathtag.com] }
+  - { buyer: StackAdapt, hosts: [stackadapt.com] }
+  - { buyer: Basis, hosts: [sitescout.com, centro.net] }
+  - { buyer: Simpli.fi, hosts: [simpli.fi] }
+  - { buyer: Zeta, hosts: [rfihub.com] }
+  - { buyer: Beeswax, hosts: [bidr.io] }
+  - { buyer: Viant, hosts: [adelphic.net] }
+  - { buyer: RTB House, hosts: [creativecdn.com] }
+
 rules:
   # --- Prebid Server (any host) ---------------------------------------------------
   # Medal's s2s traffic goes to several hosted Prebid Servers (Magnite's and others);

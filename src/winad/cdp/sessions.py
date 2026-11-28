@@ -174,6 +174,18 @@ class SessionManager:
     def live(self) -> list[TargetState]:
         return list(self._live_by_target.values())
 
+    def under_page(self, session_id: str | None, url_parts: tuple[str, ...]) -> bool:
+        """True if this target, or any target above it, has a URL containing one of
+        `url_parts` (e.g. Medal's ad page and every creative iframe beneath it)."""
+        state = self.get(session_id)
+        for _ in range(64):  # parent chains are short; guard against a cycle
+            if state is None:
+                return False
+            if any(part in (state.url or "") for part in url_parts):
+                return True
+            state = self.get(state.parent_session)
+        return False
+
     def pause_stats(self) -> dict[str, Any]:
         """How long targets sat paused waiting for us: the cost WinAd adds to the app."""
         paused = sorted(s.paused_ms for s in self.targets.values() if s.paused_ms is not None)

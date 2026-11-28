@@ -234,6 +234,7 @@ class CaptureSession:
             out=self.out,
             verbose=self.verbose,
             on_close=recorder.close if recorder is not None else None,
+            ad_pages=self.profile.ad_pages,
         )
         reason = STOPPED
         try:

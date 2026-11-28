@@ -108,6 +108,8 @@ class NetworkTracker(TargetListener):
         self._early: dict[str, _EarlyExtra] = {}
         self._ignored: set[str] = set()  # non-web request IDs
         self._next_seq: dict[str, int] = {}
+        # Set by the pipeline when the profile names ad pages: is this request ad context?
+        self.ad_context: Callable[[RequestRecord], bool] | None = None
         self._sockets: dict[str, RequestRecord] = {}
         self._wall_offset: float | None = None  # wallTime - timestamp, same browser clock
         self._last_flush = 0.0
@@ -439,6 +441,8 @@ class NetworkTracker(TargetListener):
         match = self.classifier.classify(record.url)
         if match is not None:
             record.vendor, record.category = match.vendor, match.category
+        if self.ad_context is not None:
+            record.ad_context = self.ad_context(record)
 
     def _open_partial(
         self, rid: str, url: str, resource_type: str | None, session_id: str | None

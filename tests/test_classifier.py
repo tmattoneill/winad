@@ -127,3 +127,38 @@ def test_first_party_hosts_ignored(clf: Classifier) -> None:
     assert clf.classify("https://api-v2.medal.tv/hls/x/master.m3u8") is None
     assert clf.is_ignored("cdn.medal.tv")
     assert not clf.is_ignored("notmedal.tv")
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("ttd", ["The Trade Desk"]),  # Prebid bidder code
+        ("TTD", ["The Trade Desk"]),
+        ("rubicon", ["Magnite"]),
+        ("kueezrtb", ["Kueez"]),  # code not listed: matched to the vendor by name
+        ("media.net", ["Media.net"]),  # exact vendor name, punctuation ignored
+        ("xandr", ["Microsoft (Xandr)"]),  # part of a name
+        ("dv360", ["Google DV360 (VAST)", "Google DV360"]),  # vendor and buyer names
+        ("no such vendor", []),
+    ],
+)
+def test_resolve_finds_vendors_by_code_or_name(
+    clf: Classifier, query: str, expected: list[str]
+) -> None:
+    assert clf.resolve(query) == expected
+
+
+def test_vendor_for_code(clf: Classifier) -> None:
+    assert clf.vendor_for_code("appnexus") == "Microsoft (Xandr)"
+    assert clf.vendor_for_code("cootlogix") == "Cootlogix"  # by name
+    assert clf.vendor_for_code("unknownbidder") is None
+    assert clf.vendor_for_code(None) is None
+
+
+def test_buyers_found_by_host_inside_bid_markup(clf: Classifier) -> None:
+    adm = '<img src="https://insight.adsrvr.org/track/imp?x=1"><script src="https://x.criteo.net/a.js">'
+    assert clf.buyers_in(adm) == ["The Trade Desk", "Criteo"]
+    assert clf.buyers_in("https://bid.g.doubleclick.net/dbm/vast?x") == ["Google DV360"]
+    # A host that only contains the name is not a match.
+    assert clf.buyers_in("https://notadsrvr.org.example/x adsrvr.orgx") == []
+    assert clf.buyers_in(None) == []

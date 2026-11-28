@@ -21,6 +21,7 @@ def test_builtin_medal_profile_loads(monkeypatch, tmp_path: Path) -> None:
     assert prof.name == "medal"
     assert prof.exe.name == "Medal.exe"
     assert "Medal*.exe" in prof.close_first
+    assert prof.ad_pages == ("medal.tv/ads/",)
 
 
 def test_user_override_takes_priority(monkeypatch, tmp_path: Path) -> None:

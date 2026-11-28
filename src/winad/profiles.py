@@ -46,6 +46,9 @@ class Profile:
     launch_args: tuple[str, ...] = field(default_factory=tuple)
     # Processes that mean an update is being installed: wait for them before relaunching.
     updaters: tuple[str, ...] = ()
+    # URL fragments of the app's ad pages. Requests from these targets and everything under
+    # them (creative iframes, workers) are "ad context", even on unclassified hosts.
+    ad_pages: tuple[str, ...] = ()
 
     @classmethod
     def from_dict(cls, raw: dict) -> Profile:
@@ -62,6 +65,7 @@ class Profile:
             close_first=tuple(raw.get("close_first") or ()),
             launch_args=tuple(str(a) for a in (raw.get("launch_args") or ())),
             updaters=tuple(str(u) for u in (raw.get("updaters") or ())),
+            ad_pages=tuple(str(a) for a in (raw.get("ad_pages") or ())),
         )
 
 

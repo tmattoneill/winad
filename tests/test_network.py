@@ -483,3 +483,31 @@ def test_failed_navigation_then_error_page_finish_stays_failed() -> None:
     [r] = h.records
     assert r.outcome == "failed" and r.error_text == "net::ERR_NAME_NOT_RESOLVED"
     assert h.tracker.counters["orphan_finish"] == 1
+
+
+@pytest.mark.skipif(not STARTUP.exists(), reason="fixture not generated")
+def test_fixture_requests_marked_ad_context_from_the_ad_page_tree() -> None:
+    from winad.capture.pipeline import Pipeline
+    from winad.cdp.replay import ReplayConnection
+    from winad.core.classifier import Classifier
+
+    records: list = []
+
+    async def scenario():
+        conn = ReplayConnection(read_recording(STARTUP))
+        pipeline = Pipeline(
+            conn, Classifier.load_default(), None, 1, clock=conn.clock, ad_pages=("medal.tv/ads/",)
+        )
+        pipeline.tracker.record_sinks.append(records.append)
+        await conn.run()
+        await pipeline.finish("test", connected=False)
+
+    asyncio.run(scenario())
+    ad = [r for r in records if r.ad_context]
+    assert ad and len(ad) < len(records)
+    # The ad page's own document, the auction traffic and unclassified creative hosts are in;
+    # the app's own UI traffic is not.
+    assert any("medal.tv/ads/" in r.url for r in ad)
+    assert any(r.category == "prebid_server" for r in ad)
+    assert any(r.category is None for r in ad)
+    assert not any(r.ad_context for r in records if "api-v2.medal.tv" in r.url)

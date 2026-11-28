@@ -17,7 +17,12 @@ REPLAY_ENDED = "replay ended"
 
 
 async def replay_recording(
-    path: Path, db_path: Path, *, label: str | None = None, classifier: Classifier | None = None
+    path: Path,
+    db_path: Path,
+    *,
+    label: str | None = None,
+    classifier: Classifier | None = None,
+    ad_pages: tuple[str, ...] = (),
 ) -> tuple[int, int, dict[str, Any]]:
     """Run a recording through the capture pipeline into the store. Returns (session, run, stats)."""
     messages = read_recording(path)
@@ -32,7 +37,12 @@ async def replay_recording(
     conn = ReplayConnection(messages)
     # No pipeline.start(): the recorded attach events drive the session manager.
     pipeline = Pipeline(
-        conn, classifier or Classifier.load_default(), writer, run_id, clock=conn.clock
+        conn,
+        classifier or Classifier.load_default(),
+        writer,
+        run_id,
+        clock=conn.clock,
+        ad_pages=ad_pages,
     )
     await conn.run()
     await pipeline.finish(REPLAY_ENDED, connected=False)

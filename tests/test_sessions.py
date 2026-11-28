@@ -216,3 +216,31 @@ def test_closed_connection_does_not_raise_from_attach() -> None:
 def test_app_ui_page_label() -> None:
     state = TargetState("S", "T", "page", "file:///C:/Medal/app.asar/renderer.html", "")
     assert state.label == "[page app]"
+
+
+def test_under_page_walks_up_the_target_tree() -> None:
+    async def scenario():
+        manager, conn = make()
+        ad = "https://medal.tv/ads/billboard?x=1"
+        conn.emit("Target.attachedToTarget", attach_event("P", "TP", "page", url=ad))
+        conn.emit(
+            "Target.attachedToTarget",
+            attach_event("C", "TC", "iframe", url="https://c.example/"),
+            "P",
+        )
+        conn.emit(
+            "Target.attachedToTarget",
+            attach_event("G", "TG", "iframe", url="https://g.example/"),
+            "C",
+        )
+        conn.emit(
+            "Target.attachedToTarget", attach_event("U", "TU", "page", url="file:///app/index.html")
+        )
+        await settle()
+        return manager
+
+    manager = asyncio.run(scenario())
+    parts = ("medal.tv/ads/",)
+    assert [manager.under_page(s, parts) for s in ("P", "C", "G", "U", None)] == [
+        True, True, True, False, False,
+    ]  # fmt: skip

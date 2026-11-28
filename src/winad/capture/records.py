@@ -37,6 +37,8 @@ class RequestRecord:
     vendor: str | None = None
     category: str | None = None
     partial: bool = False  # we never saw the request itself (attached after it started)
+    # Made from the app's ad page or a target beneath it (see Profile.ad_pages)
+    ad_context: bool = False
 
     # timing: wall clock (epoch seconds) plus Chromium's monotonic timestamps
     wall_time: float | None = None

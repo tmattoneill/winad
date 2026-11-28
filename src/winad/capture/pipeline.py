@@ -39,6 +39,7 @@ class Pipeline(TargetListener):
         out: Output | None = None,
         verbose: bool = False,
         on_close: Callable[[], None] | None = None,
+        ad_pages: tuple[str, ...] = (),
     ):
         self.writer = writer
         # Called just before open requests are closed at run end. The capture session stops
@@ -49,6 +50,8 @@ class Pipeline(TargetListener):
         self.tracker = NetworkTracker(conn, classifier, clock=clock)
         self.bodies = BodyCollector(conn, self.tracker)
         self.console = ConsoleCollector(conn)
+        if ad_pages:
+            self.tracker.ad_context = lambda r: self._is_ad_context(r, ad_pages)
         self.records = 0
         self.console_records = 0
         self.health: list[dict[str, Any]] = []  # per-minute samples from the capture session
@@ -82,6 +85,13 @@ class Pipeline(TargetListener):
         for state in self.sessions.live():
             self._submit("target", state)  # still attached when the run ended
         await self.sessions.close()
+
+    def _is_ad_context(self, record: RequestRecord, ad_pages: tuple[str, ...]) -> bool:
+        # The target tree catches creative iframes; document_url and the URL itself catch
+        # the ad page's own requests before its target reports the navigation.
+        if self.sessions.under_page(record.session_id, ad_pages):
+            return True
+        return any(p in (record.document_url or "") or p in record.url for p in ad_pages)
 
     def stats(self) -> dict[str, Any]:
         targets = list(self.sessions.targets.values())

@@ -360,13 +360,20 @@ def requests(
 def replay(
     recording: Annotated[Path, typer.Argument(help="A cdp.jsonl (or .jsonl.gz) recording")],
     label: Annotated[str | None, typer.Option(help="Session label (default: file name)")] = None,
+    profile: Annotated[
+        str, typer.Option(help="App profile the recording came from (for its ad pages)")
+    ] = "medal",
     db: DbOption = None,
 ) -> None:
     """Run a recording through the capture pipeline into the database, then verify it."""
     from winad.capture.offline import replay_recording, verify_run
+    from winad.profiles import load_profile
     from winad.storage.db import Store
 
-    session_id, run_id, stats = asyncio.run(replay_recording(recording, _db_path(db), label=label))
+    ad_pages = load_profile(profile).ad_pages
+    session_id, run_id, stats = asyncio.run(
+        replay_recording(recording, _db_path(db), label=label, ad_pages=ad_pages)
+    )
     typer.echo(
         f"Replayed into session {session_id} (run {run_id}): "
         f"{stats['records']} requests, {stats['console']} console entries"
