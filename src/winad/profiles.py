@@ -44,6 +44,8 @@ class Profile:
     exe: ExeSpec
     close_first: tuple[str, ...] = ()
     launch_args: tuple[str, ...] = field(default_factory=tuple)
+    # Processes that mean an update is being installed: wait for them before relaunching.
+    updaters: tuple[str, ...] = ()
 
     @classmethod
     def from_dict(cls, raw: dict) -> Profile:
@@ -59,6 +61,7 @@ class Profile:
             ),
             close_first=tuple(raw.get("close_first") or ()),
             launch_args=tuple(str(a) for a in (raw.get("launch_args") or ())),
+            updaters=tuple(str(u) for u in (raw.get("updaters") or ())),
         )
 
 

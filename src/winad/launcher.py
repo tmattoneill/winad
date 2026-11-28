@@ -46,6 +46,12 @@ def resolve_exe(profile: Profile, env: dict[str, str] | None = None) -> Path:
             f"Check where it is installed and set exe.root or exe.path in the profile."
         )
 
+    # Velopack installs (Medal today) keep the live version in current\.
+    current = root / "current" / spec.name
+    if current.is_file():
+        return current
+
+    # Squirrel installs keep one app-x.y.z folder per version; the newest wins.
     versioned = [Path(p) for p in glob(str(root / spec.version_dirs)) if Path(p).is_dir()]
     for folder in sorted(versioned, key=_version_key, reverse=True):
         exe = folder / spec.name
@@ -60,6 +66,25 @@ def resolve_exe(profile: Profile, env: dict[str, str] | None = None) -> Path:
         f"Could not find {spec.name} in {root} or its {spec.version_dirs} folders.\n"
         f"Set exe.path in the {profile.name} profile to the full path."
     )
+
+
+_PACKAGE_VERSION = re.compile(r"-(\d+(?:\.\d+)+)-full\.nupkg$", re.IGNORECASE)
+
+
+def app_version(exe: Path) -> str | None:
+    """Best-effort app version: newest packages/*-full.nupkg (Velopack/Squirrel), else app-x.y.z."""
+    for root in (exe.parent.parent, exe.parent):
+        packages = root / "packages"
+        if packages.is_dir():
+            versions = [
+                m.group(1)
+                for f in packages.glob("*-full.nupkg")
+                if (m := _PACKAGE_VERSION.search(f.name))
+            ]
+            if versions:
+                return max(versions, key=lambda v: tuple(int(n) for n in v.split(".")))
+    match = re.fullmatch(r"app-(\d+(?:\.\d+)+)", exe.parent.name)
+    return match.group(1) if match else None
 
 
 def find_processes(
@@ -119,6 +144,24 @@ def _ignore_gone(action: Callable[[], Any]) -> None:
     except Exception as exc:  # psutil.NoSuchProcess / AccessDenied, without importing psutil here
         if type(exc).__name__ not in ("NoSuchProcess", "AccessDenied", "ZombieProcess"):
             raise
+
+
+async def wait_for_exit(
+    patterns: Iterable[str],
+    timeout: float,
+    process_iter: Callable[..., Iterable[Any]] | None = None,
+    poll: float = 1.0,
+) -> bool:
+    """Wait until no process matches (e.g. an updater finishing). True if they all exited."""
+    patterns = list(patterns)
+    if not patterns:
+        return True
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if not await asyncio.to_thread(find_processes, patterns, process_iter):
+            return True
+        await asyncio.sleep(poll)
+    return False
 
 
 def launch(exe: Path, port: int, extra_args: Iterable[str] = ()) -> subprocess.Popen:

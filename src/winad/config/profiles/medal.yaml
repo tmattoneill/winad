@@ -1,5 +1,5 @@
 # App profile for Medal (medal.tv desktop client).
-# Paths are best guesses for a Squirrel-installed Electron app; the Phase 0 probe confirms them.
+# Paths confirmed on the test VM (28 Nov 2026): Velopack install with a current folder.
 # To override without editing the package, copy this file to
 #   %LOCALAPPDATA%\WinAd\profiles\medal.yaml
 # and change it there.
@@ -8,9 +8,10 @@ name: medal
 display_name: Medal
 
 exe:
-  # Folder that holds Update.exe and the versioned app-x.y.z folders.
+  # Folder that holds Update.exe and either current\ (Velopack, Medal today) or versioned
+  # app-x.y.z folders (Squirrel). current\ is tried first, then the newest app-x.y.z.
   root: "%LOCALAPPDATA%\\Medal"
-  # Executable name inside the newest app-x.y.z folder (or directly in root).
+  # Executable name inside current or the newest app-x.y.z folder (or directly in root).
   name: Medal.exe
   # Glob for the versioned folders; the highest version wins.
   version_dirs: "app-*"
@@ -25,3 +26,8 @@ close_first:
 
 # Extra arguments added to every launch. WinAd adds --remote-debugging-port itself.
 launch_args: []
+
+# Processes that mean an update is being installed. When Medal exits during a capture,
+# WinAd waits for these to finish before relaunching it with the debug port.
+updaters:
+  - "Update.exe"

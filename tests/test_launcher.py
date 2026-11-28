@@ -154,3 +154,45 @@ def test_wait_for_devtools_times_out_with_explanation() -> None:
 
     with pytest.raises(LaunchError, match="exited early"):
         asyncio.run(wait_for_devtools(9222, timeout=0.6, proc=ExitedProc(), fetch=fetch))  # type: ignore[arg-type]
+
+
+def test_prefers_velopack_current_folder(tmp_path: Path) -> None:
+    touch(tmp_path / "Medal.exe")  # the root stub
+    touch(tmp_path / "app-1.0.0" / "Medal.exe")
+    current = touch(tmp_path / "current" / "Medal.exe")
+    assert resolve_exe(make_profile(tmp_path)) == current
+
+
+def test_app_version_from_newest_package(tmp_path: Path) -> None:
+    from winad.launcher import app_version
+
+    exe = touch(tmp_path / "current" / "Medal.exe")
+    touch(tmp_path / "packages" / "Medal-2648.9.1-full.nupkg")
+    touch(tmp_path / "packages" / "Medal-2648.669.1-full.nupkg")
+    touch(tmp_path / "packages" / "Medal-2648.700.0-delta.nupkg")
+    assert app_version(exe) == "2648.669.1"
+    assert app_version(touch(tmp_path / "squirrel" / "app-4.2.0" / "Medal.exe")) == "4.2.0"
+    assert app_version(touch(tmp_path / "elsewhere" / "plain" / "Medal.exe")) is None
+
+
+def test_wait_for_exit() -> None:
+    import asyncio
+
+    from winad.launcher import wait_for_exit
+
+    running = [FakeProc(1, "Update.exe")]
+
+    def process_iter(attrs):
+        return iter(list(running))
+
+    async def scenario():
+        waiter = asyncio.create_task(
+            wait_for_exit(["update.exe"], timeout=2.0, process_iter=process_iter, poll=0.01)
+        )
+        await asyncio.sleep(0.05)
+        assert not waiter.done()
+        running.clear()
+        return await waiter
+
+    assert asyncio.run(scenario()) is True
+    assert asyncio.run(wait_for_exit([], timeout=0.1)) is True

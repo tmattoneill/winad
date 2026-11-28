@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import time
+from datetime import datetime
 from pathlib import Path
 from typing import Annotated, Any
 
 import typer
 from rich.console import Console
+from rich.table import Table
 from rich.text import Text
 
 from winad import __version__
@@ -184,6 +187,230 @@ async def _run_probe(
             f"\n{prof.display_name} is still running with the debug port open. "
             "Restart it normally when you're done testing."
         )
+
+
+# -- Phase 1: capture into the store ------------------------------------------------------
+
+DbOption = Annotated[
+    Path | None, typer.Option("--db", help="Database file (default: WinAd data folder)")
+]
+
+
+def _db_path(db: Path | None) -> Path:
+    return db or data_dir() / "winad.db"
+
+
+def _setup_logging(debug: bool) -> None:
+    logging.basicConfig(
+        level=logging.DEBUG if debug else logging.WARNING,
+        format="%(levelname)s %(name)s: %(message)s",
+    )
+
+
+@app.command()
+def capture(
+    profile: Annotated[
+        str, typer.Argument(help="Profile name (e.g. medal) or path to a .yaml")
+    ] = "medal",
+    label: Annotated[
+        str | None, typer.Option(help="A name for this session, e.g. 'bidder-test'")
+    ] = None,
+    duration: Annotated[float, typer.Option(help="Seconds to capture; 0 = until Ctrl+C")] = 0,
+    record: Annotated[
+        bool,
+        typer.Option("--record", help="Also save raw CDP messages (~7 MB/min) for `winad verify`"),
+    ] = False,
+    on_exit: Annotated[
+        str, typer.Option(help="When the app exits mid-capture: relaunch or stop")
+    ] = "relaunch",
+    port: Annotated[int, typer.Option(help="Remote debugging port to open")] = 9222,
+    no_launch: Annotated[
+        bool, typer.Option("--no-launch", help="Attach to an app already running with the port")
+    ] = False,
+    exe: Annotated[Path | None, typer.Option(help="Override the app executable path")] = None,
+    verbose: Annotated[bool, typer.Option("--verbose", "-v", help="Print every request")] = False,
+    db: DbOption = None,
+    debug: Annotated[bool, typer.Option(help="Debug logging to stderr")] = False,
+) -> None:
+    """Capture the app's traffic, console and bodies into the database until stopped."""
+    from winad.capture.session import CaptureSession, LiveApp
+
+    if on_exit not in ("relaunch", "stop"):
+        raise typer.BadParameter("--on-exit must be 'relaunch' or 'stop'")
+    _setup_logging(debug)
+    console = Console(highlight=False)
+    out = RichOutput(console, time.monotonic())
+    prof = load_profile(profile)
+    session = CaptureSession(
+        prof,
+        LiveApp(prof, port, launch_app=not no_launch, exe_override=exe, out=out),
+        _db_path(db),
+        connect=connect,
+        label=label,
+        duration=duration,
+        on_exit=on_exit,
+        record_dir=data_dir() / "captures" if record else None,
+        out=out,
+        verbose=verbose,
+    )
+    try:
+        result = asyncio.run(session.run())
+    except LaunchError as exc:
+        out.text(f"\n{exc}", "bold red")
+        raise typer.Exit(code=1) from None
+    except KeyboardInterrupt:
+        raise typer.Exit(code=130) from None
+    out.text("")
+    out.text(f"=== Session {result.session_id} ended: {result.reason} ===", "bold")
+    for run in result.runs:
+        pauses = run["pauses"]
+        out.text(
+            f"Run {run['run_id']}: {run['records']} requests, {run['console']} console entries, "
+            f"{run['targets']} targets ({run['late_attaches']} attached late), "
+            f"pause p95 {pauses.get('p95_ms', '-')} ms; ended: {run['reason']}"
+        )
+    w = result.writer
+    style = "bold red" if w.get("dropped") or w.get("failed") else "bold green"
+    out.text(
+        f"Stored {w.get('written', 0)} records ({w.get('dropped', 0)} dropped, "
+        f"{w.get('failed', 0)} failed) in {_db_path(db)}",
+        style,
+    )
+    out.text(f"Next: winad requests --session {result.session_id} --ads")
+
+
+def _since(value: str | None) -> float | None:
+    if not value:
+        return None
+    match = re.fullmatch(r"(\d+(?:\.\d+)?)\s*([smhd]?)", value.strip())
+    if not match:
+        raise typer.BadParameter("use a duration like 30s, 10m, 2h or 1d")
+    amount, unit = float(match.group(1)), match.group(2) or "s"
+    return time.time() - amount * {"s": 1, "m": 60, "h": 3600, "d": 86400}[unit]
+
+
+def _when(ts: float | None) -> str:
+    return datetime.fromtimestamp(ts).strftime("%d %b %H:%M:%S") if ts else "-"
+
+
+@app.command()
+def sessions(
+    limit: Annotated[int, typer.Option(help="How many to list")] = 20,
+    db: DbOption = None,
+) -> None:
+    """List capture sessions, newest first."""
+    from winad.storage.db import Store
+
+    store = Store(_db_path(db))
+    table = Table(
+        "id", "started", "minutes", "profile", "label", "runs", "requests", "ad", "errors", "ended"
+    )
+    for row in store.sessions(limit):
+        minutes = (
+            f"{(row['ended_at'] - row['started_at']) / 60:.1f}" if row["ended_at"] else "running"
+        )
+        table.add_row(
+            str(row["id"]), _when(row["started_at"]), minutes, row["profile"], row["label"] or "",
+            str(row["runs"]), str(row["requests"]), str(row["ad_requests"]),
+            str(row["console_errors"]), row["end_reason"] or "",
+        )  # fmt: skip
+    Console().print(table)
+    store.close()
+
+
+@app.command()
+def requests(
+    session: Annotated[int | None, typer.Option(help="Session id (default: the latest)")] = None,
+    vendor: Annotated[str | None, typer.Option(help="Vendor name contains this")] = None,
+    category: Annotated[
+        str | None, typer.Option(help="ad_server, ssp, prebid_server, video, identity, ...")
+    ] = None,
+    host: Annotated[str | None, typer.Option(help="Host contains this")] = None,
+    status: Annotated[int | None, typer.Option(help="HTTP status")] = None,
+    since: Annotated[str | None, typer.Option(help="Only the last 30s / 10m / 2h / 1d")] = None,
+    ads: Annotated[bool, typer.Option("--ads", help="Ad traffic only")] = False,
+    limit: Annotated[int, typer.Option(help="Rows to show")] = 50,
+    db: DbOption = None,
+) -> None:
+    """List stored requests, newest first."""
+    from winad.storage.db import Store
+
+    store = Store(_db_path(db))
+    session = session if session is not None else store.latest_session_id()
+    rows = store.requests(
+        session_id=session, vendor=vendor, category=category, host=host, status=status,
+        since=_since(since), ads_only=ads, limit=limit,
+    )  # fmt: skip
+    table = Table(
+        "time", "status", "method", "vendor", "KB", "ms", "body", "url", title=f"Session {session}"
+    )
+    for row in rows:
+        status_text = str(row["status"] or row["outcome"] or "")
+        kb = f"{row['encoded_data_length'] / 1024:.1f}" if row["encoded_data_length"] else ""
+        ms = f"{row['duration_ms']:.0f}" if row["duration_ms"] is not None else ""
+        table.add_row(
+            _when(row["wall_time"]), status_text, row["method"] or "", row["vendor"] or "", kb, ms,
+            "yes" if row["bodies"] else "", Text(row["url"][:120]),
+        )  # fmt: skip
+    Console().print(table)
+    store.close()
+
+
+@app.command()
+def replay(
+    recording: Annotated[Path, typer.Argument(help="A cdp.jsonl (or .jsonl.gz) recording")],
+    label: Annotated[str | None, typer.Option(help="Session label (default: file name)")] = None,
+    db: DbOption = None,
+) -> None:
+    """Run a recording through the capture pipeline into the database, then verify it."""
+    from winad.capture.offline import replay_recording, verify_run
+    from winad.storage.db import Store
+
+    session_id, run_id, stats = asyncio.run(replay_recording(recording, _db_path(db), label=label))
+    typer.echo(
+        f"Replayed into session {session_id} (run {run_id}): "
+        f"{stats['records']} requests, {stats['console']} console entries"
+    )
+    store = Store(_db_path(db))
+    ok = _print_checks(verify_run(store, run_id, recording))
+    store.close()
+    if not ok:
+        raise typer.Exit(code=1)
+
+
+@app.command()
+def verify(
+    session: Annotated[int | None, typer.Argument(help="Session id (default: the latest)")] = None,
+    db: DbOption = None,
+) -> None:
+    """Check a session's stored counts against its raw recordings (captured with --record)."""
+    from winad.capture.offline import verify_run
+    from winad.storage.db import Store
+
+    store = Store(_db_path(db))
+    session = session if session is not None else store.latest_session_id()
+    ok = True
+    checked = 0
+    for run in store.runs(session or 0):
+        path = Path(run["record_path"]) if run["record_path"] else None
+        if path is None or not path.exists():
+            typer.echo(f"Run {run['id']}: no recording (capture with --record to verify)")
+            continue
+        typer.echo(f"Run {run['id']}: {path}")
+        ok = _print_checks(verify_run(store, run["id"], path)) and ok
+        checked += 1
+    store.close()
+    if not checked or not ok:
+        raise typer.Exit(code=1)
+
+
+def _print_checks(checks: list) -> bool:
+    table = Table("check", "recording", "stored", "")
+    for c in checks:
+        verdict = Text("OK", "green") if c.ok else Text("MISMATCH", "bold red")
+        table.add_row(c.name, str(c.expected), str(c.actual), verdict)
+    Console().print(table)
+    return all(c.ok for c in checks)
 
 
 if __name__ == "__main__":

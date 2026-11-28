@@ -1,0 +1,644 @@
+"""SQLite store: one file, WAL mode, one writer.
+
+All writes go through `StoreWriter`: collectors call `submit()` (never blocks), a background
+task batches records and hands them to a single DB thread that owns the connection, so the
+CDP reader is never held up by disk or compression. Reads (CLI queries) open their own
+connection; WAL lets them run while a capture is writing.
+
+Records are insert-only: each request, frame, console entry and target is written once,
+when complete.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib
+import json
+import logging
+import sqlite3
+import time
+from collections.abc import Callable, Iterable
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TypeVar
+from urllib.parse import urlsplit
+
+from winad.capture.records import ConsoleRecord, FrameRecord, RequestRecord
+from winad.cdp.sessions import TargetState
+from winad.storage.codec import DEFAULT_CODEC, compress, decompress
+
+log = logging.getLogger(__name__)
+T = TypeVar("T")
+
+SCHEMA_V1 = """
+CREATE TABLE sessions (
+    id          INTEGER PRIMARY KEY,
+    profile     TEXT NOT NULL,
+    label       TEXT,
+    started_at  REAL NOT NULL,
+    ended_at    REAL,
+    end_reason  TEXT,
+    stats       TEXT
+);
+CREATE TABLE runs (
+    id           INTEGER PRIMARY KEY,
+    session_id   INTEGER NOT NULL REFERENCES sessions(id),
+    started_at   REAL NOT NULL,
+    ended_at     REAL,
+    end_reason   TEXT,
+    browser      TEXT,
+    user_agent   TEXT,
+    app_version  TEXT,
+    exe_path     TEXT,
+    record_path  TEXT,
+    stats        TEXT
+);
+CREATE TABLE targets (
+    id                 INTEGER PRIMARY KEY,
+    run_id             INTEGER NOT NULL REFERENCES runs(id),
+    cdp_session_id     TEXT NOT NULL,
+    target_id          TEXT NOT NULL,
+    parent_session_id  TEXT,
+    type               TEXT,
+    url                TEXT,
+    title              TEXT,
+    attached_at        REAL,
+    detached_at        REAL,
+    attached_late      INTEGER NOT NULL DEFAULT 0,
+    paused_ms          REAL,
+    setup_errors       TEXT,
+    UNIQUE (run_id, cdp_session_id)
+);
+CREATE TABLE requests (
+    id                       INTEGER PRIMARY KEY,
+    run_id                   INTEGER NOT NULL REFERENCES runs(id),
+    request_id               TEXT NOT NULL,
+    seq                      INTEGER NOT NULL,
+    hop                      INTEGER NOT NULL,
+    kind                     TEXT NOT NULL,
+    cdp_session_id           TEXT,
+    response_cdp_session_id  TEXT,
+    frame_id                 TEXT,
+    loader_id                TEXT,
+    document_url             TEXT,
+    method                   TEXT,
+    url                      TEXT NOT NULL,
+    host                     TEXT,
+    resource_type            TEXT,
+    vendor                   TEXT,
+    category                 TEXT,
+    partial                  INTEGER NOT NULL DEFAULT 0,
+    wall_time                REAL,
+    start_ts                 REAL,
+    response_ts              REAL,
+    end_ts                   REAL,
+    duration_ms              REAL,
+    timing                   TEXT,
+    initiator                TEXT,
+    status                   INTEGER,
+    status_text              TEXT,
+    mime_type                TEXT,
+    protocol                 TEXT,
+    remote_ip                TEXT,
+    remote_port              INTEGER,
+    security                 TEXT,
+    from_disk_cache          INTEGER NOT NULL DEFAULT 0,
+    from_memory_cache        INTEGER NOT NULL DEFAULT 0,
+    from_service_worker      INTEGER NOT NULL DEFAULT 0,
+    from_prefetch_cache      INTEGER NOT NULL DEFAULT 0,
+    outcome                  TEXT,
+    encoded_data_length      INTEGER,
+    data_length              INTEGER,
+    error_text               TEXT,
+    canceled                 INTEGER NOT NULL DEFAULT 0,
+    blocked_reason           TEXT,
+    cors_error               TEXT,
+    redirect_url             TEXT,
+    has_post_data            INTEGER NOT NULL DEFAULT 0,
+    request_body_size        INTEGER,
+    frames_sent              INTEGER,
+    frames_received          INTEGER,
+    frame_bytes              INTEGER,
+    UNIQUE (run_id, request_id, seq)
+);
+CREATE INDEX requests_run_time ON requests (run_id, wall_time);
+CREATE INDEX requests_vendor ON requests (vendor);
+CREATE INDEX requests_category ON requests (category);
+CREATE INDEX requests_host ON requests (host);
+CREATE TABLE headers (
+    request_row  INTEGER NOT NULL REFERENCES requests(id),
+    direction    TEXT NOT NULL,
+    source       TEXT NOT NULL,
+    headers      TEXT NOT NULL,
+    extra        TEXT,
+    PRIMARY KEY (request_row, direction, source)
+);
+CREATE TABLE bodies (
+    id           INTEGER PRIMARY KEY,
+    request_row  INTEGER NOT NULL REFERENCES requests(id),
+    direction    TEXT NOT NULL,
+    mime_type    TEXT,
+    size         INTEGER,
+    sha256       TEXT,
+    codec        TEXT,
+    data         BLOB,
+    truncated    INTEGER NOT NULL DEFAULT 0,
+    base64       INTEGER NOT NULL DEFAULT 0,
+    error        TEXT
+);
+CREATE INDEX bodies_request ON bodies (request_row);
+CREATE TABLE websocket_frames (
+    id              INTEGER PRIMARY KEY,
+    run_id          INTEGER NOT NULL REFERENCES runs(id),
+    request_id      TEXT NOT NULL,
+    cdp_session_id  TEXT,
+    direction       TEXT NOT NULL,
+    ts              REAL,
+    opcode          INTEGER,
+    size            INTEGER,
+    payload         TEXT,
+    truncated       INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE console (
+    id                  INTEGER PRIMARY KEY,
+    run_id              INTEGER NOT NULL REFERENCES runs(id),
+    cdp_session_id      TEXT,
+    kind                TEXT NOT NULL,
+    level               TEXT,
+    source              TEXT,
+    text                TEXT,
+    url                 TEXT,
+    line                INTEGER,
+    col                 INTEGER,
+    stack               TEXT,
+    network_request_id  TEXT,
+    wall_time           REAL,
+    truncated           INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX console_run_time ON console (run_id, wall_time);
+"""
+
+MIGRATIONS = [SCHEMA_V1]  # index i upgrades user_version i -> i + 1
+SCHEMA_VERSION = len(MIGRATIONS)
+
+
+def _json(value: Any) -> str | None:
+    return None if value is None else json.dumps(value, separators=(",", ":"))
+
+
+@dataclass(frozen=True)
+class _Marker:
+    done: asyncio.Future[None]
+    stop: bool
+
+
+@dataclass(frozen=True)
+class Item:
+    kind: str  # "request", "frame", "console", "target"
+    run_id: int
+    record: Any
+
+
+class Store:
+    """Synchronous access to one database file. Use from one thread."""
+
+    def __init__(self, path: Path, *, codec: str = DEFAULT_CODEC):
+        path.parent.mkdir(parents=True, exist_ok=True)
+        self.path = path
+        self.codec = codec
+        self.db = sqlite3.connect(path, isolation_level=None)  # explicit transactions
+        self.db.row_factory = sqlite3.Row
+        self.db.execute("PRAGMA journal_mode=WAL")
+        self.db.execute("PRAGMA synchronous=NORMAL")
+        self.db.execute("PRAGMA foreign_keys=ON")
+        self.db.execute("PRAGMA busy_timeout=5000")
+        self.migrate()
+
+    def close(self) -> None:
+        self.db.close()
+
+    def migrate(self) -> None:
+        version = self.db.execute("PRAGMA user_version").fetchone()[0]
+        if version > SCHEMA_VERSION:
+            raise RuntimeError(
+                f"{self.path} has schema v{version}; this WinAd understands up to v{SCHEMA_VERSION}"
+            )
+        for target in range(version, SCHEMA_VERSION):
+            with self.transaction():
+                for statement in _statements(MIGRATIONS[target]):
+                    self.db.execute(statement)
+                self.db.execute(f"PRAGMA user_version={target + 1}")
+
+    @contextlib.contextmanager
+    def transaction(self):
+        self.db.execute("BEGIN")
+        try:
+            yield
+        except BaseException:
+            self.db.execute("ROLLBACK")
+            raise
+        else:
+            self.db.execute("COMMIT")
+
+    # -- sessions and runs ------------------------------------------------------------
+
+    def begin_session(
+        self, profile: str, label: str | None, started_at: float | None = None
+    ) -> int:
+        cur = self.db.execute(
+            "INSERT INTO sessions (profile, label, started_at) VALUES (?, ?, ?)",
+            (profile, label, started_at or time.time()),
+        )
+        return int(cur.lastrowid or 0)
+
+    def end_session(
+        self,
+        session_id: int,
+        reason: str,
+        stats: dict[str, Any] | None = None,
+        ended_at: float | None = None,
+    ) -> None:
+        self.db.execute(
+            "UPDATE sessions SET ended_at = ?, end_reason = ?, stats = ? WHERE id = ?",
+            (ended_at or time.time(), reason, _json(stats), session_id),
+        )
+
+    def begin_run(self, session_id: int, **info: Any) -> int:
+        cur = self.db.execute(
+            "INSERT INTO runs (session_id, started_at, browser, user_agent, app_version, exe_path, record_path)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?)",
+            (
+                session_id,
+                info.get("started_at") or time.time(),
+                info.get("browser"),
+                info.get("user_agent"),
+                info.get("app_version"),
+                info.get("exe_path"),
+                info.get("record_path"),
+            ),
+        )
+        return int(cur.lastrowid or 0)
+
+    def end_run(
+        self,
+        run_id: int,
+        reason: str,
+        stats: dict[str, Any] | None = None,
+        ended_at: float | None = None,
+    ) -> None:
+        self.db.execute(
+            "UPDATE runs SET ended_at = ?, end_reason = ?, stats = ? WHERE id = ?",
+            (ended_at or time.time(), reason, _json(stats), run_id),
+        )
+
+    # -- writes -----------------------------------------------------------------------
+
+    def write_batch(self, items: Iterable[Item]) -> int:
+        """Insert a batch in one transaction. Returns the number of rows that failed."""
+        failed = 0
+        with self.transaction():
+            for item in items:
+                try:
+                    if item.kind == "request":
+                        self._insert_request(item.run_id, item.record)
+                    elif item.kind == "frame":
+                        self._insert_frame(item.run_id, item.record)
+                    elif item.kind == "console":
+                        self._insert_console(item.run_id, item.record)
+                    elif item.kind == "target":
+                        self._insert_target(item.run_id, item.record)
+                    else:
+                        raise ValueError(f"unknown item kind {item.kind!r}")
+                except sqlite3.Error:
+                    failed += 1
+                    log.exception("Could not store %s", item.kind)
+        return failed
+
+    def _insert_request(self, run_id: int, r: RequestRecord) -> None:
+        duration = None
+        if r.start_ts is not None and r.end_ts is not None:
+            duration = round((r.end_ts - r.start_ts) * 1000, 3)
+        try:
+            host = urlsplit(r.url).hostname
+        except ValueError:
+            host = None
+        cur = self.db.execute(
+            """INSERT INTO requests (
+                run_id, request_id, seq, hop, kind, cdp_session_id, response_cdp_session_id,
+                frame_id, loader_id, document_url, method, url, host, resource_type, vendor,
+                category, partial, wall_time, start_ts, response_ts, end_ts, duration_ms, timing,
+                initiator, status, status_text, mime_type, protocol, remote_ip, remote_port,
+                security, from_disk_cache, from_memory_cache, from_service_worker,
+                from_prefetch_cache, outcome, encoded_data_length, data_length, error_text,
+                canceled, blocked_reason, cors_error, redirect_url, has_post_data,
+                request_body_size, frames_sent, frames_received, frame_bytes
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
+                      ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)""",
+            (
+                run_id, r.request_id, r.seq, r.hop, r.kind, r.session_id, r.response_session_id,
+                r.frame_id, r.loader_id, r.document_url, r.method, r.url, host, r.resource_type,
+                r.vendor, r.category, int(r.partial), r.wall_time, r.start_ts, r.response_ts,
+                r.end_ts, duration, _json(r.timing), _json(r.initiator), r.status,
+                r.status_text, r.mime_type, r.protocol, r.remote_ip, r.remote_port,
+                _json(r.security), int(r.from_disk_cache), int(r.from_memory_cache),
+                int(r.from_service_worker), int(r.from_prefetch_cache), r.outcome,
+                r.encoded_data_length, r.data_length, r.error_text, int(r.canceled),
+                r.blocked_reason, _json(r.cors_error), r.redirect_url, int(r.has_post_data),
+                len(r.post_data.encode("utf-8")) if r.post_data is not None else None,
+                r.frames_sent if r.kind == "websocket" else None,
+                r.frames_received if r.kind == "websocket" else None,
+                r.frame_bytes if r.kind == "websocket" else None,
+            ),
+        )  # fmt: skip
+        row = int(cur.lastrowid or 0)
+        header_sets = [
+            ("request", "main", r.request_headers, None),
+            ("request", "raw", r.request_headers_raw, r.request_extra),
+            ("response", "main", r.response_headers, None),
+            ("response", "raw", r.response_headers_raw, r.response_extra),
+        ]
+        for direction, source, headers, extra in header_sets:
+            if headers is not None:
+                self.db.execute(
+                    "INSERT INTO headers (request_row, direction, source, headers, extra) VALUES (?, ?, ?, ?, ?)",
+                    (row, direction, source, _json(headers), _json(extra)),
+                )
+        for body in r.bodies:
+            codec = self.codec if body.data is not None else None
+            data = compress(body.data, self.codec) if body.data is not None else None
+            self.db.execute(
+                "INSERT INTO bodies (request_row, direction, mime_type, size, sha256, codec, data,"
+                " truncated, base64, error) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                (
+                    row, body.direction, body.mime_type, body.size, body.sha256, codec, data,
+                    int(body.truncated), int(body.base64), body.error,
+                ),
+            )  # fmt: skip
+
+    def _insert_frame(self, run_id: int, f: FrameRecord) -> None:
+        self.db.execute(
+            "INSERT INTO websocket_frames (run_id, request_id, cdp_session_id, direction, ts, opcode,"
+            " size, payload, truncated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                run_id,
+                f.request_id,
+                f.session_id,
+                f.direction,
+                f.ts,
+                f.opcode,
+                f.size,
+                f.payload,
+                int(f.truncated),
+            ),
+        )
+
+    def _insert_console(self, run_id: int, c: ConsoleRecord) -> None:
+        self.db.execute(
+            "INSERT INTO console (run_id, cdp_session_id, kind, level, source, text, url, line, col,"
+            " stack, network_request_id, wall_time, truncated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                run_id, c.session_id, c.kind, c.level, c.source, c.text, c.url, c.line, c.column,
+                _json(c.stack), c.network_request_id, c.wall_time, int(c.truncated),
+            ),
+        )  # fmt: skip
+
+    def _insert_target(self, run_id: int, t: TargetState) -> None:
+        self.db.execute(
+            "INSERT OR REPLACE INTO targets (run_id, cdp_session_id, target_id, parent_session_id, type,"
+            " url, title, attached_at, detached_at, attached_late, paused_ms, setup_errors)"
+            " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (
+                run_id, t.session_id, t.target_id, t.parent_session, t.type, t.url, t.title,
+                t.attached_at, t.detached_at, int(t.attached_late), t.paused_ms,
+                _json(t.setup_errors or None),
+            ),
+        )  # fmt: skip
+
+    # -- reads ------------------------------------------------------------------------
+
+    def sessions(self, limit: int = 20) -> list[sqlite3.Row]:
+        return self.db.execute(
+            """SELECT s.*,
+                (SELECT COUNT(*) FROM runs r WHERE r.session_id = s.id) AS runs,
+                (SELECT COUNT(*) FROM requests q JOIN runs r ON q.run_id = r.id
+                  WHERE r.session_id = s.id) AS requests,
+                (SELECT COUNT(*) FROM requests q JOIN runs r ON q.run_id = r.id
+                  WHERE r.session_id = s.id AND q.category IS NOT NULL) AS ad_requests,
+                (SELECT COUNT(*) FROM console c JOIN runs r ON c.run_id = r.id
+                  WHERE r.session_id = s.id AND c.level = 'error') AS console_errors
+               FROM sessions s ORDER BY s.id DESC LIMIT ?""",
+            (limit,),
+        ).fetchall()
+
+    def latest_session_id(self) -> int | None:
+        row = self.db.execute("SELECT MAX(id) FROM sessions").fetchone()
+        return row[0] if row else None
+
+    def runs(self, session_id: int) -> list[sqlite3.Row]:
+        return self.db.execute(
+            "SELECT * FROM runs WHERE session_id = ? ORDER BY id", (session_id,)
+        ).fetchall()
+
+    def requests(
+        self,
+        *,
+        session_id: int | None = None,
+        vendor: str | None = None,
+        category: str | None = None,
+        host: str | None = None,
+        status: int | None = None,
+        since: float | None = None,
+        ads_only: bool = False,
+        limit: int = 50,
+    ) -> list[sqlite3.Row]:
+        where, args = ["1=1"], []
+        if session_id is not None:
+            where.append("r.session_id = ?")
+            args.append(session_id)
+        if vendor:
+            where.append("q.vendor LIKE ?")
+            args.append(f"%{vendor}%")
+        if category:
+            where.append("q.category = ?")
+            args.append(category)
+        if host:
+            where.append("q.host LIKE ?")
+            args.append(f"%{host}%")
+        if status is not None:
+            where.append("q.status = ?")
+            args.append(status)
+        if since is not None:
+            where.append("q.wall_time >= ?")
+            args.append(since)
+        if ads_only:
+            where.append("q.category IS NOT NULL")
+        args.append(limit)
+        return self.db.execute(
+            f"""SELECT q.*, r.session_id,
+                  (SELECT COUNT(*) FROM bodies b WHERE b.request_row = q.id AND b.data IS NOT NULL) AS bodies
+                FROM requests q JOIN runs r ON q.run_id = r.id
+                WHERE {" AND ".join(where)}
+                ORDER BY q.wall_time DESC, q.id DESC LIMIT ?""",
+            args,
+        ).fetchall()
+
+    def bodies(self, request_row: int) -> list[dict[str, Any]]:
+        out = []
+        for row in self.db.execute(
+            "SELECT * FROM bodies WHERE request_row = ? ORDER BY id", (request_row,)
+        ):
+            item = dict(row)
+            if row["data"] is not None:
+                item["data"] = decompress(row["data"], row["codec"])
+            out.append(item)
+        return out
+
+    def run_counts(self, run_id: int) -> dict[str, Any]:
+        """Counts comparable with winad.capture.reference.reference_counts."""
+        q = "SELECT {} FROM requests WHERE run_id = ? AND kind = 'http' AND partial = 0"
+        one = lambda expr: self.db.execute(q.format(expr), (run_id,)).fetchone()[0]  # noqa: E731
+        by_type = dict(
+            self.db.execute(
+                """SELECT COALESCE(t.type, 'browser'), COUNT(DISTINCT q.request_id)
+                   FROM requests q LEFT JOIN targets t
+                     ON t.run_id = q.run_id AND t.cdp_session_id = q.cdp_session_id
+                   WHERE q.run_id = ? AND q.kind = 'http' AND q.partial = 0 AND q.hop = 0
+                   GROUP BY 1 ORDER BY 1""",
+                (run_id,),
+            ).fetchall()
+        )
+        return {
+            "requests": one("COUNT(DISTINCT request_id)"),
+            "hops": one("COUNT(*)"),
+            "redirects": one("SUM(hop > 0)") or 0,
+            "finished": one("SUM(outcome = 'finished')") or 0,
+            "failed": one("SUM(outcome = 'failed')") or 0,
+            "incomplete": one("SUM(outcome = 'incomplete')") or 0,
+            "websockets": self.db.execute(
+                "SELECT COUNT(*) FROM requests WHERE run_id = ? AND kind = 'websocket'", (run_id,)
+            ).fetchone()[0],
+            "requests_by_target_type": by_type,
+        }
+
+
+def _statements(script: str) -> list[str]:
+    return [s.strip() for s in script.split(";") if s.strip()]
+
+
+class StoreWriter:
+    """Async front end to a Store running on its own thread."""
+
+    def __init__(
+        self,
+        path: Path,
+        *,
+        max_queue: int = 50_000,
+        batch_size: int = 500,
+        flush_interval: float = 0.25,
+        codec: str = DEFAULT_CODEC,
+    ):
+        self.path = path
+        self.codec = codec
+        self.batch_size = batch_size
+        self.flush_interval = flush_interval
+        self.queue: asyncio.Queue[Item | _Marker] = asyncio.Queue(maxsize=max_queue)
+        self.dropped = 0
+        self.written = 0
+        self.failed = 0
+        self.max_depth = 0
+        self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="winad-db")
+        self._store: Store | None = None
+        self._task: asyncio.Task[None] | None = None
+
+    async def start(self) -> None:
+        self._store = await self._run(Store, self.path, codec=self.codec)
+        self._task = asyncio.create_task(self._loop(), name="winad-db-writer")
+
+    async def _run(self, fn: Callable[..., T], *args: Any, **kwargs: Any) -> T:
+        loop = asyncio.get_running_loop()
+        return await loop.run_in_executor(self._executor, lambda: fn(*args, **kwargs))
+
+    async def call(self, method: str, *args: Any, **kwargs: Any) -> Any:
+        """Run a Store method (begin_session, end_run, ...) on the DB thread."""
+        assert self._store is not None, "StoreWriter.start() first"
+        return await self._run(getattr(self._store, method), *args, **kwargs)
+
+    def submit(self, kind: str, run_id: int, record: Any) -> None:
+        try:
+            self.queue.put_nowait(Item(kind, run_id, record))
+        except asyncio.QueueFull:
+            self.dropped += 1
+            return
+        self.max_depth = max(self.max_depth, self.queue.qsize())
+
+    async def _loop(self) -> None:
+        # Markers (flush/stop) travel through the same queue, so everything submitted
+        # before one is written before it is honoured. The task is never cancelled while
+        # holding a partly collected batch.
+        loop = asyncio.get_running_loop()
+        while True:
+            batch: list[Item] = []
+            markers: list[_Marker] = []
+            self._take(await self.queue.get(), batch, markers)
+            deadline = loop.time() + self.flush_interval
+            while len(batch) < self.batch_size and not markers:
+                timeout = deadline - loop.time()
+                if timeout <= 0:
+                    break
+                try:
+                    item = await asyncio.wait_for(self.queue.get(), timeout)
+                except TimeoutError:
+                    break
+                self._take(item, batch, markers)
+            if batch:
+                await self._write(batch)
+            for marker in markers:
+                if not marker.done.done():
+                    marker.done.set_result(None)
+                if marker.stop:
+                    return
+
+    @staticmethod
+    def _take(item: Item | _Marker, batch: list[Item], markers: list[_Marker]) -> None:
+        if isinstance(item, _Marker):
+            markers.append(item)
+        else:
+            batch.append(item)
+
+    async def _write(self, batch: list[Item]) -> None:
+        assert self._store is not None
+        try:
+            failed = await self._run(self._store.write_batch, batch)
+        except Exception:
+            log.exception("Batch of %d records could not be written", len(batch))
+            failed = len(batch)
+        self.failed += failed
+        self.written += len(batch) - failed
+
+    async def _mark(self, stop: bool) -> None:
+        if self._task is None or self._task.done():
+            return
+        marker = _Marker(asyncio.get_running_loop().create_future(), stop)
+        await self.queue.put(marker)
+        await marker.done
+
+    async def flush(self) -> None:
+        """Wait until everything submitted so far is written."""
+        await self._mark(stop=False)
+
+    async def close(self) -> None:
+        await self._mark(stop=True)
+        if self._task is not None:
+            await self._task
+        if self._store is not None:
+            await self._run(self._store.close)
+        self._executor.shutdown(wait=True)
+
+    def stats(self) -> dict[str, Any]:
+        return {
+            "written": self.written,
+            "dropped": self.dropped,
+            "failed": self.failed,
+            "max_queue_depth": self.max_depth,
+        }

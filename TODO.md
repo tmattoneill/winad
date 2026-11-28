@@ -14,11 +14,11 @@ into their `project/phase-*.md` doc.
 - [x] WebSocket tracking: one record per socket; frames stored for classified hosts
 - [x] Body capture policy with caps; request bodies via `postData` / `getRequestPostData` (`winad/capture/bodies.py`)
 - [x] Console, exception and log records (`winad/capture/console.py`)
-- [ ] SQLite store: schema v1, WAL, single writer task, migrations
+- [x] SQLite store: schema v1, WAL, single writer task, migrations (`winad/storage/db.py`)
 - [x] Body compression (zstd on 3.14, zlib fallback) (`winad/storage/codec.py`)
-- [ ] Capture session orchestration with reconnect on app exit or update
-- [ ] CLI: `winad capture`, `winad sessions`, `winad requests`
-- [ ] Replay tests over redacted fixtures
+- [x] Capture session orchestration with relaunch on app exit or update (`winad/capture/session.py`)
+- [x] CLI: `winad capture`, `sessions`, `requests`, `replay`, `verify`
+- [x] Replay tests over redacted fixtures; all four Phase 0 recordings verify exactly
 - [ ] 2-hour soak test on the VM; compare counts with the raw recording
 
 ## Next

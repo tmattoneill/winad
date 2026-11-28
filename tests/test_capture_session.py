@@ -1,0 +1,163 @@
+import asyncio
+from pathlib import Path
+from typing import Any
+
+from fakes import FakeConn, attach_event
+
+from winad.capture.session import APP_EXITED, DURATION, HEARTBEAT_FAILED, CaptureSession
+from winad.profiles import ExeSpec, Profile
+from winad.storage.db import Store
+
+PROFILE = Profile(name="medal", display_name="Medal", exe=ExeSpec(root="x", name="Medal.exe"))
+GAM = "https://securepubads.g.doubleclick.net/gampad/ads?iu=x"
+
+
+class ClosableConn(FakeConn):
+    async def close(self) -> None:
+        self.closed.set()
+
+
+class FakeApp:
+    exe: Path | None = Path("C:/Medal/current/Medal.exe")
+
+    def __init__(self) -> None:
+        self.starts = 0
+        self.exits = 0
+
+    @property
+    def can_relaunch(self) -> bool:
+        return True
+
+    async def start(self, first: bool) -> dict[str, Any]:
+        self.starts += 1
+        return {
+            "webSocketDebuggerUrl": f"ws://127.0.0.1:9222/{self.starts}",
+            "Browser": "Chrome/152",
+        }
+
+    async def after_exit(self) -> None:
+        self.exits += 1
+
+    def app_version(self) -> str | None:
+        return "2648.669.1"
+
+
+def make(tmp_path: Path, plan, **kwargs) -> tuple[CaptureSession, FakeApp, list[ClosableConn]]:
+    """`plan(n, conn)` runs for the n-th connection (1-based) right after connecting."""
+    conns: list[ClosableConn] = []
+
+    async def connect(url: str, recorder) -> ClosableConn:
+        conn = ClosableConn(**kwargs.pop("conn_kwargs", {}))
+        conns.append(conn)
+        plan(len(conns), conn)
+        return conn
+
+    app = FakeApp()
+    session = CaptureSession(
+        PROFILE,
+        app,
+        tmp_path / "w.db",
+        connect=connect,
+        tick_every=0.01,
+        heartbeat_every=kwargs.pop("heartbeat_every", 30.0),
+        **kwargs,
+    )
+    return session, app, conns
+
+
+def close_after(conn: ClosableConn, delay: float) -> None:
+    asyncio.get_running_loop().call_later(delay, conn.closed.set)
+
+
+def test_runs_until_duration_and_stores_traffic(tmp_path: Path) -> None:
+    def plan(n: int, conn: ClosableConn) -> None:
+        def traffic() -> None:
+            conn.emit("Target.attachedToTarget", attach_event(session="S1", type_="page"))
+            conn.emit(
+                "Network.requestWillBeSent",
+                {
+                    "requestId": "1",
+                    "request": {"url": GAM, "method": "GET"},
+                    "timestamp": 1.0,
+                    "wallTime": 1.7e9,
+                },
+                "S1",
+            )
+            conn.emit(
+                "Network.loadingFailed",
+                {"requestId": "1", "errorText": "net::ERR_ABORTED", "canceled": True},
+                "S1",
+            )
+            conn.emit(
+                "Runtime.consoleAPICalled",
+                {
+                    "type": "error",
+                    "args": [{"type": "string", "value": "boom"}],
+                    "timestamp": 1.7e12,
+                },
+                "S1",
+            )
+
+        asyncio.get_running_loop().call_later(0.02, traffic)
+
+    session, app, _ = make(tmp_path, plan, duration=0.2, label="t1")
+    result = asyncio.run(session.run())
+    assert result.reason == DURATION and len(result.runs) == 1 and app.starts == 1
+    assert (
+        result.writer["written"] == 3 and result.writer["dropped"] == 0
+    )  # request, console, target
+    store = Store(tmp_path / "w.db")
+    [s] = store.sessions()
+    assert (
+        s["label"] == "t1"
+        and s["end_reason"] == DURATION
+        and s["requests"] == 1
+        and s["console_errors"] == 1
+    )
+    [run] = store.runs(s["id"])
+    assert (
+        run["end_reason"] == DURATION
+        and run["app_version"] == "2648.669.1"
+        and run["browser"] == "Chrome/152"
+    )
+    assert store.requests()[0]["outcome"] == "failed"
+    assert store.db.execute("SELECT type FROM targets").fetchone()[0] == "page"
+    store.close()
+
+
+def test_relaunches_after_the_app_exits(tmp_path: Path) -> None:
+    def plan(n: int, conn: ClosableConn) -> None:
+        if n == 1:
+            close_after(conn, 0.05)
+
+    session, app, conns = make(tmp_path, plan, duration=0.4)
+    result = asyncio.run(session.run())
+    assert [r["reason"] for r in result.runs] == [APP_EXITED, DURATION]
+    assert app.starts == 2 and app.exits == 1
+    store = Store(tmp_path / "w.db")
+    assert [r["end_reason"] for r in store.runs(result.session_id)] == [APP_EXITED, DURATION]
+    store.close()
+
+
+def test_on_exit_stop(tmp_path: Path) -> None:
+    session, app, _ = make(tmp_path, lambda n, c: close_after(c, 0.03), on_exit="stop")
+    result = asyncio.run(session.run())
+    assert result.reason == APP_EXITED and app.starts == 1
+
+
+def test_relaunch_limit(tmp_path: Path) -> None:
+    session, app, _ = make(tmp_path, lambda n, c: c.closed.set(), max_relaunches=2)
+    result = asyncio.run(session.run())
+    assert "relaunch limit" in result.reason
+    assert app.starts == 3 and len(result.runs) == 3
+
+
+def test_failed_heartbeat_counts_as_an_exit(tmp_path: Path) -> None:
+    def plan(n: int, conn: ClosableConn) -> None:
+        if n == 1:
+            conn.failing.add("Browser.getVersion")
+
+    session, app, _ = make(tmp_path, plan, duration=0.3, heartbeat_every=0.02)
+    result = asyncio.run(session.run())
+    assert result.runs[0]["reason"] == HEARTBEAT_FAILED
+    assert app.starts >= 2
