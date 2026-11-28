@@ -10,8 +10,8 @@ into their `project/phase-*.md` doc.
 - [x] `tools/make_fixture.py`: cut and redact a short fixture from a recording (`winad/cdp/redact.py`, leak check)
 - [x] `ReplayConnection` and reference counter (`winad/cdp/replay.py`, `winad/capture/reference.py`)
 - [x] First fixture committed after review (`tests/fixtures/medal-startup-45s.redacted.jsonl.gz`)
-- [ ] Network request tracker: redirect hops, ExtraInfo pairing (both orders), timings, failures
-- [ ] WebSocket tracking for classified hosts
+- [x] Network request tracker: redirect hops, ExtraInfo pairing (both orders), timings, failures (`winad/capture/network.py`)
+- [x] WebSocket tracking: one record per socket; frames stored for classified hosts
 - [ ] Body capture policy with caps; request bodies via `postData` / `getRequestPostData`
 - [ ] Console, exception and log records
 - [ ] SQLite store: schema v1, WAL, single writer task, migrations
