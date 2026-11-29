@@ -28,7 +28,8 @@ which files while several agents work in parallel.
   If `ui_dist` is missing, `winad ui` says how to build it.
 - **After a capture**: when the user stops a capture with Ctrl+C (or the duration ends), the
   capture launcher opens the UI on that session in the browser.
-- **Query language** (spec section 6): one parser in `src/winad/api/query.py` compiling to a SQL
+- **Query language** (spec section 6): one parser in `src/winad/core/query.py` (moved from `api/query.py`, which
+  re-exports it, so `analysis/` does not depend on `api/`) compiling to a SQL
   WHERE clause plus parameters (never string-interpolated values). Phase I fields: free text,
   `vendor:`/`bidder:`, `cat:`, `host:`, `path:`, `method:`, `status:` (incl. `4xx`), `type:`,
   `ms>`/`ms<`, `is:failed`, `is:adctx`, `is:bid` (bid requests), `-` negation, commas for OR.
@@ -66,7 +67,8 @@ lists them. Tests: `tests/test_api_<area>.py` and `ui/src/**/*.test.ts(x)`.
 | U2 Live | **done** (29 Nov 2026): `capture/bus.py` (LiveBus + BidderBoard), SSE `/api/live/stream` (bus, store polling ~1 s behind, or final snapshot), `/api/sessions/{id}/live/bidders`, `/api/capture/start|stop|status`; Live screen Bidders + Events modes |
 | U3 Console + Creatives | **done** (29 Nov 2026): `/api/sessions/{id}/console` (grouped by normalised message, ad-vendor errors first, entries linked by network request id or the URL a CORS message quotes) and `/api/sessions/{id}/creatives` + `/api/creatives/{sha}` (images joined to bids by URL or frame, markup as text); on soak session 2 the LiveRamp CORS group (304) opens its failed requests; counts match `winad creatives` on sessions 2-5 |
 | U4 Auctions | **done** (29 Nov 2026): `analysis/auctions.py` stitches hooks + PBS seats + GAM (hb_adid, else unit + time) at request time, cached per session; inferred fallback from `find_auctions` (moved there from `tools/dashboard_export.py`) |
-| Integration, build, Ctrl+C opens the UI | not started |
+| Integration polish | **done** (29 Nov 2026): ticker shows findings counts (critical / warn), nav badges (Brief = critical + warn, Auctions, Console errors); `SeverityGlyph` `insight` (◆); money below a cent keeps two significant figures everywhere (`fmtMoney`); shared `app/keys.ts` (`typing`, `useScreenKeys`) and `app/clipboard.ts` (`copyText`); `Table` column `className`/`wrap` and contained scroll-to-selected; Auctions list fits at 1440 and 1280 (compact columns, resizable split, ms column hides under 480 px); auction deep link `?a=<id>` (findings carry `auction`, e.g. `bid.late`); query compiler moved to `core/query.py`; lifespan stops a UI-started capture on server shutdown |
+| Build committed (`ui_dist`) | not started (integrator) |
 
 ## U0 as built
 
@@ -116,7 +118,7 @@ images): the UI cannot load remote resources even by mistake.
   `(items, next_cursor)`, `loads()` for JSON columns, `body_json(db, body_row)` and
   `body_data(db, body_row)` for bodies, `columns(db, table)` for optional columns. Raise
   `NotFound`, `BadRequest` or `ApiError(status, message, code)`; app.py renders them.
-- Filtering: `winad.api.query.compile_query(q, request.app.state.classifier.resolve)` returns
+- Filtering: `winad.core.query.compile_query(q, request.app.state.classifier.resolve)` returns
   `where` (over `requests q`), `params`, `errors`, `terms`. Echo `errors` back as the requests
   endpoint does. A screen that filters something other than requests (console, ad events)
   should add its fields in its own module, reusing `tokenize` and the error shape.
@@ -139,13 +141,18 @@ images): the UI cannot load remote resources even by mistake.
   `api/core.ts`. Reuse `useSummary(session)` and `useSessions()` from `api/core`.
 - Components (`ui/src/components/`): `Table` (columns with `render`, `sortKey`, `align`, `mono`;
   keyboard selection; `onSelect`/`onActivate`), `Chip`, `Tile` (KPI), `Meter`, `SeverityGlyph`
-  (● ▲ ✓ i), `Money` (value + unit + source badge), `EmptyState`, `ErrorState`, and formatters
+  (● ▲ ✓ i ◆ insight), `Money` (value + unit + source badge), `EmptyState`, `ErrorState`, and formatters
   in `components/format.ts` (`fmtInt`, `fmtCompact`, `fmtPct`, `fmtMs`, `fmtBytes`,
   `fmtDuration`, `fmtClock`, `fmtOffset`, `fmtMoney`). Global classes in
   `ui/src/styles/global.css`: `panel`, `panel-head`, `panel-body`, `btn` (`primary`, `.k` for a
   key hint), `mono`, `num`, `dim`, `mute`, `crit|warn|ok|info`, `pre.code`, `spacer`.
-- Keys 1-9/0, `/` and `Esc` are global (`app/hotkeys.ts`); screen-local keys should ignore
-  events whose target is an input and should not reuse those.
+- Keys 1-9/0, `/` and `Esc` are global (`app/hotkeys.ts`); screen-local keys go through
+  `useScreenKeys(handler)` from `app/keys.ts` (skips modifiers and typing in fields; `typing()`
+  is exported too) and should not reuse those. Copy with `copyText()` from `app/clipboard.ts`.
+- `Table` columns also take `className` (header and cells) and `wrap` (multi-line cells); the
+  selected row is kept in view by scrolling the table only (`scrollSelected`, default on).
+- The URL carries the selected auction (`#/s/5/auctions?a=<id>`, `useScope` `auction` /
+  `setAuction`); a finding with `auction` links to it (Brief: click or `a`).
 - Never render captured markup: ESLint rejects `dangerouslySetInnerHTML`; show HTML, XML and
   JS as text (`drawer/body.ts` has `bodyView`, `prettyJson`, `prettyAny`), images only via
   `blobUrl(sha)` from `api/client`.

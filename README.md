@@ -234,6 +234,30 @@ vendor, older sessions pick it up too.
 **Privacy:** captures hold cookies, user IDs and Medal's first-party targeting. They stay on
 this machine. Never commit them; only small, redacted fixtures go in `tests/fixtures/`.
 
+## Review in the browser: `winad ui`
+
+`winad ui` opens a local, read-only terminal-style view of a session in your browser: the
+Brief (ranked findings with evidence and next steps), Live (bidders and events, including a
+capture still running), Auctions (each auction as a waterfall), Creatives and Console. Keys
+`1`-`0` switch screens and `/` focuses the filter bar.
+
+```powershell
+uv run winad ui                      # newest session; opens the browser
+uv run winad ui --session 3          # a given session
+uv run winad ui --no-browser         # just print the URL
+uv run winad ui --listen             # also reachable from the LAN (e.g. the Mac hosting the VM)
+```
+
+The server binds to `127.0.0.1:8765` (the next free port if taken) and makes a new random
+token each launch; the printed URL carries it (`?token=...`), so open that exact link (with
+`--listen`, the same link with this machine's IP). Ctrl+C stops the server; if a capture was
+started from the Live screen, Ctrl+C first stops it the same way as `winad capture` does
+(session saved and analysed, Medal closed). Captures started from the desktop shortcut
+(`tools/winad_capture.py`) open the UI on their session automatically after Ctrl+C.
+
+Developing the front end (Vite dev server, hot reload, building `ui_dist`): see
+[project/ui-phase-1.md](project/ui-phase-1.md), "Running it".
+
 ## Review sessions in the dashboard
 
 The **WinAd Run Review** dashboard (an artifact in the claude.ai WinAd project) charts
