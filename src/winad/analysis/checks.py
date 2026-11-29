@@ -7,6 +7,8 @@ HTML report reuses them. Inputs are the stored requests, the parser output from
 
 from __future__ import annotations
 
+import json
+import sqlite3
 import statistics
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
@@ -53,10 +55,38 @@ def _strip_s2s(code: str) -> str:
 
 def _failed(r: dict[str, Any]) -> bool:
     """A real failure: an HTTP error or a network error. Requests the page cancelled (Medal
-    reloads its ad page often, aborting whatever is in flight) don't count."""
+    reloads its ad page often, aborting whatever is in flight) don't count.
+
+    A row can be `outcome='failed'` with a 2xx status: the server answered, then the browser
+    refused the response (`ERR_BLOCKED_BY_ORB`, a CORS failure reported as `ERR_FAILED`,
+    `ERR_BLOCKED_BY_RESPONSE`). These count as failed on purpose: the page never got the
+    body, which is what matters for a bid response or an ID envelope (LiveRamp's CORS-blocked
+    envelope call is exactly this case). Findings split failures by kind (`failure_kind`) so
+    a pixel the server received but the page could not read is not mistaken for an outage.
+    Same rule as `is:failed` in api/query.py and the summary's failed count."""
     if r.get("canceled"):
         return False
     return r["outcome"] == "failed" or (r["status"] or 0) >= 400
+
+
+def failure_kind(r: dict[str, Any]) -> str | None:
+    """Why a failed request failed: "http" (4xx/5xx), "blocked" (the server answered but the
+    browser withheld the response: ORB, CORS, CORP), "network" (no response). None when the
+    request did not fail."""
+    if not _failed(r):
+        return None
+    status = r.get("status") or 0
+    error = r.get("error_text") or ""
+    if r.get("cors_error") or "BLOCKED_BY" in error or (200 <= status < 400):
+        return "blocked"
+    if status >= 400:
+        return "http"
+    return "network"
+
+
+_REQUEST_COLUMNS = """q.id, q.url, q.host, q.method, q.vendor, q.category, q.status, q.outcome,
+    q.duration_ms, q.mime_type, q.resource_type, q.ad_context, q.wall_time, q.error_text, q.kind,
+    q.canceled, q.cors_error, q.cdp_session_id, q.request_id, q.partial"""
 
 
 @dataclass
@@ -74,24 +104,41 @@ class SessionData:
     def load(
         cls, store: Store, session_id: int, classifier: Classifier | None = None
     ) -> SessionData:
-        rows = store.db.execute(
-            """SELECT q.id, q.url, q.host, q.method, q.vendor, q.category, q.status, q.outcome,
-                      q.duration_ms, q.mime_type, q.resource_type, q.ad_context, q.wall_time,
-                      q.error_text, q.kind, q.canceled
+        return cls.from_db(store.db, session_id, classifier)
+
+    @classmethod
+    def from_db(
+        cls, db: sqlite3.Connection, session_id: int, classifier: Classifier | None = None
+    ) -> SessionData:
+        """Load from any connection whose rows are `sqlite3.Row` (the API passes a read-only
+        one; `load` passes the store's own)."""
+        rows = db.execute(
+            f"""SELECT {_REQUEST_COLUMNS}
                FROM requests q JOIN runs r ON r.id = q.run_id
                WHERE r.session_id = ? ORDER BY q.wall_time, q.id""",
             (session_id,),
         ).fetchall()
         requests = [dict(r) for r in rows]
         parsed: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for p in store.parsed(session_id):
-            parsed[p["parser"]].append(p)
+        for p in db.execute(
+            """SELECT p.request_row, p.parser, p.version, p.data, q.vendor, q.category, q.host,
+                   q.url, q.status, q.wall_time, q.duration_ms, q.cdp_session_id, q.ad_context
+               FROM parsed p JOIN requests q ON q.id = p.request_row
+               JOIN runs r ON r.id = q.run_id
+               WHERE r.session_id = ? ORDER BY q.wall_time, q.id""",
+            (session_id,),
+        ):
+            parsed[p["parser"]].append({**dict(p), "data": json.loads(p["data"])})
+        events = [
+            {**dict(e), "payload": json.loads(e["payload"]) if e["payload"] else None}
+            for e in db.execute(
+                """SELECT e.* FROM ad_events e JOIN runs r ON r.id = e.run_id
+                   WHERE r.session_id = ? ORDER BY e.wall_time, e.id""",
+                (session_id,),
+            )
+        ]
         data = cls(
-            session_id,
-            requests,
-            dict(parsed),
-            store.ad_events(session_id),
-            classifier or Classifier.load_default(),
+            session_id, requests, dict(parsed), events, classifier or Classifier.load_default()
         )
         data.by_row = {r["id"]: r for r in requests}
         return data
@@ -106,6 +153,128 @@ class SessionData:
         return {p["request_row"]: p["data"] for p in self.p("bid_response")}
 
 
+# -- Prebid hook counts ------------------------------------------------------------------
+#
+# Prebid fires `bidRequested` once per bidder per auction (its payload lists one bid per ad
+# unit and media type), but `bidResponse`, `noBid` and `bidTimeout` once per bid. Counting
+# events mixes the two units (8 timeouts "of 6 bid requests"), so everything here counts bid
+# IDs: requested = the bids listed in `bidRequested` payloads. Prebid also fires `noBid` for
+# a bid that timed out, so timeouts are taken out of the no-bid count, and a bid that timed
+# out and still arrived is a late bid.
+
+
+def event_data(e: dict[str, Any]) -> dict[str, Any]:
+    """The `data` object a hook event carried (adhooks.js sends {"data": {...}})."""
+    payload = e.get("payload")
+    data = payload.get("data") if isinstance(payload, dict) else None
+    return data if isinstance(data, dict) else {}
+
+
+def bid_key(e: dict[str, Any], bid_id: Any = None, ad_unit: Any = None) -> str:
+    """A bid's identity: its Prebid bidId, or auction + ad unit + bidder when the payload
+    has none (older recordings, synthetic tests)."""
+    if bid_id:
+        return str(bid_id)
+    return f"{e.get('auction_id')}|{ad_unit or e.get('ad_unit')}|{e.get('bidder')}"
+
+
+def event_bid_key(e: dict[str, Any]) -> str:
+    d = event_data(e)
+    bid = d.get("bid")
+    nested = bid.get("requestId") if isinstance(bid, dict) else None
+    return bid_key(e, d.get("bidId") or d.get("requestId") or nested)
+
+
+@dataclass
+class HookCounts:
+    """One vendor's Prebid hook activity, counted per bid (ad unit x media type)."""
+
+    bidder_requests: int = 0  # bidRequested events: one per bidder per auction
+    requested: set[str] = field(default_factory=set)
+    bids: set[str] = field(default_factory=set)
+    no_bids: set[str] = field(default_factory=set)
+    timeouts: set[str] = field(default_factory=set)
+    won: int = 0
+    rejected: int = 0
+    auctions: set[str] = field(default_factory=set)
+    timeout_auctions: set[str] = field(default_factory=set)
+
+    def as_counts(self) -> dict[str, int]:
+        # Every outcome joins the requested set, so no rate can pass 100% even when a
+        # bidRequested event was missed (a late attach).
+        requested = self.requested | self.bids | self.no_bids | self.timeouts
+        return {
+            "hook_bidder_requests": self.bidder_requests,
+            "hook_requested": len(requested),
+            "hook_bids": len(self.bids),
+            "hook_no_bids": len(self.no_bids - self.timeouts),
+            "hook_timeouts": len(self.timeouts),
+            "hook_late_bids": len(self.bids & self.timeouts),
+            "hook_won": self.won,
+            "hook_rejected": self.rejected,
+            "hook_auctions": len(self.auctions),
+            "hook_timeout_auctions": len(self.timeout_auctions),
+        }
+
+
+def hook_counts(data: SessionData) -> dict[str, HookCounts]:
+    """Per vendor (bidder code mapped through the rules), Prebid hook activity per bid."""
+    out: dict[str, HookCounts] = defaultdict(HookCounts)
+    for e in data.events:
+        if e["library"] != "prebid" or not e.get("bidder"):
+            continue
+        c = out[data.event_vendor(e) or "?"]
+        if e.get("auction_id"):
+            c.auctions.add(str(e["auction_id"]))
+        if e["type"] == "bidRequested":
+            c.bidder_requests += 1
+            bids = event_data(e).get("bids")
+            if isinstance(bids, list) and bids:
+                for b in bids:
+                    b = b if isinstance(b, dict) else {}
+                    c.requested.add(bid_key(e, b.get("bidId"), b.get("adUnitCode")))
+            else:
+                c.requested.add(bid_key(e))
+            continue
+        key = event_bid_key(e)
+        if e["type"] == "bidResponse":
+            c.bids.add(key)
+        elif e["type"] == "noBid":
+            c.no_bids.add(key)
+        elif e["type"] == "bidTimeout":
+            c.timeouts.add(key)
+            if e.get("auction_id"):
+                c.timeout_auctions.add(str(e["auction_id"]))
+        elif e["type"] == "bidWon":
+            c.won += 1
+        elif e["type"] == "bidRejected":
+            c.rejected += 1
+    return dict(out)
+
+
+def bidder_counts(row: dict[str, Any]) -> dict[str, Any]:
+    """Asked / bids / no bids / timeouts for one overview row, all from ONE source so they
+    can be divided: the Prebid hooks (per bid requested) when they saw the bidder, else the
+    network (per HTTP bid request). Never the larger of two different units."""
+    if row.get("hook_requested"):
+        return {
+            "source": "hook",
+            "asked": row["hook_requested"],
+            "bids": row["hook_bids"],
+            "no_bids": row["hook_no_bids"],
+            "timeouts": row["hook_timeouts"],
+            "late_bids": row.get("hook_late_bids", 0),
+        }
+    return {
+        "source": "network",
+        "asked": row["bid_requests"],
+        "bids": row["bids"],
+        "no_bids": row["no_bids"],
+        "timeouts": None,
+        "late_bids": None,
+    }
+
+
 # -- overview ----------------------------------------------------------------------------
 
 
@@ -114,9 +283,11 @@ def overview(data: SessionData) -> dict[str, Any]:
     rows: dict[str, dict[str, Any]] = defaultdict(
         lambda: {
             "category": None, "bid_requests": 0, "bids": 0, "no_bids": 0, "latency_ms": [],
-            "hook_requested": 0, "hook_bids": 0, "hook_no_bids": 0, "hook_timeouts": 0,
-            "hook_won": 0, "pbs_called": 0, "pbs_bids": 0, "bought_via_others": 0,
-            "syncs": 0, "requests": 0, "failed": 0,
+            "hook_bidder_requests": 0, "hook_requested": 0, "hook_bids": 0, "hook_no_bids": 0,
+            "hook_timeouts": 0, "hook_late_bids": 0, "hook_won": 0, "hook_rejected": 0,
+            "hook_auctions": 0, "hook_timeout_auctions": 0,
+            "pbs_called": 0, "pbs_bids": 0, "bought_via_others": 0,
+            "syncs": 0, "requests": 0, "failed": 0, "failed_kinds": Counter(),
         }
     )  # fmt: skip
     responses = data.responses_by_row()
@@ -127,7 +298,10 @@ def overview(data: SessionData) -> dict[str, Any]:
         row = rows[r["vendor"]]
         row["category"] = row["category"] or r["category"]
         row["requests"] += 1
-        row["failed"] += int(_failed(r))
+        kind = failure_kind(r)
+        if kind:
+            row["failed"] += 1
+            row["failed_kinds"][kind] += 1
         if r["category"] == "identity":
             row["syncs"] += 1
 
@@ -154,16 +328,8 @@ def overview(data: SessionData) -> dict[str, Any]:
                     if buyer != vendor:
                         rows[buyer]["bought_via_others"] += 1
 
-    for e in data.events:
-        if e["library"] != "prebid" or not e.get("bidder"):
-            continue
-        row = rows[data.event_vendor(e) or "?"]
-        key = {
-            "bidRequested": "hook_requested", "bidResponse": "hook_bids", "noBid": "hook_no_bids",
-            "bidTimeout": "hook_timeouts", "bidWon": "hook_won",
-        }.get(e["type"])  # fmt: skip
-        if key:
-            row[key] += 1
+    for name, counts in hook_counts(data).items():
+        rows[name].update(counts.as_counts())
 
     bidders, others = [], []
     bidding = (
@@ -177,6 +343,8 @@ def overview(data: SessionData) -> dict[str, Any]:
     for name, row in rows.items():
         latencies = row.pop("latency_ms")
         row["median_ms"] = _median(latencies)
+        row["p95_ms"] = _p95(latencies)
+        row["failed_kinds"] = dict(row["failed_kinds"])
         if any(row[k] for k in bidding):
             bidders.append({"vendor": name, **row})
         elif row["requests"]:
@@ -212,48 +380,72 @@ def _totals(data: SessionData) -> dict[str, Any]:
 # -- flags -------------------------------------------------------------------------------
 
 
-def _flag(level: str, topic: str, message: str) -> dict[str, str]:
-    return {"level": level, "topic": topic, "message": message}
+def _flag(level: str, topic: str, message: str, rule: str, **facts: Any) -> dict[str, Any]:
+    """A flag for `winad check`: level, topic and message for people; `rule` and `facts`
+    (the numbers behind the message) for the findings engine (analysis/findings.py)."""
+    return {"level": level, "topic": topic, "message": message, "rule": rule, "facts": facts}
 
 
-def flags(data: SessionData, table: list[dict[str, Any]]) -> list[dict[str, str]]:
-    out: list[dict[str, str]] = []
-    silent = []
+def flags(data: SessionData, table: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    silent: list[dict[str, Any]] = []
     for row in table:
         v = row["vendor"]
-        asked = max(row["bid_requests"], row["hook_requested"])
+        c = bidder_counts(row)
+        # Silent only when neither source saw a bid (a missed hook must not hide real bids).
+        # The threshold applies per source; fall back to the network count when the hooks
+        # saw fewer than 5 bids requested (partial hooks, a late attach).
         got = max(row["bids"], row["hook_bids"])
+        asked, source = (
+            (c["asked"], c["source"]) if c["asked"] >= 5 else (row["bid_requests"], "network")
+        )
         if asked >= 5 and got == 0:
-            bought = (
-                f", bought {row['bought_via_others']} via others"
-                if row["bought_via_others"]
-                else ""
+            silent.append(
+                {
+                    "vendor": v,
+                    "asked": asked,
+                    "source": source,
+                    "http_requests": row["bid_requests"],
+                    "bought_via_others": row["bought_via_others"],
+                }
             )
-            silent.append(f"{v} ({asked}{bought})")
-        if row["hook_requested"] >= 5 and row["hook_timeouts"] >= 0.1 * row["hook_requested"]:
-            pct = _pct(row["hook_timeouts"], row["hook_requested"])
+        # Timeouts and requests from the same source (hook, per bid): at most 100%.
+        if c["source"] == "hook" and c["asked"] >= 5 and c["timeouts"] >= 0.1 * c["asked"]:
+            pct = _pct(c["timeouts"], c["asked"])
             out.append(
                 _flag(
-                    "warn",
-                    v,
-                    f"timed out on {row['hook_timeouts']} of {row['hook_requested']} bid requests ({pct}%)",
+                    "warn", v,
+                    f"timed out on {c['timeouts']} of {c['asked']} bids requested ({pct}%, Prebid hooks)",
+                    "bidder.timeouts", timeouts=c["timeouts"], requested=c["asked"], pct=pct,
+                    late_bids=c["late_bids"], auctions=row["hook_auctions"],
+                    timeout_auctions=row["hook_timeout_auctions"], http_requests=row["bid_requests"],
+                    median_ms=row["median_ms"], p95_ms=row["p95_ms"],
                 )
-            )
+            )  # fmt: skip
         if row["requests"] >= 5 and row["failed"] >= 0.1 * row["requests"]:
             pct = _pct(row["failed"], row["requests"])
             out.append(
-                _flag("warn", v, f"{row['failed']} of {row['requests']} requests failed ({pct}%)")
-            )
+                _flag(
+                    "warn", v, f"{row['failed']} of {row['requests']} requests failed ({pct}%)",
+                    "vendor.failing", failed=row["failed"], requests=row["requests"], pct=pct,
+                    kinds=row["failed_kinds"], category=row["category"],
+                )
+            )  # fmt: skip
 
     if silent:
+        names = ", ".join(
+            f"{s['vendor']} ({s['asked']}"
+            + (f", bought {s['bought_via_others']} via others" if s["bought_via_others"] else "")
+            + ")"
+            for s in silent
+        )
         out.insert(
             0,
             _flag(
-                "warn",
-                "no bids",
-                f"{len(silent)} bidders were asked but never bid: " + ", ".join(silent),
+                "warn", "no bids", f"{len(silent)} bidders were asked but never bid: {names}",
+                "bidder.silent", bidders=silent,
             ),
-        )
+        )  # fmt: skip
 
     unknown = Counter(
         r["host"]
@@ -263,9 +455,10 @@ def flags(data: SessionData, table: list[dict[str, Any]]) -> list[dict[str, str]
     for host, n in unknown.most_common(5):
         out.append(
             _flag(
-                "warn", host, f"unknown bidder receiving bid requests ({n}); add it to rules.yaml"
+                "warn", host, f"unknown bidder receiving bid requests ({n}); add it to rules.yaml",
+                "bidder.unknown", host=host, requests=n,
             )
-        )
+        )  # fmt: skip
     unclassified = Counter(
         r["host"]
         for r in data.requests
@@ -275,42 +468,49 @@ def flags(data: SessionData, table: list[dict[str, Any]]) -> list[dict[str, str]
         and not data.classifier.is_ignored(r["host"] or "")
     )
     for host, n in unclassified.most_common(5):
-        out.append(_flag("info", host, f"unclassified host receiving POSTs from the ad page ({n})"))
+        out.append(
+            _flag(
+                "info", host, f"unclassified host receiving POSTs from the ad page ({n})",
+                "host.unclassified_post", host=host, requests=n,
+            )
+        )  # fmt: skip
 
     video_offers = sum(1 for p in data.p("bid_request") if "video" in p["data"]["media"])
     gam_video = sum(1 for p in data.p("gam_request") if p["data"]["kind"] == "video")
     if video_offers and not gam_video:
         out.append(
             _flag(
-                "info",
-                "video",
+                "info", "video",
                 f"video slots offered in {video_offers} bid requests, but no GAM video (VAST) request was made",
+                "video.no_gam_request", offers=video_offers,
             )
-        )
+        )  # fmt: skip
 
     for e in data.events:
         if e["type"] == "adRenderFailed":
             out.append(
                 _flag(
-                    "warn",
-                    data.event_vendor(e) or "render",
+                    "warn", data.event_vendor(e) or "render",
                     f"ad render failed: {e.get('status') or 'unknown reason'}",
+                    "render.failed", vendor=data.event_vendor(e), reason=e.get("status"),
+                    ad_unit=e.get("ad_unit"), cpm=e.get("cpm"), currency=e.get("currency"),
+                    event_id=e.get("id"),
                 )
-            )
+            )  # fmt: skip
 
     out.extend(_id_gaps(data))
     if not any(e["library"] == "prebid" for e in data.events):
         out.append(
             _flag(
-                "info",
-                "hooks",
+                "info", "hooks",
                 "no Prebid events from the hooks (session captured before the hooks existed, or they didn't attach)",
+                "capture.hooks_missing", bid_requests=len(data.p("bid_request")),
             )
-        )
+        )  # fmt: skip
     return out
 
 
-def _id_gaps(data: SessionData) -> list[dict[str, str]]:
+def _id_gaps(data: SessionData) -> list[dict[str, Any]]:
     """An ID present in most bid requests overall but missing from one bidder's requests."""
     table = ids(data)
     common = {s: share for s, share in table["overall"].items() if share and share >= 80}
@@ -322,11 +522,12 @@ def _id_gaps(data: SessionData) -> list[dict[str, str]]:
         if missing:
             out.append(
                 _flag(
-                    "info",
-                    row["vendor"],
+                    "info", row["vendor"],
                     f"bid requests lack {', '.join(missing)} (each in 80%+ of all bid requests)",
+                    "ids.missing", vendor=row["vendor"], requests=row["requests"],
+                    missing=missing, common={provider(s): share for s, share in common.items()},
                 )
-            )
+            )  # fmt: skip
     return out[:10]
 
 
@@ -365,15 +566,18 @@ def vendor(data: SessionData, name: str) -> dict[str, Any]:
     hook_events = [
         e for e in data.events if e["library"] == "prebid" and data.event_vendor(e) in names
     ]
-    hook_types = Counter(e["type"] for e in hook_events)
+    counts = hook_counts(data).get(name, HookCounts()).as_counts()
     hook_bids = [e for e in hook_events if e["type"] == "bidResponse"]
     hooks = {
-        "requested": hook_types.get("bidRequested", 0),
-        "bids": hook_types.get("bidResponse", 0),
-        "no_bids": hook_types.get("noBid", 0),
-        "timeouts": hook_types.get("bidTimeout", 0),
-        "won": hook_types.get("bidWon", 0),
-        "rejected": hook_types.get("bidRejected", 0),
+        # Per bid requested (ad unit x media type), like every hook count; see hook_counts.
+        "requested": counts["hook_requested"],
+        "bidder_requests": counts["hook_bidder_requests"],
+        "bids": counts["hook_bids"],
+        "no_bids": counts["hook_no_bids"],
+        "timeouts": counts["hook_timeouts"],
+        "late_bids": counts["hook_late_bids"],
+        "won": counts["hook_won"],
+        "rejected": counts["hook_rejected"],
         "bid_prices": _prices([e["cpm"] for e in hook_bids if e["cpm"]]),
         "time_to_respond_ms": _median([e["time_to_respond"] for e in hook_bids if e["time_to_respond"] is not None]),
         "sources": dict(Counter(e["source"] for e in hook_events if e["type"] == "bidRequested" and e["source"])),
@@ -458,10 +662,15 @@ def _verdict(v: dict[str, Any]) -> str:
         v["as_buyer"],
         v["syncs"],
     )
-    asked = max(d["bid_requests"], h["requested"])
     got = max(d["bids"], h["bids"])
-    if asked:
-        parts.append(f"bid requests: {asked}, bids: {got}" + (" (never bid)" if not got else ""))
+    never = " (never bid)" if not got else ""
+    if h["requested"]:  # one source per sentence: hook counts are per bid requested
+        parts.append(f"bids requested: {h['requested']}, bids: {h['bids']}{never} (hooks)")
+        if d["bid_requests"]:
+            parts.append(f"{d['bid_requests']} HTTP bid requests, {d['bids']} bids (network)")
+    elif d["bid_requests"]:
+        parts.append(f"bid requests: {d['bid_requests']}, bids: {d['bids']}{never}")
+    if h["requested"] or d["bid_requests"]:
         if h["timeouts"]:
             parts.append(f"{h['timeouts']} timeouts")
         if h["won"]:

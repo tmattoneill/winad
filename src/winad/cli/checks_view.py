@@ -8,6 +8,8 @@ from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
+from winad.analysis import checks
+
 LEVEL_STYLE = {"warn": "bold yellow", "info": "cyan", "error": "bold red"}
 
 
@@ -42,25 +44,39 @@ def render_overview(console: Console, o: dict[str, Any]) -> None:
         )
     )
     table = Table(
-        title="Bidders (asked / bids: the larger of network and Prebid hooks)", title_justify="left"
+        title="Bidders (asked to t/o from one source per row: see src)", title_justify="left"
     )
     table.add_column("vendor", no_wrap=True, max_width=22, overflow="ellipsis")
-    for name in ("asked", "bids", "no bid", "t/o", "won", "via PBS", "bought", "fail", "ms"):
+    table.add_column("src")
+    for name in (
+        "asked",
+        "bids",
+        "no bid",
+        "t/o",
+        "won",
+        "http",
+        "via PBS",
+        "bought",
+        "fail",
+        "ms",
+    ):
         table.add_column(name, justify="right")
     for r in o["vendors"]:
-        asked = max(r["bid_requests"], r["hook_requested"])
-        bids = max(r["bids"], r["hook_bids"])
-        style = "yellow" if asked >= 5 and not bids else ""
+        c = checks.bidder_counts(r)
+        style = "yellow" if c["asked"] >= 5 and not max(r["bids"], r["hook_bids"]) else ""
         via = f"{r['pbs_called']}/{r['pbs_bids']}" if r["pbs_called"] or r["pbs_bids"] else "-"
         table.add_row(
-            r["vendor"], _n(asked), _n(bids), _n(max(r["no_bids"], r["hook_no_bids"])),
-            _n(r["hook_timeouts"]), _n(r["hook_won"]), via, _n(r["bought_via_others"]),
-            _n(r["failed"]), _n(r["median_ms"]), style=style,
+            r["vendor"], "hook" if c["source"] == "hook" else "net", _n(c["asked"]), _n(c["bids"]),
+            _n(c["no_bids"]), _n(c["timeouts"]), _n(r["hook_won"]), _n(r["bid_requests"]), via,
+            _n(r["bought_via_others"]), _n(r["failed"]), _n(r["median_ms"]), style=style,
         )  # fmt: skip
     console.print(table)
     console.print(
         Text(
-            "via PBS = calls from Prebid Server / bids it returned; bought = bids through other SSPs",
+            "src hook = Prebid hooks, counted per bid requested (ad unit x media type); "
+            "net = parsed network bid requests, counted per HTTP call. http = network bid "
+            "requests; via PBS = calls from Prebid Server / bids it returned; bought = bids "
+            "through other SSPs",
             style="dim",
         )
     )
@@ -103,11 +119,18 @@ def render_vendor(console: Console, v: dict[str, Any]) -> None:
     console.print(Text(f"{v['vendor']}{codes}", style="bold"))
     console.print(Text(f"  {v['verdict']}", style="bold cyan"))
     d, h = v["direct"], v["hooks"]
-    table = Table("", "network", "Prebid hooks", title="Bidding direct", title_justify="left")
+    table = Table(
+        "",
+        "network (per HTTP call)",
+        "Prebid hooks (per bid)",
+        title="Bidding direct",
+        title_justify="left",
+    )
     table.add_row("bid requests", _n(d["bid_requests"]), _n(h["requested"]))
     table.add_row("bids", _n(d["bids"]), _n(h["bids"]))
     table.add_row("no bids", _n(d["no_bids"]), _n(h["no_bids"]))
     table.add_row("timeouts", "", _n(h["timeouts"]))
+    table.add_row("late bids (after timeout)", "", _n(h.get("late_bids")))
     table.add_row("won", "", _n(h["won"]))
     table.add_row("prices min / median / max", _prices(d["bid_prices"]), _prices(h["bid_prices"]))
     table.add_row(
