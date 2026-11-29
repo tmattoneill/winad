@@ -1,0 +1,276 @@
+/* Live screen (U2). Follows the Phase I canvas "2 Live (bidders mode)". */
+
+.live {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-height: 0;
+}
+
+/* -- meters -- */
+.live-meters {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 12px;
+}
+.live-meter {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  background: var(--surface-1);
+  border: var(--border-hair);
+  border-radius: var(--radius-sm);
+  min-width: 0;
+}
+.live-meter-top {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.live-meter-label {
+  flex: 1;
+  font: 500 11px/16px var(--font-mono);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--fg-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.live-meter-value {
+  font: 500 20px/24px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--fg-1);
+}
+.live-meter-note {
+  font: 11px/16px var(--font-mono);
+  color: var(--fg-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.meter-none {
+  visibility: hidden;
+}
+
+/* -- main panel -- */
+.live-main .panel-head {
+  flex-wrap: wrap;
+}
+.modes {
+  display: flex;
+  gap: 6px;
+}
+.mode {
+  height: 28px;
+  padding: 0 14px;
+  background: transparent;
+  border: var(--border-edge);
+  border-radius: var(--radius-xs);
+  color: var(--fg-1);
+  font-size: 13px;
+}
+.mode:hover {
+  background: var(--glass-hover);
+}
+.mode.active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-on);
+  font-weight: 500;
+}
+.live-status {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+
+.rec {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font: 700 12px/18px var(--font-mono);
+  white-space: nowrap;
+}
+.rec.live {
+  color: var(--state-crit);
+}
+.rec.ended {
+  color: var(--fg-2);
+}
+.rec-src {
+  font-weight: 400;
+  color: var(--fg-3);
+}
+
+.capture-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.capture-label {
+  height: 26px;
+  width: 140px;
+  padding: 0 8px;
+  background: var(--surface-0);
+  border: var(--border-edge);
+  border-radius: var(--radius-xs);
+  color: var(--fg-1);
+  font: 12px var(--font-mono);
+}
+
+.bidder-name {
+  color: var(--fg-1);
+}
+.table tbody tr.followed td:first-child {
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+
+.state {
+  font-family: var(--font-mono);
+  font-size: 12px;
+  white-space: nowrap;
+}
+.state-ok {
+  color: var(--state-ok);
+}
+.state-warn {
+  color: var(--state-warn);
+}
+.state-crit {
+  color: var(--state-crit);
+}
+.state-info {
+  color: var(--state-info);
+}
+.state-ref {
+  color: var(--state-ref);
+}
+
+.spark polyline {
+  stroke: var(--fg-3);
+}
+.spark.active polyline {
+  stroke: var(--accent);
+}
+
+/* -- banners, notices -- */
+.live-banner {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 14px;
+  background: var(--surface-2);
+  border: var(--border-hair);
+  border-radius: var(--radius-sm);
+  font: 12px/18px var(--font-mono);
+  color: var(--fg-1);
+}
+.live-banner.warn {
+  color: var(--state-warn);
+}
+.live-notice {
+  padding: 6px 14px;
+  font-size: 12px;
+}
+.live-empty {
+  padding: 16px 14px;
+  font-size: 13px;
+  color: var(--fg-2);
+}
+.live-empty p {
+  margin: 0 0 10px;
+}
+
+/* -- event tail -- */
+.tail {
+  max-height: 340px;
+  min-height: 120px;
+  overflow: auto;
+  padding: 6px 0;
+  font: 12px/22px var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+.tail.tall {
+  max-height: calc(100vh - 360px);
+}
+.tail-line {
+  display: grid;
+  grid-template-columns: 104px 56px 160px 180px 72px 84px minmax(0, 1fr);
+  gap: 12px;
+  padding: 0 14px;
+  white-space: nowrap;
+}
+.tail-line > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tail-line:hover {
+  background: var(--row-hover);
+}
+.tail-line.openable {
+  cursor: pointer;
+}
+.tail-line.hot {
+  background: var(--row-selected);
+}
+.tail-line.faded {
+  opacity: 0.55;
+}
+.tail-time {
+  color: var(--fg-2);
+}
+.tail-tag {
+  font-weight: 700;
+}
+.tail-tag.dim {
+  color: var(--fg-2);
+}
+.tail-who {
+  color: var(--fg-1);
+}
+.tail-where {
+  color: var(--fg-2);
+}
+.tail-cpm,
+.tail-ms {
+  text-align: right;
+  color: var(--fg-1);
+}
+.tail-ms {
+  color: var(--fg-2);
+}
+.tail-detail {
+  color: var(--fg-2);
+}
+
+/* -- key hints -- */
+.live-keys {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 18px;
+  font-size: 13px;
+  color: var(--fg-2);
+}
+.live-keys kbd {
+  display: inline-block;
+  min-width: 18px;
+  margin-right: 6px;
+  padding: 0 6px;
+  background: var(--surface-3);
+  border-radius: var(--radius-xs);
+  font: 12px/20px var(--font-mono);
+  color: var(--fg-1);
+  text-align: center;
+}
+.live-keys .on {
+  color: var(--accent);
+}
+
+@media (max-width: 1200px) {
+  .live-meters {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}

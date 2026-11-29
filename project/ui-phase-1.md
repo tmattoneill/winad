@@ -63,7 +63,7 @@ lists them. Tests: `tests/test_api_<area>.py` and `ui/src/**/*.test.ts(x)`.
 | --- | --- |
 | U0 foundation | **done** (29 Nov 2026), see "U0 as built" below |
 | U1 Findings + Brief | not started |
-| U2 Live | not started |
+| U2 Live | **done** (29 Nov 2026): `capture/bus.py` (LiveBus + BidderBoard), SSE `/api/live/stream` (bus, store polling ~1 s behind, or final snapshot), `/api/sessions/{id}/live/bidders`, `/api/capture/start|stop|status`; Live screen Bidders + Events modes |
 | U3 Console + Creatives | not started |
 | U4 Auctions | not started |
 | Integration, build, Ctrl+C opens the UI | not started |
