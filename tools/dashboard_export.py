@@ -5,7 +5,8 @@
     uv run python tools/dashboard_export.py --db other.db --out some\\folder
 
 Writes small CSV files (default: %LOCALAPPDATA%\\WinAd\\dashboard\\) that are safe to upload:
-counts, sizes and timings by session, run, vendor, category and host only. No URLs, query
+counts, sizes and timings by session, run, vendor, category and host only (hosts carry
+no path or query). No URLs, query
 strings, headers, cookies, bodies, IPs, IDs or console text leave the store.
 """
 
@@ -23,9 +24,11 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from winad.core.classifier import Classifier
 from winad.paths import data_dir
 
-UNCLASSIFIED = "unclassified"
+UNCLASSIFIED = "unclassified"  # third-party traffic no rule matched: candidates for rules.yaml
+FIRST_PARTY = "first_party"  # the app's own hosts (ignore_hosts) and file:/data: URLs
 
 
 def iso(ts: float | None) -> str:
@@ -49,6 +52,7 @@ def status_class(status: int | None, outcome: str | None) -> str:
 
 
 def export(db: Path, out: Path, last: int | None) -> dict[str, int]:
+    classifier = Classifier.load_default()
     con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     q = "SELECT * FROM sessions ORDER BY started_at DESC"
@@ -105,7 +109,9 @@ def export(db: Path, out: Path, last: int | None) -> dict[str, int]:
 
     for r in reqs:
         run = r["run_id"]
-        cat = r["category"] or UNCLASSIFIED
+        cat = r["category"] or (
+            FIRST_PARTY if not r["host"] or classifier.is_ignored(r["host"]) else UNCLASSIFIED
+        )
         ven = r["vendor"] or ""
         failed = r["outcome"] in ("failed", "incomplete")
         size = r["encoded_data_length"] or 0

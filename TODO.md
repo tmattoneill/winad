@@ -23,6 +23,7 @@ into their `project/phase-*.md` doc.
 
 ## Next
 
+- [ ] Run `tools/dashboard_export.py` on the soak sessions and load them into the WinAd Run Review dashboard (it shows the 45 s fixture for now)
 - [ ] Watch for a Medal auto-update during a capture and confirm the relaunch (only crash and tray quit seen so far)
 - [ ] Decide whether to trim stored data before Phase 2 retention (~440 MB per 2-hour session: initiator stacks, raw headers and cookies)
 - [ ] Capture a Prebid 9.x baseline session before Prebid 11 goes live (date TBC)
@@ -32,7 +33,7 @@ into their `project/phase-*.md` doc.
 - [ ] Library detection in all frames, not just each target's main frame (video players in creative iframes)
 - [ ] Parse the ad page URL's targeting parameters (`ap`, `ppid`, `appState`, base64 `at`) as a data signal (Phase 3)
 - [ ] JW Player event hooks for video (Phase 3); IMA second
-- [ ] Identify unknown hosts: `ad-score.com`, `clean.gg`; confirm the companies behind bidders `cootlogix.com`, `omni-dex.io`, `yellowblue.io`, `iionads.com`
+- [ ] Identify unknown hosts: `ad-score.com`, `omni-dex.io`, `clean.gg`, owner of `cootlogix.com`
 - [ ] Confirm Medal's outstream renderer, and whether Aditude's player is JW Player-based
 - [ ] Option to launch the app onto the logged-in desktop when WinAd runs over SSH
 - [ ] Phase 2: HAR export, REST + SSE API, CLI, retention
