@@ -369,3 +369,11 @@ table.kv td {
   border-radius: 3px;
   color: var(--fg-1);
 }
+
+/* Prebid Server seat placed by time: Prebid's view of the call, not the seat's own timing. */
+.wf-placed {
+  fill-opacity: 0.18;
+  stroke: var(--fg-3);
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}

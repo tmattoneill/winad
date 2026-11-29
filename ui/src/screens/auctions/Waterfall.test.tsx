@@ -2,7 +2,9 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useScope } from "../../app/store";
 import { sampleAuction } from "./fixtures";
-import Waterfall from "./Waterfall";
+import Waterfall, { barClass } from "./Waterfall";
+import type { Seat } from "../../api/auctions";
+import type { WaterfallRow } from "./geometry";
 
 const initial = useScope.getState();
 
@@ -39,5 +41,21 @@ describe("Waterfall", () => {
     expect(useScope.getState().drawer.row).toBe(22);
     fireEvent.click(screen.getByRole("button", { name: "Google Ad Manager" }));
     expect(useScope.getState().drawer.row).toBe(40);
+  });
+});
+
+describe("barClass", () => {
+  it("marks Prebid Server seats placed by time, not ones named in the response", () => {
+    const seat: Seat = {
+      seat: "ix_s2s", vendor: "Index Exchange", ms: 900, start_ms: 10, end_ms: 910, outcome: "no_bid",
+      bids: [], hook_bid: null, hook_bidder: "ix_s2s", errors: [], source: "hook",
+    };
+    const row = (join: Seat["join"]): WaterfallRow => ({
+      key: "s", kind: "seat", label: "ix_s2s", path: "seat", start: 10, end: 910,
+      outcome: "no_bid", row: 1, marker: null, seat: { ...seat, join },
+    });
+    expect(barClass(row("time"))).toBe("wf-nobid wf-placed");
+    expect(barClass(row("seat"))).toBe("wf-nobid");
+    expect(barClass(row(null))).toBe("wf-nobid");
   });
 });

@@ -61,8 +61,8 @@ export default function BidderTable({
     { key: "p95_ms", header: "P95 ms", width: "64px", align: "right", mono: true, sortKey: "p95_ms", render: (r) => <span className={r.p95_ms !== null && r.p95_ms > 1000 ? "warn" : undefined}>{ms(r.p95_ms)}</span> },
     { key: "last_cpm", header: "Last $", width: "60px", align: "right", mono: true, sortKey: "last_cpm", render: (r) => cpm(r.last_cpm), title: (r) => (r.currency ? `bid CPM (hook), ${r.currency}` : undefined) },
     { key: "max_cpm", header: "Max $", width: "60px", align: "right", mono: true, sortKey: "max_cpm", render: (r) => cpm(r.max_cpm) },
-    { key: "obs", header: "Obs. $", width: "70px", align: "right", mono: true, sortKey: "obs", render: obsCell, title: (r) => (r.obs.length ? `observed Prebid value from ${r.rendered} rendered wins: ${r.obs.map((o) => `${o.value} ${o.currency}`).join(", ")} (not revenue)` : undefined) },
-    { key: "spark", header: spanLabel, width: "128px", render: (r) => <Sparkline values={r.spark} title={`bids per ${Math.round(sparkSpan / 60)} s bucket, last ${spanLabel}`} /> },
+    { key: "obs", header: "Obs. $", width: "86px", align: "right", mono: true, sortKey: "obs", render: obsCell, title: (r) => (r.obs.length ? `observed Prebid value from ${r.rendered} rendered wins: ${r.obs.map((o) => `${o.value} ${o.currency}`).join(", ")} (not revenue)` : undefined) },
+    { key: "spark", header: spanLabel, width: "112px", render: (r) => <Sparkline values={r.spark} title={`bids per ${Math.round(sparkSpan / 60)} s bucket, last ${spanLabel}`} /> },
     {
       key: "state",
       header: "State",

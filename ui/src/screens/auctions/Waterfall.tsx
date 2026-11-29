@@ -13,6 +13,13 @@ const AXIS_H = 34;
 
 /** Bar class by outcome: colour is backed by the glyph and text in the outcome column. */
 export function barClass(r: WaterfallRow): string {
+  // A seat placed by time has no timing of its own from Prebid Server: its bar is Prebid's
+  // request-to-answer view, so draw it faint and dashed rather than as a real seat timing.
+  const placed = r.kind === "seat" && r.seat?.join === "time" ? " wf-placed" : "";
+  return outcomeClass(r) + placed;
+}
+
+function outcomeClass(r: WaterfallRow): string {
   switch (r.outcome) {
     case "won":
       return "wf-won";
@@ -66,7 +73,7 @@ function seatText(s: Seat): ReactNode {
     );
   }
   if (s.outcome === "error") return <span className="crit">● error {s.errors[0] ?? ""}</span>;
-  const placed = s.join === "time" ? <span className="mute"> (not in the response; placed by time)</span> : null;
+  const placed = s.join === "time" ? <span className="mute"> (not in the response; placed by time; bar is Prebid's view)</span> : null;
   if (s.outcome === "timeout" || s.outcome === "late") return <span className="warn">▲ timeout{placed}</span>;
   if (s.outcome === "no_response") return <span className="mute">no response seen{placed}</span>;
   return (
