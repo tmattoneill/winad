@@ -1,0 +1,163 @@
+// Display logic and the client-side filter for the Creatives screen (unit tested).
+
+import type { QueryError } from "../../api/core";
+import type { Creative, CreativeKind } from "../../api/creatives";
+import { fmtMoney } from "../../components/format";
+
+/** Raster types the blob endpoint serves inline (SVG and the rest come as downloads). */
+const RASTER = new Set(["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/avif", "image/bmp"]);
+
+export function isRaster(c: Pick<Creative, "kind" | "mime_type">): boolean {
+  return c.kind === "image" && !!c.mime_type && RASTER.has(c.mime_type.toLowerCase());
+}
+
+export const KIND_LABEL: Record<CreativeKind, string> = { image: "Images", html: "HTML", vast: "VAST" };
+
+/** The placeholder text in a thumbnail that is not shown as an image: "[HTML] 300x250". */
+export function placeholder(c: Pick<Creative, "kind" | "mime_type" | "size">): string[] {
+  const kind = c.kind === "image" ? (c.mime_type?.replace("image/", "").replace("+xml", "").toUpperCase() ?? "IMAGE") : c.kind.toUpperCase();
+  return [`[${kind}]`, c.size ?? "size unknown"];
+}
+
+/** "PubMatic via Prebid Server", "Index Exchange", or the image's host vendor. */
+export function bidderLine(c: Creative): string {
+  const bidder = c.bidder_vendor ?? c.bidder;
+  if (bidder && c.bid_vendor && c.bid_vendor !== bidder) return `${bidder} via ${c.bid_vendor}`;
+  if (bidder) return bidder;
+  if (c.vendor) return `${c.vendor} (host, no bid joined)`;
+  return c.hosts[0] ?? "no bid joined";
+}
+
+/** Price cell: "$1.84" (hook) or "–" when nothing was joined. */
+export function priceText(c: Pick<Creative, "price" | "currency">): string {
+  return c.price === null ? "–" : fmtMoney(c.price, c.currency ?? "USD");
+}
+
+export function joinLabel(join: Creative["join"]): string {
+  switch (join) {
+    case "markup":
+      return "its URL is in the bid markup";
+    case "frame":
+      return "drawn by a frame whose request is in the bid markup";
+    case "bid":
+      return "markup from a bid response";
+    default:
+      return "not joined to a bid";
+  }
+}
+
+const FIELDS = ["adomain", "advertiser", "size", "buyer", "bidder", "vendor", "kind", "host", "crid", "is"] as const;
+type Field = (typeof FIELDS)[number];
+const TERM = /^(-?)([a-z]+):(.*)$/;
+
+export interface CreativeFilter {
+  test: (c: Creative) => boolean;
+  errors: QueryError[];
+  active: boolean;
+}
+
+function has(hay: string | null | undefined, needle: string): boolean {
+  return !!hay && hay.toLowerCase().includes(needle);
+}
+
+function fieldTest(field: Field, value: string): ((c: Creative) => boolean) | string {
+  const v = value.toLowerCase();
+  switch (field) {
+    case "adomain":
+    case "advertiser":
+      return (c) => c.adomain.some((d) => has(d, v));
+    case "size":
+      return (c) => (c.size ?? "").toLowerCase() === v;
+    case "buyer":
+      return (c) => c.buyers.some((b) => has(b, v));
+    case "bidder":
+      return (c) => has(c.bidder, v) || has(c.bidder_vendor, v);
+    case "vendor":
+      return (c) => has(c.vendor, v) || has(c.bid_vendor, v) || has(c.bidder_vendor, v);
+    case "kind":
+      return v === "image" || v === "html" || v === "vast" ? (c) => c.kind === v : `kind takes image, html or vast, not ${value}`;
+    case "host":
+      return (c) => c.hosts.some((h) => has(h, v));
+    case "crid":
+      return (c) => has(c.crid, v);
+    case "is":
+      if (v === "priced") return (c) => c.price !== null;
+      if (v === "unpriced") return (c) => c.price === null;
+      if (v === "won") return (c) => c.won > 0;
+      if (v === "joined") return (c) => c.join !== null;
+      return `is: takes priced, unpriced, won or joined here, not ${value}`;
+  }
+}
+
+/** The query bar applied to creatives: free text (advertiser, bidder, vendor, host, buyer),
+ * adomain:, size:, buyer:, bidder:, vendor:, kind:, host:, crid:, is:priced|unpriced|won|joined;
+ * "-" negates, commas OR. Unknown fields come back as errors. */
+export function compileCreativeFilter(q: string): CreativeFilter {
+  const tests: ((c: Creative) => boolean)[] = [];
+  const errors: QueryError[] = [];
+  for (const token of q.match(/(?:[^\s"]+|"[^"]*")+/g) ?? []) {
+    const t = token.replace(/"/g, "");
+    if (!t || t === "-") continue;
+    const m = TERM.exec(t);
+    let negate: boolean;
+    let test: (c: Creative) => boolean;
+    if (m && !m[3]!.startsWith("//")) {
+      negate = m[1] === "-";
+      const field = m[2] as Field;
+      if (!FIELDS.includes(field)) {
+        errors.push({ term: token, reason: `unknown field '${m[2]}' for creatives` });
+        continue;
+      }
+      const values = m[3]!.split(",").filter(Boolean);
+      if (!values.length) {
+        errors.push({ term: token, reason: `${field} needs a value` });
+        continue;
+      }
+      const parts = values.map((v) => fieldTest(field, v));
+      const bad = parts.find((p) => typeof p === "string");
+      if (typeof bad === "string") {
+        errors.push({ term: token, reason: bad });
+        continue;
+      }
+      const fns = parts as ((c: Creative) => boolean)[];
+      test = (c) => fns.some((f) => f(c));
+    } else {
+      negate = t.startsWith("-") && t.length > 1;
+      const needle = (negate ? t.slice(1) : t).toLowerCase();
+      test = (c) =>
+        c.adomain.some((d) => has(d, needle)) ||
+        has(c.bidder, needle) ||
+        has(c.bidder_vendor, needle) ||
+        has(c.bid_vendor, needle) ||
+        has(c.vendor, needle) ||
+        c.hosts.some((h) => has(h, needle)) ||
+        c.buyers.some((b) => has(b, needle));
+    }
+    tests.push(negate ? (c) => !test(c) : test);
+  }
+  return { test: (c) => tests.every((f) => f(c)), errors, active: tests.length > 0 };
+}
+
+/** Lay items out under their group headers, keeping the server's order. */
+export function sections(items: Creative[]): { key: string | null; items: Creative[] }[] {
+  const out: { key: string | null; items: Creative[] }[] = [];
+  for (const item of items) {
+    const last = out[out.length - 1];
+    if (last && last.key === item.group) last.items.push(item);
+    else out.push({ key: item.group, items: [item] });
+  }
+  return out;
+}
+
+/** Plain-text note for a creative ("c" copies it). */
+export function creativeAsNote(c: Creative, sessionId: number | string): string {
+  return [
+    `Creative ${c.kind} ${c.size ?? ""} served ${c.served}x (WinAd session ${sessionId})`.replace(/\s+/g, " "),
+    `advertiser: ${c.adomain.join(", ") || "unknown"}`,
+    `bidder: ${bidderLine(c)}`,
+    `buyer: ${c.buyers.join(", ") || "unknown"}`,
+    `price: ${priceText(c)}${c.price_source ? ` cpm (${c.price_source})` : ""}`,
+    `crid: ${c.crid ?? "–"}`,
+    `sha256: ${c.sha256}`,
+  ].join("\n");
+}
