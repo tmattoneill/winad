@@ -1,0 +1,75 @@
+// App-wide state (Zustand): the scope (session, run, screen), the committed query string,
+// query feedback for the query bar, and the request drawer. The scope and query are mirrored
+// in the URL by useUrlSync (./urlSync.ts); screens read them with `useScope`.
+//
+// Any screen can open a request in the drawer: `useScope.getState().openRequest(row)` or
+// the exported `openRequest(row)`.
+
+import { create } from "zustand";
+import type { QueryError, SessionRef } from "../api/core";
+import { DEFAULT_SCREEN, type Route } from "./route";
+
+export interface QueryFeedback {
+  /** Short text at the right of the query bar, e.g. "1,204 requests". */
+  text: string | null;
+  /** Terms the server could not apply (unknown fields, bad values). */
+  errors: QueryError[];
+}
+
+export interface DrawerState {
+  row: number | null;
+  pinned: boolean;
+}
+
+export interface ScopeState extends Route {
+  drawer: DrawerState;
+  feedback: QueryFeedback;
+  setRoute: (route: Route) => void;
+  setSession: (session: SessionRef) => void;
+  setScreen: (screen: string) => void;
+  setRun: (run: number | null) => void;
+  setQuery: (q: string) => void;
+  setFeedback: (feedback: QueryFeedback) => void;
+  openRequest: (row: number) => void;
+  closeDrawer: () => void;
+  togglePin: () => void;
+}
+
+const NO_FEEDBACK: QueryFeedback = { text: null, errors: [] };
+
+export const useScope = create<ScopeState>()((set) => ({
+  session: null,
+  screen: DEFAULT_SCREEN,
+  q: "",
+  run: null,
+  drawer: { row: null, pinned: false },
+  feedback: NO_FEEDBACK,
+  setRoute: (route) =>
+    set((s) => ({
+      ...route,
+      // Leaving a screen closes an unpinned drawer.
+      drawer: route.screen !== s.screen && !s.drawer.pinned ? { ...s.drawer, row: null } : s.drawer,
+      feedback: route.screen !== s.screen || route.q !== s.q ? NO_FEEDBACK : s.feedback,
+    })),
+  setSession: (session) => set((s) => (s.session === session ? s : { session, run: null })),
+  setScreen: (screen) =>
+    set((s) =>
+      s.screen === screen
+        ? s
+        : { screen, feedback: NO_FEEDBACK, drawer: s.drawer.pinned ? s.drawer : { ...s.drawer, row: null } },
+    ),
+  setRun: (run) => set({ run }),
+  setQuery: (q) => set((s) => (s.q === q ? s : { q, feedback: NO_FEEDBACK })),
+  setFeedback: (feedback) => set({ feedback }),
+  openRequest: (row) => set((s) => ({ drawer: { ...s.drawer, row } })),
+  closeDrawer: () => set((s) => ({ drawer: { ...s.drawer, row: null } })),
+  togglePin: () => set((s) => ({ drawer: { ...s.drawer, pinned: !s.drawer.pinned } })),
+}));
+
+export function openRequest(row: number): void {
+  useScope.getState().openRequest(row);
+}
+
+export function routeOf(s: Route): Route {
+  return { session: s.session, screen: s.screen, q: s.q, run: s.run };
+}

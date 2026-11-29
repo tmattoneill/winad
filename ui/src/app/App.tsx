@@ -1,0 +1,70 @@
+// The app shell: header (scope + query bar), numbered nav, active screen, request drawer,
+// footer ticker. Mounted inside a HashRouter and a QueryClientProvider (main.tsx).
+
+import { useEffect } from "react";
+import { useNavigate } from "react-router-dom";
+import { useSessions } from "../api/core";
+import EmptyState from "../components/EmptyState";
+import ErrorState from "../components/ErrorState";
+import Drawer from "../drawer/Drawer";
+import Header from "./Header";
+import Nav from "./Nav";
+import Ticker from "./Ticker";
+import { useHotkeys } from "./hotkeys";
+import { buildLocation } from "./route";
+import { findScreen } from "./screens";
+import { routeOf, useScope } from "./store";
+import { useUrlSync } from "./urlSync";
+
+/** `#/s/latest/...` (or no session) becomes the newest session id, replacing the history
+ * entry, so a copied URL keeps pointing at the same session. */
+function useResolveLatest(): void {
+  const navigate = useNavigate();
+  const session = useScope((s) => s.session);
+  const sessions = useSessions();
+  const newest = sessions.data?.[0]?.id;
+  useEffect(() => {
+    if ((session === null || session === "latest") && newest !== undefined) {
+      navigate(buildLocation({ ...routeOf(useScope.getState()), session: newest }), { replace: true });
+    }
+  }, [session, newest, navigate]);
+}
+
+function Screen() {
+  const screen = useScope((s) => s.screen);
+  const session = useScope((s) => s.session);
+  const sessions = useSessions();
+  if (sessions.isError) return <ErrorState error={sessions.error} onRetry={() => void sessions.refetch()} />;
+  if (sessions.data && sessions.data.length === 0) {
+    return (
+      <EmptyState title="No sessions yet">
+        Capture one with <span className="mono">winad capture</span>, then reload.
+      </EmptyState>
+    );
+  }
+  if (session === null || session === "latest") return <EmptyState title="Loading…" />;
+  const def = findScreen(screen);
+  if (!def) return <EmptyState title={`No screen called "${screen}"`}>Use the numbered list on the left.</EmptyState>;
+  if (!def.component) {
+    return <EmptyState title={`${def.label} is UI Phase II`}>The request list (debug) shows every request meanwhile.</EmptyState>;
+  }
+  const Component = def.component;
+  return <Component />;
+}
+
+export default function App() {
+  useUrlSync();
+  useHotkeys();
+  useResolveLatest();
+  return (
+    <div className="shell">
+      <Header />
+      <Nav />
+      <main className="shell-main">
+        <Screen />
+      </main>
+      <Drawer />
+      <Ticker />
+    </div>
+  );
+}

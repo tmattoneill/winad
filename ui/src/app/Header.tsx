@@ -1,0 +1,136 @@
+import { useState } from "react";
+import { useSessions, useSummary } from "../api/core";
+import Chip from "../components/Chip";
+import { fmtClock } from "../components/format";
+import { useScope } from "./store";
+
+export const QUERY_INPUT_ID = "winad-query";
+
+function QueryBar() {
+  const q = useScope((s) => s.q);
+  const setQuery = useScope((s) => s.setQuery);
+  const feedback = useScope((s) => s.feedback);
+  const [draft, setDraft] = useState(q);
+  const [shown, setShown] = useState(q);
+  if (q !== shown) {
+    // The committed query changed elsewhere (URL, back button): show it.
+    setShown(q);
+    setDraft(q);
+  }
+  return (
+    <form
+      className="querybar"
+      role="search"
+      onSubmit={(e) => {
+        e.preventDefault();
+        setQuery(draft.trim());
+      }}
+    >
+      <span className="slash">/</span>
+      <input
+        id={QUERY_INPUT_ID}
+        type="text"
+        value={draft}
+        spellCheck={false}
+        autoComplete="off"
+        placeholder="Filter, for example cat:ssp is:failed host:*.rlcdn.com ms>800"
+        aria-label="Filter"
+        onChange={(e) => setDraft(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Escape") {
+            setDraft(q);
+            e.currentTarget.blur();
+          }
+        }}
+      />
+      {feedback.errors.map((err) => (
+        <Chip key={err.term} tone="crit" title={err.reason}>
+          ▲ {err.term}
+        </Chip>
+      ))}
+      {feedback.text && <span className="feedback">{feedback.text}</span>}
+    </form>
+  );
+}
+
+function Breadcrumb() {
+  const session = useScope((s) => s.session);
+  const run = useScope((s) => s.run);
+  const setSession = useScope((s) => s.setSession);
+  const setRun = useScope((s) => s.setRun);
+  const sessions = useSessions();
+  const summary = useSummary(session);
+  const current = sessions.data?.find((s) => s.id === session);
+  const runs = summary.data?.session.runs ?? [];
+  return (
+    <nav className="crumbs" aria-label="Scope">
+      <span>{current?.profile ?? summary.data?.session.profile ?? "…"}</span>
+      <span className="sep">/</span>
+      <select
+        className="crumb-select"
+        aria-label="Session"
+        value={typeof session === "number" ? String(session) : ""}
+        onChange={(e) => setSession(Number(e.target.value))}
+      >
+        {!sessions.data?.length && <option value="">no sessions</option>}
+        {sessions.data?.map((s) => (
+          <option key={s.id} value={s.id}>
+            #{s.id} {s.label ?? ""} {s.live ? "(live)" : ""}
+          </option>
+        ))}
+      </select>
+      {runs.length > 1 ? (
+        <>
+          <span className="sep">/</span>
+          <select
+            className="crumb-select"
+            aria-label="Run"
+            value={run === null ? "" : String(run)}
+            onChange={(e) => setRun(e.target.value ? Number(e.target.value) : null)}
+          >
+            <option value="">all runs</option>
+            {runs.map((r, i) => (
+              <option key={r.id} value={r.id}>
+                run {i + 1}
+              </option>
+            ))}
+          </select>
+        </>
+      ) : runs.length === 1 ? (
+        <>
+          <span className="sep">/</span>
+          <span>run 1</span>
+        </>
+      ) : null}
+    </nav>
+  );
+}
+
+function StatusPill() {
+  const session = useScope((s) => s.session);
+  const summary = useSummary(session);
+  const s = summary.data?.session;
+  if (!s) return <div className="status-pill" />;
+  return s.live ? (
+    <div className="status-pill live" title="No end recorded yet: live, or the capture stopped without closing">
+      <span className="dot" />
+      LIVE
+    </div>
+  ) : (
+    <div className="status-pill" title={s.end_reason ?? undefined}>
+      <span className="dot" />
+      ENDED {fmtClock(s.ended_at, false)}
+    </div>
+  );
+}
+
+export default function Header() {
+  return (
+    <header className="shell-header">
+      <div className="wordmark">WINAD</div>
+      <Breadcrumb />
+      <QueryBar />
+      <StatusPill />
+    </header>
+  );
+}

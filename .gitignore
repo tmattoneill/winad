@@ -27,3 +27,11 @@ project/reference/*.pdf
 Thumbs.db
 .DS_Store
 .devctx/
+
+# Front end (ui/): dependencies and caches. The build output in src/winad/ui_dist/ is
+# ignored until UI Phase I integration commits it (hashed names conflict between agents).
+ui/node_modules/
+ui/dist/
+ui/coverage/
+ui/*.tsbuildinfo
+src/winad/ui_dist/
