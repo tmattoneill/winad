@@ -65,7 +65,7 @@ lists them. Tests: `tests/test_api_<area>.py` and `ui/src/**/*.test.ts(x)`.
 | U1 Findings + Brief | not started |
 | U2 Live | not started |
 | U3 Console + Creatives | **done** (29 Nov 2026): `/api/sessions/{id}/console` (grouped by normalised message, ad-vendor errors first, entries linked by network request id or the URL a CORS message quotes) and `/api/sessions/{id}/creatives` + `/api/creatives/{sha}` (images joined to bids by URL or frame, markup as text); on soak session 2 the LiveRamp CORS group (304) opens its failed requests; counts match `winad creatives` on sessions 2-5 |
-| U4 Auctions | not started |
+| U4 Auctions | **done** (29 Nov 2026): `analysis/auctions.py` stitches hooks + PBS seats + GAM (hb_adid, else unit + time) at request time, cached per session; inferred fallback from `find_auctions` (moved there from `tools/dashboard_export.py`) |
 | Integration, build, Ctrl+C opens the UI | not started |
 
 ## U0 as built

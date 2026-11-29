@@ -20,83 +20,19 @@ import sqlite3
 import statistics
 import sys
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from winad.analysis.auctions import BID_CATEGORIES, find_auctions
 from winad.core.classifier import Classifier
 from winad.paths import data_dir
 
 UNCLASSIFIED = "unclassified"  # third-party traffic no rule matched: candidates for rules.yaml
 FIRST_PARTY = "first_party"  # the app's own hosts (ignore_hosts) and file:/data: URLs
 
-# Auction detection (heuristic, from request timing alone).
-BID_CATEGORIES = ("ssp", "prebid_server")
-BID_RESOURCE_TYPES = ("Fetch", "XHR")  # Image/Script requests from bidders are syncs, not bids
-BURST_GAP_S = 2.0  # anchors closer than this belong to the same auction
-TAIL_S = 2.0  # late bid responses counted after the last anchor
-
-
-def _is_bid(r: Mapping[str, Any]) -> bool:
-    return r["category"] in BID_CATEGORIES and r["resource_type"] in BID_RESOURCE_TYPES
-
-
-def _is_gam_ad(r: Mapping[str, Any]) -> bool:
-    return r["category"] == "ad_server" and "/gampad/ads" in (r["url"] or "")
-
-
-def find_auctions(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
-    """Group bid traffic into auctions, per target, from timing alone.
-
-    An auction is a burst of anchors (POST bid requests and GAM ad requests, each within
-    BURST_GAP_S of the last) that holds at least one POST bid. Its window runs from the first
-    anchor to TAIL_S after the last one (capped at the next auction), and every Fetch/XHR bid
-    request inside it counts, GET included. The first auction on a target is a page_load,
-    later ones are refreshes.
-    """
-    by_target: dict[str, list[Mapping[str, Any]]] = defaultdict(list)
-    for r in rows:
-        if r["wall_time"] is not None:
-            by_target[r["cdp_session_id"] or ""].append(r)
-
-    auctions: list[dict[str, Any]] = []
-    for target, rs in by_target.items():
-        rs.sort(key=lambda r: r["wall_time"])
-        bursts: list[list[Mapping[str, Any]]] = []
-        for r in rs:
-            if not ((_is_bid(r) and r["method"] == "POST") or _is_gam_ad(r)):
-                continue
-            if bursts and r["wall_time"] - bursts[-1][-1]["wall_time"] <= BURST_GAP_S:
-                bursts[-1].append(r)
-            else:
-                bursts.append([r])
-        bursts = [b for b in bursts if any(_is_bid(r) and r["method"] == "POST" for r in b)]
-
-        for i, burst in enumerate(bursts):
-            start, end = burst[0]["wall_time"], burst[-1]["wall_time"]
-            stop = end + TAIL_S
-            if i + 1 < len(bursts):
-                stop = min(stop, bursts[i + 1][0]["wall_time"] - 1e-9)
-            window = [r for r in rs if start <= r["wall_time"] <= stop]
-            bids: dict[str, dict[str, int]] = {}
-            for r in window:
-                if _is_bid(r):
-                    b = bids.setdefault(r["vendor"] or UNCLASSIFIED, {"n": 0, "failed": 0})
-                    b["n"] += 1
-                    b["failed"] += r["outcome"] in ("failed", "incomplete")
-            auctions.append(
-                {
-                    "target": target,
-                    "trigger": "page_load" if i == 0 else "refresh",
-                    "start": start,
-                    "end": max(r["wall_time"] for r in window),
-                    "bids": bids,
-                    "gam_calls": sum(_is_gam_ad(r) for r in window),
-                }
-            )
-    auctions.sort(key=lambda a: a["start"])
-    return auctions
+# Auction detection (heuristic, from request timing alone) lives in the package, where the
+# UI's Auctions screen uses it too for sessions captured without Prebid hooks.
 
 
 def iso(ts: float | None) -> str:

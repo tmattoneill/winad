@@ -1,5 +1,256 @@
-// API types and hooks for the auctions area. Placeholder created by U0; owned by step U4
-// (see project/ui-phase-1.md, file ownership). Build on ./client (apiGet, apiPost) and the
-// patterns in ./core (TanStack Query hooks with typed responses).
+// Types and hooks for the auctions area (U4). Mirrors src/winad/api/routes/auctions.py and
+// src/winad/analysis/auctions.py. Offsets (`*_ms`) are milliseconds from auctionInit (hook
+// auctions) or from the first request of the burst (inferred auctions).
 
-export {};
+import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { apiGet } from "./client";
+import type { QueryEcho, SessionRef } from "./core";
+
+/** Where a value came from (spec section 3). Hook values win over network values. */
+export type Source = "hook" | "network" | "inferred";
+export type Confidence = "hook" | "inferred";
+export type Outcome = "won" | "bid" | "late" | "rejected" | "timeout" | "no_bid" | "error" | "no_response";
+export type AuctionResult =
+  | "viewable"
+  | "rendered"
+  | "lost_to_gam"
+  | "unpriced"
+  | "empty"
+  | "open"
+  | "no_bids"
+  | "won_no_render"
+  | "no_render"
+  | "no_gam"
+  | "inferred";
+
+export interface UnitRef {
+  code: string | null;
+  gpt_path: string | null;
+  refresh_index: number | null;
+  refresh_count: string | null;
+}
+
+export interface Price {
+  cpm: number | null;
+  currency: string | null;
+  bidder?: string | null;
+  source: Source;
+}
+
+export interface AuctionRow {
+  id: string;
+  n: number;
+  confidence: Confidence;
+  run_id: number;
+  time: number;
+  duration_ms: number | null;
+  timeout_ms: number | null;
+  ad_units: UnitRef[];
+  asked: number;
+  responded: number;
+  bids: number;
+  timed_out: number | null;
+  late: number | null;
+  top_bid: Price | null;
+  winner: Price | null;
+  wins: number;
+  gam: boolean;
+  rendered: boolean | null;
+  viewable: boolean | null;
+  result: AuctionResult;
+  bidders: string[];
+  vendors: string[];
+}
+
+export interface AuctionPage {
+  session_id: number;
+  items: AuctionRow[];
+  total: number;
+  next_cursor: string | null;
+  counts: { auctions: number; hook: number; inferred: number; wins: number };
+  query: QueryEcho;
+}
+
+export interface Bid {
+  cpm: number | null;
+  currency: string | null;
+  size: string | null;
+  media: string | null;
+  unit?: string | null;
+  seat?: string | null;
+  t_ms?: number | null;
+  ttr_ms?: number | null;
+  ad_id?: string | null;
+  adomain: string[];
+  buyers?: string[];
+  dsp: string | null;
+  deal_id: string | null;
+  creative_id: string | null;
+  late?: boolean;
+  bidder?: string | null;
+  source: Source;
+}
+
+/** A network row placed on the auction's time axis; `row` opens it in the drawer. */
+export interface ReqRef {
+  row: number;
+  host: string | null;
+  method: string | null;
+  status: number | null;
+  failed: boolean;
+  start_ms: number | null;
+  end_ms: number | null;
+  ms: number | null;
+  source: Source;
+  network_bids?: Bid[];
+  network_no_bid?: boolean;
+}
+
+export interface Bidder {
+  code: string;
+  vendor: string | null;
+  source: "client" | "s2s";
+  units: string[];
+  start_ms: number | null;
+  end_ms: number | null;
+  ms: number | null;
+  outcome: Outcome;
+  bids: Bid[];
+  top: Bid | null;
+  late_bid: Bid | null;
+  won: boolean;
+  no_bid_units: string[];
+  timeout_units: string[];
+  rejected: { reason: string | null; cpm: number | null; currency: string | null; unit: string | null }[];
+  requests: ReqRef[];
+  join: string | null;
+  pbs_seat: boolean;
+  source_of_values: Source;
+}
+
+export interface Seat {
+  seat: string;
+  vendor: string | null;
+  ms: number | null;
+  start_ms: number | null;
+  end_ms: number | null;
+  outcome: Outcome;
+  bids: Bid[];
+  hook_bid: Bid | null;
+  hook_bidder: string | null;
+  errors: string[];
+  source: Source;
+  /** How a hook bidder was placed on this call: by seat name, or by time when the
+   * response names no seats. Null for seats only the network shows. */
+  join?: "seat" | "time" | null;
+}
+
+export interface PbsCall extends ReqRef {
+  seats: Seat[];
+  seats_called: number;
+  seats_bid: number;
+  parsed: boolean;
+}
+
+export interface GamRef extends ReqRef {
+  join: "hb_adid" | "unit+time" | "inferred";
+  ad_unit: string | null;
+  hb: Record<string, string>;
+  refresh_count: string | null;
+}
+
+export interface AdUnit {
+  code: string | null;
+  media_types: string[];
+  sizes: string[];
+  gpt_path: string | null;
+  targeting: Record<string, string> | null;
+  slot_requested_ms: number | null;
+  gam: GamRef | null;
+  render: {
+    t_ms: number | null;
+    empty: boolean;
+    size: string | null;
+    advertiser_id: number | null;
+    line_item_id: number | null;
+    creative_id: number | null;
+    backfill: boolean;
+    source: Source;
+  } | null;
+  viewable: { t_ms: number | null; source: Source } | null;
+  winner: Bid | null;
+  prebid_render: { t_ms: number | null; ok: boolean; reason: string | null; source: Source } | null;
+  refresh_index: number | null;
+}
+
+export interface Note {
+  level: "crit" | "warn" | "info";
+  text: string;
+}
+
+export interface Auction {
+  id: string;
+  n: number;
+  confidence: Confidence;
+  run_id: number;
+  target: string;
+  trigger?: string;
+  time: number;
+  end_time: number | null;
+  ended: boolean;
+  duration_ms: number | null;
+  timeout_ms: number | null;
+  prebid: { instance: string | null; version: string | null } | null;
+  ad_units: AdUnit[];
+  bidders: Bidder[];
+  pbs: PbsCall[];
+  not_requested: string[];
+  summary: {
+    asked: number;
+    responded: number;
+    bid: number;
+    timed_out: number | null;
+    late: number | null;
+    rejected: number | null;
+    top_bid: Bid | null;
+    winners: Bid[];
+    targeted?: { bidder: string | null; hb_pb: string | null; source: Source }[];
+    gam: boolean;
+    rendered: boolean | null;
+    viewable: boolean | null;
+    result: AuctionResult;
+  };
+  notes: Note[];
+}
+
+export interface AuctionDetail {
+  session_id: number;
+  auction: Auction;
+  previous: { id: string; time: number } | null;
+}
+
+export const auctionKeys = {
+  list: (s: SessionRef, q: string, sort: string, run: number | null) => ["auctions", s, q, sort, run] as const,
+  detail: (s: SessionRef, id: string) => ["auction", s, id] as const,
+};
+
+export function useAuctions(session: SessionRef | null, q: string, sort: string, run: number | null) {
+  return useInfiniteQuery({
+    queryKey: auctionKeys.list(session ?? "latest", q, sort, run),
+    queryFn: ({ pageParam, signal }) =>
+      apiGet<AuctionPage>(`sessions/${session}/auctions`, { q, sort, run, cursor: pageParam, limit: 200 }, { signal }),
+    initialPageParam: null as string | null,
+    getNextPageParam: (last) => last.next_cursor,
+    enabled: session !== null,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useAuction(session: SessionRef | null, id: string | null) {
+  return useQuery({
+    queryKey: auctionKeys.detail(session ?? "latest", id ?? ""),
+    queryFn: ({ signal }) =>
+      apiGet<AuctionDetail>(`sessions/${session}/auctions/${encodeURIComponent(id ?? "")}`, undefined, { signal }),
+    enabled: session !== null && id !== null,
+  });
+}
