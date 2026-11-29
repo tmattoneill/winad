@@ -34,3 +34,9 @@ def read_packaged_text(*parts: str) -> str:
     for part in parts:
         node = node.joinpath(part)
     return node.read_text(encoding="utf-8")
+
+
+def ui_dist_dir() -> Path:
+    """The built front end (`ui/` builds into src/winad/ui_dist), shipped as package data.
+    May not exist in a source checkout until `cd ui && npm ci && npm run build`."""
+    return Path(str(resources.files("winad").joinpath("ui_dist")))

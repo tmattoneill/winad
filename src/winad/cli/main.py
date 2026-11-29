@@ -852,5 +852,76 @@ def _print_checks(checks: list) -> bool:
     return all(c.ok for c in checks)
 
 
+def _free_port(host: str, preferred: int) -> int:
+    """`preferred` if it can be bound, else the next free one (up to 20 on), else any."""
+    import socket
+
+    for port in [*range(preferred, preferred + 20), 0]:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            try:
+                sock.bind((host, port))
+            except OSError:
+                continue
+            return int(sock.getsockname()[1])
+    raise RuntimeError("no free port")
+
+
+@app.command()
+def ui(
+    session: Annotated[
+        int | None, typer.Option(help="Session to open (default: the latest)")
+    ] = None,
+    port: Annotated[int, typer.Option(help="Port (the next free one if taken)")] = 8765,
+    no_browser: Annotated[
+        bool, typer.Option("--no-browser", help="Print the URL, do not open a browser")
+    ] = False,
+    listen: Annotated[
+        bool,
+        typer.Option(
+            "--listen", help="Also listen on the LAN (for the Parallels host); token still needed"
+        ),
+    ] = False,
+    db: DbOption = None,
+) -> None:
+    """Open the WinAd UI: a local web server over the session store, in your browser."""
+    import threading
+    import webbrowser
+
+    import uvicorn
+
+    from winad.api.app import create_app
+    from winad.api.auth import new_token
+    from winad.paths import ui_dist_dir
+    from winad.storage.db import Store
+
+    db_path = _db_path(db)
+    if not db_path.exists():
+        typer.echo(f"No WinAd database at {db_path} yet. Run `winad capture` first.")
+        raise typer.Exit(code=1)
+    store = Store(db_path)  # like every command: brings an older store up to the current schema
+    session_id = store.resolve_session(session)
+    store.close()
+    dist = ui_dist_dir()
+    if not (dist / "index.html").is_file():
+        typer.echo(
+            f"The front end is not built ({dist} is missing). Build it once with:\n"
+            "  cd ui && npm ci && npm run build\n"
+            "The API still runs."
+        )
+    host = "0.0.0.0" if listen else "127.0.0.1"
+    port = _free_port(host, port)
+    token = new_token()
+    url = f"http://127.0.0.1:{port}/?token={token}#/s/{session_id or 'latest'}/brief"
+    typer.echo(f"WinAd UI: {url}")
+    if listen:
+        typer.echo(
+            f"Listening on all interfaces, port {port}: use this machine's IP with the same token."
+        )
+    typer.echo("Ctrl+C to stop.")
+    if not no_browser:
+        threading.Timer(1.0, webbrowser.open, args=(url,)).start()
+    uvicorn.run(create_app(db_path, token, ui_dist=dist), host=host, port=port, log_level="warning")
+
+
 if __name__ == "__main__":
     app()
