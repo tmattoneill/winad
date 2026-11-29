@@ -12,6 +12,7 @@ from typing import Any, Protocol
 
 from winad.capture.adevents import AdEventCollector, hook_source
 from winad.capture.bodies import BodyCollector
+from winad.capture.bus import BusTargets, LiveBus
 from winad.capture.console import ConsoleCollector
 from winad.capture.network import NetworkTracker
 from winad.capture.records import AdEventRecord, ConsoleRecord, RequestRecord
@@ -49,8 +50,11 @@ class Pipeline(TargetListener):
         on_close: Callable[[], None] | None = None,
         ad_pages: tuple[str, ...] = (),
         hooks: bool = True,
+        bus: LiveBus | None = None,
     ):
         self.writer = writer
+        # Live UI (U2): an observer only; publishing never blocks and is a no-op unsubscribed.
+        self.bus = bus
         # Called just before open requests are closed at run end. The capture session stops
         # the raw recording here, so the recording holds exactly what the pipeline saw.
         self.on_close = on_close
@@ -79,15 +83,34 @@ class Pipeline(TargetListener):
         self.tracker.frame_sinks.append(lambda f: self._submit("frame", f))
         self.console.sinks.append(self._on_console)
         self.ad_events.sinks.append(self._on_ad_event)
+        self._last_bus_tick = 0.0
+        if bus is not None:
+            # Registered after the tracker, so the request is already open and classified.
+            conn.on("Network.requestWillBeSent", self._on_request_start)
+            self.sessions.listen(BusTargets(bus))
         self.live = LiveOutput(out, self.sessions, verbose) if out is not None else None
         if self.live is not None:
             self.sessions.listen(self.live)
 
     async def start(self) -> None:
+        if self.bus is not None:
+            self.bus.run("begin", self.run_id)
         await self.sessions.start()
 
     def tick(self) -> None:
         self.tracker.tick()
+        if self.bus is not None and time.time() - self._last_bus_tick >= 0.9:
+            self._last_bus_tick = time.time()
+            self.bus.tick(
+                {
+                    "run_id": self.run_id,
+                    "records": self.records,
+                    "console": self.console_records,
+                    "ad_events": self.ad_event_records,
+                    "open_requests": self.tracker.open_count,
+                    "live_targets": len(self.sessions.live()),
+                }
+            )
 
     async def finish(self, reason: str, *, connected: bool) -> None:
         """Close out the run: wait briefly for body fetches, close open requests, write targets."""
@@ -99,6 +122,8 @@ class Pipeline(TargetListener):
         for state in self.sessions.live():
             self._submit("target", state)  # still attached when the run ended
         await self.sessions.close()
+        if self.bus is not None:
+            self.bus.run("end", self.run_id, reason)
 
     def _is_ad_context(self, record: RequestRecord, ad_pages: tuple[str, ...]) -> bool:
         # The target tree catches creative iframes; document_url and the URL itself catch
@@ -135,18 +160,33 @@ class Pipeline(TargetListener):
         self._submit("request", record)
         if self.live is not None:
             self.live.request(record)
+        if self.bus is not None:
+            self.bus.request_done(record, self.run_id)
 
     def _on_console(self, record: ConsoleRecord) -> None:
         self.console_records += 1
         self._submit("console", record)
         if self.live is not None:
             self.live.console(record)
+        if self.bus is not None:
+            self.bus.console(record, self.run_id)
 
     def _on_ad_event(self, record: AdEventRecord) -> None:
         self.ad_event_records += 1
         self._submit("ad_event", record)
         if self.live is not None:
             self.live.ad_event(record)
+        if self.bus is not None:
+            self.bus.ad_event(record, self.run_id)
+
+    def _on_request_start(self, p: dict[str, Any], session_id: str | None) -> None:
+        """Live bus only: a request just started (in flight until its record is emitted)."""
+        bus = self.bus
+        if bus is None or not bus.active:
+            return
+        entry = self.tracker._open.get(p.get("requestId", ""))
+        record = entry.current if entry is not None and entry.hops else None
+        bus.request_started(record, self.run_id)
 
     def _submit(self, kind: str, record: Any) -> None:
         if self.writer is not None:

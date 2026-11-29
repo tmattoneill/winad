@@ -19,6 +19,7 @@ from pathlib import Path
 from typing import Any, Protocol
 
 from winad import launcher
+from winad.capture.bus import LiveBus
 from winad.capture.pipeline import Output, Pipeline
 from winad.cdp.connection import CdpError, Recorder
 from winad.core.classifier import Classifier
@@ -137,8 +138,12 @@ class CaptureSession:
         tick_every: float = 1.0,
         max_relaunches: int = 5,
         clock: Callable[[], float] = time.monotonic,
+        bus: LiveBus | None = None,
     ):
         self.profile = profile
+        # Live UI event bus (U2), passed to each run's pipeline; None outside `winad ui`.
+        self.bus = bus
+        self.session_id: int | None = None  # set once the session row exists
         self.app = app
         self.db_path = db_path
         self.connect = connect
@@ -163,6 +168,9 @@ class CaptureSession:
         writer = StoreWriter(self.db_path)
         await writer.start()
         session_id = await writer.call("begin_session", self.profile.name, self.label)
+        self.session_id = session_id
+        if self.bus is not None:
+            self.bus.session(session_id)
         result = SessionResult(session_id, STOPPED)
         deadline = self._clock() + self.duration if self.duration > 0 else None
         relaunches: deque[float] = deque()
@@ -253,6 +261,7 @@ class CaptureSession:
             verbose=self.verbose,
             on_close=recorder.close if recorder is not None else None,
             ad_pages=self.profile.ad_pages,
+            bus=self.bus,
         )
         reason = STOPPED
         try:
