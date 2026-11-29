@@ -65,7 +65,7 @@ lists them. Tests: `tests/test_api_<area>.py` and `ui/src/**/*.test.ts(x)`.
 | U1 Findings + Brief | not started |
 | U2 Live | not started |
 | U3 Console + Creatives | not started |
-| U4 Auctions | not started |
+| U4 Auctions | **done** (29 Nov 2026): `analysis/auctions.py` stitches hooks + PBS seats + GAM (hb_adid, else unit + time) at request time, cached per session; inferred fallback from `find_auctions` (moved there from `tools/dashboard_export.py`) |
 | Integration, build, Ctrl+C opens the UI | not started |
 
 ## U0 as built
