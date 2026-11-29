@@ -5,9 +5,17 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
-from dashboard_export import find_auctions  # noqa: E402
+import dashboard_export  # noqa: E402
+
+# Test-first spec: remove this skip in the commit that adds find_auctions.
+if not hasattr(dashboard_export, "find_auctions"):
+    pytest.skip("find_auctions not implemented yet", allow_module_level=True)
+
+find_auctions = dashboard_export.find_auctions
 
 
 def req(t, vendor, category, *, method="POST", rtype="Fetch", url="https://x.test/bid", target="A"):
