@@ -82,6 +82,21 @@ def list_sessions(request: Request) -> JSONResponse:
     return JSONResponse({"items": items})
 
 
+def _ad_id(payload: Any) -> str | None:
+    """The Prebid adId of a hook event. Payloads are {"data": {...}} from the hooks
+    (adhooks.js); adRenderSucceeded carries it as data.adId or data.bid.adId."""
+    if not isinstance(payload, dict):
+        return None
+    data = payload.get("data", payload)
+    if not isinstance(data, dict):
+        return None
+    ad_id = data.get("adId")
+    bid = data.get("bid")
+    if not ad_id and isinstance(bid, dict):
+        ad_id = bid.get("adId")
+    return str(ad_id) if ad_id else None
+
+
 def _observed_value(db: sqlite3.Connection, session_id: int) -> dict[str, Any]:
     wins: list[dict[str, Any]] = []
     rendered_ids: set[str] = set()
@@ -96,7 +111,7 @@ def _observed_value(db: sqlite3.Connection, session_id: int) -> dict[str, Any]:
             payload = json.loads(e["payload"]) if e["payload"] else {}
         except ValueError:
             payload = {}
-        ad_id = payload.get("adId") if isinstance(payload, dict) else None
+        ad_id = _ad_id(payload)
         if e["type"] == "adRenderSucceeded":
             if ad_id:
                 rendered_ids.add(str(ad_id))

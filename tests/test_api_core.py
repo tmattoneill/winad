@@ -374,3 +374,44 @@ def test_placeholder_route_modules_are_mounted() -> None:
     assert names == [
         "sessions", "requests", "findings", "live", "capture", "console", "creatives", "auctions",
     ]  # fmt: skip
+
+
+def test_observed_value_counts_rendered_wins_only(tmp_path: Path, dist: Path) -> None:
+    import json
+
+    db = tmp_path / "winad.db"
+    store = Store(db)
+    sid = store.begin_session("test", None)
+    run = store.begin_run(sid)
+
+    def event(type_: str, data: dict, cpm: float | None = None, cur: str | None = None) -> None:
+        store.db.execute(
+            "INSERT INTO ad_events (run_id, library, type, auction_id, cpm, currency, payload,"
+            " wall_time) VALUES (?, 'prebid', ?, 'a1', ?, ?, ?, 1.0)",
+            (run, type_, cpm, cur, json.dumps({"instance": "pbjs", "data": data})),
+        )
+
+    event("auctionInit", {"auctionId": "a1"})
+    event("bidResponse", {"adId": "x"}, 2.0, "USD")
+    event("bidWon", {"adId": "x"}, 2.0, "USD")  # rendered (id on data.bid)
+    event("adRenderSucceeded", {"adId": None, "bid": {"adId": "x"}})
+    event("bidWon", {"adId": "y"}, 4.0, "USD")  # rendered (id on data)
+    event("adRenderSucceeded", {"adId": "y"})
+    event("bidWon", {"adId": "z"}, 9.0, "USD")  # never rendered: not counted
+    event("bidWon", {"adId": "e"}, 1.0, "EUR")  # other currency, kept apart
+    event("adRenderSucceeded", {"adId": "e"})
+    store.end_session(sid, "test", ended_at=store.db.execute(
+        "SELECT started_at FROM sessions WHERE id = ?", (sid,)).fetchone()[0] + 1800)  # fmt: skip
+    store.close()
+
+    s = (
+        TestClient(create_app(db, TOKEN, ui_dist=dist))
+        .get(f"/api/sessions/{sid}/summary", headers=H)
+        .json()
+    )
+    assert (s["auctions"], s["bids"], s["wins"], s["rendered"]) == (1, 1, 4, 3)
+    ov = s["observed_value"]
+    assert ov["rendered_wins"] == 3
+    usd, eur = ov["values"]
+    assert usd == {"currency": "USD", "value": 0.006, "wins": 2, "ecpm": 3.0, "per_hour": 0.012}
+    assert eur["currency"] == "EUR" and eur["value"] == 0.001
