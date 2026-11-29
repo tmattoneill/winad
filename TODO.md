@@ -31,9 +31,13 @@ into their `project/phase-*.md` doc.
 - [ ] Ask Aditude why Nexx360 (610 bid requests in the soak), Criteo and Bidswitch get bid requests but aren't in medal.tv/ads.txt; find the seller domains for Cootlogix and Yellowblue
 - [ ] Bidder codes for Prebid bidders `winad check` shows as raw codes (live test, session 3, 29 Nov): add `rise` (Rise, `risecodes.com`), `teal` (Teal, `teal.works`), `league-m` (LeagueM, `league-m.de`), plus `verve` and `dexerto` once their companies are confirmed. Rise, Teal and LeagueM are ads.txt work-list sellers that bid through Prebid with no WinAd rule
 - [ ] Fold `_s2s` server variants into their vendor in the shared bidder-code lookup (`Classifier.vendor_for_code`): `ix_s2s`, `rubicon_s2s`, `msft_s2s`, `unruly_s2s`, `rise_s2s` show as separate bidders in `winad check`; keep the client/server path visible, as the enrichment mapping layer does
-- E4 (Sincera), E5 (Aditude) and E6 (surfacing) wait until E1-E3 are reviewed
+- [x] E1-E3 reviewed, tested live and merged to `main` (29 Nov)
+- E4 (Sincera), E5 (Aditude) and E6 (surfacing) are not started
 
 ## Next
+
+- [ ] **Bug: bidder rates over 100% in `winad check`** (live sessions 4 and 5, 29 Nov): "CPMStar timed out on 8 of 6 bid requests (133.3%)", and "no bid" above "asked" (OpenX 40 of 16). `analysis/checks.py` divides Prebid hook counts (one per ad unit per bidder) by network request counts (one per HTTP call). Count numerator and denominator from the same source, or show both, before the UI displays these rates
+- [ ] Find out why sessions 4 and 5 ran slow: WinAd's attach pause median went from 282 ms (session 3) to 2.8 s and 1.6 s (p95 up to 6.4 s, max 10.8 s), bid request p95 from 0.9 s to 2-2.8 s, and Prebid timeouts from 0 to 245 and 37, while medal.tv API calls stayed at about 100-140 ms (so not the network). Add CPU (WinAd and Medal) to the capture health line, then rerun to tell VM CPU pressure from WinAd's own attach setup
 
 - [ ] Run `tools/dashboard_export.py` on the soak sessions and load them into the WinAd Run Review dashboard (it shows the 45 s fixture for now)
 - [ ] Watch for a Medal auto-update during a capture and confirm the relaunch (only crash and tray quit seen so far)
