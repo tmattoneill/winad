@@ -196,3 +196,55 @@ def test_id_gap_flag_when_an_id_is_common_but_one_bidder_lacks_it() -> None:
     data = checks.SessionData(1, [], parsed, [], Classifier.load_default())
     [flag] = checks._id_gaps(data)
     assert flag["topic"] == "Kueez" and "ID5" in flag["message"]
+    assert flag["rule"] == "ids.missing" and flag["facts"]["missing"] == ["ID5"]
+
+
+def test_hook_rates_never_pass_100_percent() -> None:
+    """Live sessions 4 and 5: bidRequested fires once per bidder per auction (listing a bid
+    per ad unit and media type) while bidTimeout and noBid fire per bid, so counting events
+    gave "timed out on 8 of 6 bid requests (133.3%)" and more no-bids than requests."""
+    from winad.core.classifier import Classifier
+
+    def event(type_: str, auction: str, data: dict) -> dict:
+        return {"library": "prebid", "type": type_, "auction_id": auction, "bidder": "cpmstar",
+                "ad_unit": data.get("adUnitCode"), "library_version": "9.19.0",
+                "payload": {"data": data}}  # fmt: skip
+
+    events = []
+    for a in range(2):  # 2 auctions x 4 bids (2 units x banner/video) = 8 bids requested
+        bids = [{"bidId": f"{a}-{i}", "adUnitCode": f"ad-{i % 2}"} for i in range(4)]
+        events.append(event("bidRequested", f"A{a}", {"bids": bids}))
+        for b in bids:  # every bid times out, and Prebid also fires noBid for each
+            events.append(event("bidTimeout", f"A{a}", b))
+            events.append(event("noBid", f"A{a}", b))
+    data = checks.SessionData(1, [], {}, events, Classifier.load_default())
+    [row] = checks.overview(data)["vendors"]
+    assert row["hook_bidder_requests"] == 2
+    assert (row["hook_requested"], row["hook_timeouts"], row["hook_no_bids"]) == (8, 8, 0)
+    timeouts = [f for f in checks.overview(data)["flags"] if f["rule"] == "bidder.timeouts"]
+    assert timeouts[0]["message"] == "timed out on 8 of 8 bids requested (100.0%, Prebid hooks)"
+    # an outcome whose bidRequested was missed (late attach) still cannot pass 100%
+    events.append(event("bidTimeout", "A9", {"bidId": "lost", "adUnitCode": "ad-0"}))
+    data = checks.SessionData(1, [], {}, events, Classifier.load_default())
+    [row] = checks.overview(data)["vendors"]
+    assert row["hook_timeouts"] <= row["hook_requested"] == 9
+
+
+def test_failure_kinds() -> None:
+    def r(**kw: Any) -> dict:
+        return {"canceled": False, "outcome": "finished", "status": 200, "error_text": None,
+                "cors_error": None, **kw}  # fmt: skip
+
+    assert checks.failure_kind(r()) is None
+    assert checks.failure_kind(r(status=404)) == "http"
+    assert (
+        checks.failure_kind(r(outcome="failed", error_text="net::ERR_BLOCKED_BY_ORB")) == "blocked"
+    )
+    assert checks.failure_kind(r(outcome="failed", status=None, cors_error={"x": 1})) == "blocked"
+    assert (
+        checks.failure_kind(
+            r(outcome="failed", status=None, error_text="net::ERR_NAME_NOT_RESOLVED")
+        )
+        == "network"
+    )
+    assert checks.failure_kind(r(outcome="failed", canceled=True)) is None
