@@ -48,6 +48,7 @@ Unix/macOS experience; Windows is the new part.
 | `project/decisions.md` | Decisions log, newest first |
 | `project/phase-0-probe.md` | Phase 0 results: what the first Medal probe showed |
 | `project/phase-1-capture-core.md` | Phase 1 spec: design, modules, schema, tests, done criteria |
+| `project/enrichment.md` | Optional enrichment (Sincera, wrapper baselines): scope rules, name mapping, milestones |
 | `project/reference/aditude-insights-api.md` | Aditude Insights API v2 reference (key in `.env.local`) |
 | `project/reference/sincera-api.md` | Sincera publisher API reference (key in `.env.local`) |
 | `TODO.md` | Current tasks and backlog |

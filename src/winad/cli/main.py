@@ -785,6 +785,64 @@ def verify(
         raise typer.Exit(code=1)
 
 
+enrich_app = typer.Typer(
+    help="Optional: fetch outside reference data to compare with sessions (never during capture)."
+)
+app.add_typer(enrich_app, name="enrich")
+
+
+@enrich_app.callback(invoke_without_command=True)
+def enrich(
+    ctx: typer.Context,
+    source: Annotated[
+        list[str] | None, typer.Option("--source", "-s", help="Only this source")
+    ] = None,
+    session: Annotated[
+        int | None, typer.Option(help="Session whose declared domains to use (default: latest)")
+    ] = None,
+    db: DbOption = None,
+) -> None:
+    """Fetch reference snapshots into enrichment.db: the publisher's ads.txt (for the domains
+    the session's bid requests declare) and any sources in enrichment.yaml."""
+    if ctx.invoked_subcommand is not None:
+        return
+    # The only import of winad.enrich outside that package, and lazy: no other command loads it.
+    from winad.enrich.cli import run_fetch
+
+    raise typer.Exit(
+        code=run_fetch(Console(), only=source, session=session, store_path=_db_path(db))
+    )
+
+
+@enrich_app.command("compare")
+def enrich_compare(
+    session: Annotated[int | None, typer.Option(help="Session id (default: the latest)")] = None,
+    db: DbOption = None,
+) -> None:
+    """Reference values beside what a session observed (ads.txt: sellers called but not
+    authorised, DIRECT sellers never seen, likely SSPs among unclassified hosts)."""
+    from winad.enrich.cli import run_compare
+
+    raise typer.Exit(code=run_compare(Console(), session=session, store_path=_db_path(db)))
+
+
+@enrich_app.command("map")
+def enrich_map(
+    source: Annotated[str, typer.Argument(help="Configured source name, e.g. aditude")],
+    stub: Annotated[
+        bool, typer.Option(help="Add unmapped values to the mapping file as empty entries")
+    ] = False,
+    session: Annotated[int | None, typer.Option(help="Session id (default: the latest)")] = None,
+    db: DbOption = None,
+) -> None:
+    """How a source's names resolve to WinAd vendors, with mapping coverage."""
+    from winad.enrich.cli import run_map
+
+    raise typer.Exit(
+        code=run_map(Console(), source, stub=stub, session=session, store_path=_db_path(db))
+    )
+
+
 def _print_checks(checks: list) -> bool:
     table = Table("check", "recording", "stored", "")
     for c in checks:

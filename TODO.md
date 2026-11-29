@@ -21,6 +21,16 @@ into their `project/phase-*.md` doc.
 - [x] Replay tests over redacted fixtures; all four Phase 0 recordings verify exactly
 - [x] 2-hour soak test on the VM; counts match the raw recording ([results](project/phase-1-capture-core.md))
 
+## Enrichment (optional) ([spec](project/enrichment.md), branch `enrichment/external-api`)
+
+- [x] E1 skeleton: `winad/enrich/` config, static registry, `enrichment.db`, reference format, `file` source, `winad enrich` (no-op without config); isolation tests
+- [x] E2 mapping layer and `winad enrich map <source>` (`--stub`), tested against a synthetic wrapper file
+- [x] E3 ads.txt source, `ads_txt` seller domains on vendor rules, the three ads.txt comparisons (`winad enrich compare`, `winad enrich map ads_txt`)
+- [ ] Review E1-E3 on `enrichment/external-api`, then merge
+- [ ] Vendor rules from the ads.txt work list, using observed hosts only: AMX also uses `amxrtb.com`; candidates seen in ad context: TrustedStack (`hb.trustedstack.com`), Infolinks, Rich Audience, ConnectAd, Yahoo (`hb.yahoo.net`), LoopMe. No host seen yet for Contxtful, Goldbach, Hivestack, Insticator, LeagueM, Motorik, PGAM, Rise, Teal, Videoheroes, Vistars, WP, Snack Media, OKO
+- [ ] Ask Aditude why Nexx360 (610 bid requests in the soak), Criteo and Bidswitch get bid requests but aren't in medal.tv/ads.txt; find the seller domains for Cootlogix and Yellowblue
+- E4 (Sincera), E5 (Aditude) and E6 (surfacing) wait until E1-E3 are reviewed
+
 ## Next
 
 - [ ] Run `tools/dashboard_export.py` on the soak sessions and load them into the WinAd Run Review dashboard (it shows the 45 s fixture for now)
@@ -36,6 +46,7 @@ into their `project/phase-*.md` doc.
 - [ ] Identify unknown hosts: `ad-score.com`, `omni-dex.io`, `clean.gg`, owner of `cootlogix.com`
 - [ ] Confirm Medal's outstream renderer, and whether Aditude's player is JW Player-based
 - [ ] Option to launch the app onto the logged-in desktop when WinAd runs over SSH
+- [ ] Flaky: `tests/test_capture_session.py::test_health_samples_recorded` fails about 1 run in 10 (timing)
 - [ ] Phase 2: HAR export, REST + SSE API, CLI, retention
 - [ ] Phase 3: parsers, hooks, auction and video stitching, ID propagation
 - [ ] Phase 4: proxy tap, de-duplication, load testing, `.exe` packaging

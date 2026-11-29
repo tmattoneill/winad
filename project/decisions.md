@@ -4,6 +4,10 @@ Newest first. One line each, with the reason. Link a project doc when there's mo
 
 | Date | Decision | Why |
 | --- | --- | --- |
+| 2026-11-29 | `cli/main.py` is the one module outside `winad/enrich/` that may import it, and only lazily inside the `enrich` command; a test enforces this | `winad enrich` must be registered somewhere; every other command must not load enrichment ([spec](enrichment.md)) |
+| 2026-11-29 | The publisher's ads.txt is a table-stakes reference: first enrichment source built, no key or config, fetched for the domains the app's own bid requests declare; vendor rules gain `ads_txt` seller domains | Public and present for every deployment; checks seller authorisation and surfaces vendors the classifier lacks ([spec](enrichment.md)) |
+| 2026-11-29 | Name mapping between a wrapper's values and WinAd vendors is a per-deployment file, applied at comparison time, with unmapped values flagged and coverage shown | Aditude reports Prebid codes and channel labels; WinAd uses company names; fixes must reach old sessions ([spec](enrichment.md)) |
+| 2026-11-29 | Enrichment is optional and deployment-owned: off without config, own data file, no Medal or Aditude values in the package; it only adds reference values beside something WinAd observed | WinAd's value is the on-machine view; wrapper and Sincera reporting already exist and are not rebuilt here ([spec](enrichment.md)) |
 | 2026-11-28 | Phase 2 re-cut around exploring a session: checks, hooks, parsers, creatives, HAR, HTML report; REST + SSE API and enrichment deferred | Sessions are minutes-long spot checks ("is this working?"); a live UI isn't needed yet ([spec](phase-2-explore.md)) |
 | 2026-11-28 | Read-only Prebid and GPT hooks in Phase 2, not Phase 3 | Exact per-bidder outcomes for client bidders; network parsing alone is best-effort for custom formats |
 | 2026-11-28 | Analysis runs over the store and is re-runnable; it re-applies current vendor rules to stored rows | Rules improve after a capture; old sessions stay explorable |

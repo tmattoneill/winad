@@ -36,3 +36,9 @@ updaters:
 # creatives load in iframes beneath it. Everything in that tree counts as ad context.
 ad_pages:
   - "medal.tv/ads/"
+
+# Fallback for `winad enrich`: domains whose ads.txt to fetch if a session's bid requests
+# declare no site or app domain. Medal's requests declare site.domain = medal.tv, so this
+# isn't needed today.
+# ads_txt_domains:
+#   - medal.tv

@@ -49,6 +49,9 @@ class Profile:
     # URL fragments of the app's ad pages. Requests from these targets and everything under
     # them (creative iframes, workers) are "ad context", even on unclassified hosts.
     ad_pages: tuple[str, ...] = ()
+    # Domains whose ads.txt `winad enrich` fetches when a session's bid requests declare none.
+    # Normally unnecessary: the domain comes from what the app's own bid requests say.
+    ads_txt_domains: tuple[str, ...] = ()
 
     @classmethod
     def from_dict(cls, raw: dict) -> Profile:
@@ -66,6 +69,7 @@ class Profile:
             launch_args=tuple(str(a) for a in (raw.get("launch_args") or ())),
             updaters=tuple(str(u) for u in (raw.get("updaters") or ())),
             ad_pages=tuple(str(a) for a in (raw.get("ad_pages") or ())),
+            ads_txt_domains=tuple(str(d).lower() for d in (raw.get("ads_txt_domains") or ())),
         )
 
 
