@@ -70,6 +70,12 @@ bidder_codes:
   outbrain: Outbrain
   eskimi: Eskimi
   omnidex: Omnidex
+  # Seen as Prebid bidders in live sessions (29 Nov 2026); all three are DIRECT sellers in
+  # medal.tv/ads.txt (risecodes.com, teal.works, league-m.de). No traffic rule yet: their
+  # requests go through Prebid Server or hosts not yet observed.
+  rise: Rise
+  teal: Teal
+  league-m: LeagueM
 
 # Buyers (DSPs) recognised by hosts that appear inside a bid: its adm markup, nurl, burl or
 # tracking URLs. Answers "which DSP bought this impression through that SSP".

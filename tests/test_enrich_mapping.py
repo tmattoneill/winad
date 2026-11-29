@@ -102,7 +102,9 @@ def test_resolution_order(
 def test_empty_mapping_still_uses_built_ins_and_names(classifier: Classifier) -> None:
     empty = load_mapping(None)
     assert empty.resolve_bidder("rubicon", classifier).how == BUILT_IN
-    assert empty.resolve_bidder("rubicon_s2s", classifier).how == UNMAPPED  # no suffixes known
+    s2s = empty.resolve_bidder("rubicon_s2s", classifier)  # "_s2s" is built in
+    assert (s2s.how, s2s.vendor, s2s.path) == (BUILT_IN, "Magnite", "server")
+    assert empty.resolve_bidder("mystery_s2s", classifier).how == UNMAPPED
     assert empty.resolve_bidder("cootlogix", classifier).how == NAME
 
 

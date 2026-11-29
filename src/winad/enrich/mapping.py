@@ -33,6 +33,9 @@ IGNORED, CHANNEL, FILE, BUILT_IN, NAME, UNMAPPED = (
 )  # fmt: skip
 
 
+BUILT_IN_SUFFIX = "_s2s"  # stripped (path "server") when the mapping file lists no suffix for it
+
+
 class MappingError(ValueError):
     pass
 
@@ -106,6 +109,10 @@ class Mapping:
             if key.endswith(suffix) and len(key) > len(suffix):
                 base, path = key[: -len(suffix)], suffix_path
                 break
+        else:
+            # Prebid Server's "_s2s" convention is built in, like the classifier's fold.
+            if key.endswith(BUILT_IN_SUFFIX) and len(key) > len(BUILT_IN_SUFFIX):
+                base, path = key[: -len(BUILT_IN_SUFFIX)], "server"
         for candidate in dict.fromkeys((key, base)):
             if self.bidders.get(candidate):
                 return Resolution(value, FILE, self.bidders[candidate], path)

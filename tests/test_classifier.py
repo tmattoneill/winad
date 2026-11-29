@@ -162,3 +162,14 @@ def test_buyers_found_by_host_inside_bid_markup(clf: Classifier) -> None:
     # A host that only contains the name is not a match.
     assert clf.buyers_in("https://notadsrvr.org.example/x adsrvr.orgx") == []
     assert clf.buyers_in(None) == []
+
+
+def test_s2s_codes_fold_into_their_vendor() -> None:
+    c = Classifier.load_default()
+    assert c.vendor_for_code("ix_s2s") == "Index Exchange"
+    assert c.vendor_for_code("RUBICON_S2S") == "Magnite"
+    assert c.vendor_for_code("rise_s2s") == "Rise"
+    assert c.vendor_for_code("teal") == "Teal"
+    assert c.vendor_for_code("league-m") == "LeagueM"
+    assert c.vendor_for_code("_s2s") is None
+    assert c.vendor_for_code("nothing_s2s") is None

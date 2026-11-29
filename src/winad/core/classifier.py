@@ -149,6 +149,11 @@ class Classifier:
         known = self.bidder_codes.get(code.lower())
         if known:
             return known
+        # Prebid Server variants of a client bidder ("ix_s2s", "rubicon_s2s") are the same
+        # vendor; callers that care about the path read it from the code or the source.
+        base = code.lower().removesuffix("_s2s")
+        if base != code.lower() and base:
+            return self.vendor_for_code(base)
         key = _norm(code)
         for vendor in self.vendors():
             name = _norm(vendor)
