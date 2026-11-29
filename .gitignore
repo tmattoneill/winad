@@ -29,9 +29,8 @@ Thumbs.db
 .devctx/
 
 # Front end (ui/): dependencies and caches. The build output in src/winad/ui_dist/ is
-# ignored until UI Phase I integration commits it (hashed names conflict between agents).
+# committed (it ships as package data); rebuild it with `cd ui && npm run build`.
 ui/node_modules/
 ui/dist/
 ui/coverage/
 ui/*.tsbuildinfo
-src/winad/ui_dist/
