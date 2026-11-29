@@ -233,9 +233,20 @@ def capture(
     keep_days: Annotated[
         int, typer.Option(help="First delete unlabelled sessions older than this (0: keep all)")
     ] = 14,
+    leave_app_running: Annotated[
+        bool,
+        typer.Option(
+            "--leave-app-running",
+            help="Don't quit the app when you stop with Ctrl+C or the duration ends",
+        ),
+    ] = False,
     debug: Annotated[bool, typer.Option(help="Debug logging to stderr")] = False,
 ) -> None:
-    """Capture the app's traffic, console and bodies into the database until stopped."""
+    """Capture the app's traffic, console and bodies into the database until stopped.
+
+    Press Ctrl+C to stop: the session is saved and analysed, and the app is closed (if WinAd
+    launched it). Closing the app's window doesn't stop a capture; Medal keeps running in the tray.
+    """
     from winad.capture.session import CaptureSession, LiveApp
     from winad.storage.db import Store
 
@@ -264,6 +275,7 @@ def capture(
         duration=duration,
         on_exit=on_exit,
         record_dir=data_dir() / "captures" if record else None,
+        close_app=not leave_app_running,
         out=out,
         verbose=verbose,
     )
@@ -273,7 +285,10 @@ def capture(
         out.text(f"\n{exc}", "bold red")
         raise typer.Exit(code=1) from None
     except KeyboardInterrupt:
-        raise typer.Exit(code=130) from None
+        # Ctrl+C: the session task saved the session before asyncio re-raised the interrupt.
+        if session.result is None:
+            raise typer.Exit(code=130) from None
+        result = session.result
     out.text("")
     out.text(f"=== Session {result.session_id} ended: {result.reason} ===", "bold")
     for run in result.runs:
