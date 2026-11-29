@@ -11,6 +11,7 @@ links here; it stays short and holds only north-star instructions.
 | [phase-1-capture-core.md](phase-1-capture-core.md) | Done | Phase 1 spec, soak results and findings |
 | [phase-2-explore.md](phase-2-explore.md) | Built; live acceptance pending | Phase 2: checks, hooks, parsers, creatives, HAR, report |
 | [ui-ux-spec.md](ui-ux-spec.md) | Proposed | UI/UX for the WinAd terminal: screens, findings-first Brief, UI Phase I (five screens) and II; mockups in [ui/canvases](ui/canvases/README.md) |
+| [ui-phase-1.md](ui-phase-1.md) | In progress | UI Phase I build plan: decisions, file ownership for parallel agents, U0 as built (API endpoints, adding routes and screens, dev mode) |
 | [enrichment.md](enrichment.md) | Proposed | Optional enrichment: scope rules, sources, reference format, name mapping, milestones |
 | [reference/aditude-insights-api.md](reference/aditude-insights-api.md) | Reference | Aditude Insights API v2: endpoints, params, metrics, dimensions (text of `aditude_api_docs.pdf`) |
 | [reference/sincera-api.md](reference/sincera-api.md) | Reference | Sincera publisher API: endpoint, auth, response fields, live findings |

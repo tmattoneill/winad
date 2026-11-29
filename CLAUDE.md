@@ -31,9 +31,11 @@ Unix/macOS experience; Windows is the new part.
 
 ## Conventions
 
-- Python 3.14 via `uv` (`requires-python >=3.12`), Python only until a front end exists.
+- Python 3.14 via `uv` (`requires-python >=3.12`); the UI front end is TypeScript in `ui/`
+  (Node only to build it, never at runtime).
 - Before every commit: `uv run pytest`, `uv run ruff check .`, `uv run ruff format .`,
-  `uv run pyright` all pass.
+  `uv run pyright` all pass; when `ui/` changed, also `npm run typecheck`, `npm run lint`,
+  `npm test` there.
 - Packaging-friendly (an `.exe` comes later): config and JS ship as package data, paths resolve
   through `winad.paths`, no dynamic imports.
 - Data lives in `%LOCALAPPDATA%\WinAd\` (override with `WINAD_HOME`).
@@ -48,6 +50,7 @@ Unix/macOS experience; Windows is the new part.
 | `project/decisions.md` | Decisions log, newest first |
 | `project/phase-0-probe.md` | Phase 0 results: what the first Medal probe showed |
 | `project/phase-1-capture-core.md` | Phase 1 spec: design, modules, schema, tests, done criteria |
+| `project/ui-phase-1.md` | UI Phase I build plan, file ownership, U0 as built (API, adding routes/screens) |
 | `project/ui-ux-spec.md` | UI/UX spec for the WinAd terminal; Phase I mockups in `project/ui/canvases/` |
 | `project/enrichment.md` | Optional enrichment (Sincera, wrapper baselines): scope rules, name mapping, milestones |
 | `project/reference/aditude-insights-api.md` | Aditude Insights API v2 reference (key in `.env.local`) |
@@ -59,8 +62,10 @@ Code map: `src/winad/cli/` (commands), `probe.py` (Phase 0), `cdp/` (DevTools cl
 session manager, replay, fixture redaction), `capture/` (network tracker, bodies, console,
 pipeline, capture session), `storage/` (SQLite store, codec), `launcher.py`
 (find/close/launch the app), `core/classifier.py` + `config/rules.yaml` (vendor rules),
-`config/profiles/` (app profiles), `tools/make_fixture.py` (redacted test fixtures), `tools/dashboard_export.py` (summary CSVs
-for the WinAd Run Review dashboard).
+`config/profiles/` (app profiles), `api/` (`winad ui` server: Starlette app, token auth,
+read-only store access, query language, `routes/`), `ui/` (React front end, builds to
+`src/winad/ui_dist/`), `tools/make_fixture.py` (redacted test fixtures),
+`tools/dashboard_export.py` (summary CSVs for the WinAd Run Review dashboard).
 
 The full build plan lives in the "WinAd: Electron Ad Monitor Build Plan" doc in Matt's
 claude.ai WinAd project; `project/plan.md` is the working summary.
