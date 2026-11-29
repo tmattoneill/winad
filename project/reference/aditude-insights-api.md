@@ -72,8 +72,32 @@ Example: `{"dimensions": ["BIDDER"], "metrics": ["IMPRESSIONS"], "range": "6h"}`
 `MEDIATYPE`, `OPERATING_SYSTEM`, `PUBLISHER`, `SOURCE`, `UTM_CAMPAIGN`, `UTM_MEDIUM`,
 `UTM_SOURCE`
 
+## Observed live (2026-11-29)
+
+From one metrics call (`dimensions: [BIDDER]`, metrics `REVENUE`, `IMPRESSIONS`, `CPM`,
+`range: Yesterday`, `interval: 1d`) made directly against the REST API, not the connector.
+
+- **Send a User-Agent.** Cloudflare in front of the API rejects Python's default
+  `Python-urllib/x.y` with `403` and body `error code: 1010`. Any plain client UA works
+  (`winad/0.1` did).
+- **Response shape:** `{"responses": [{"rows": [...]}, ...]}`, one entry per requested metric,
+  in request order, with no other keys. Each row holds the dimension(s), that one metric and
+  `_TIME`, e.g. `{"BIDDER": "ix", "REVENUE": 6776.23, "_TIME": 1795842000000}`. Joining
+  metrics means matching rows on dimensions + `_TIME` client-side.
+- **`_TIME`** is epoch ms at the start of the interval bucket, in the account timezone
+  (`1d` bucket = midnight America/New_York, i.e. 05:00 UTC in winter).
+- **Response headers:** `aditude-account-default-timezone`, `aditude-request-timezone-used`,
+  `aditude-request-session-id` (pass back as `sessionId` to page). `Cache-Control: public,
+  max-age=0, must-revalidate`. No rate-limit headers.
+- **`sortBy: "metric desc"` returned rows ascending.** Sort client-side; don't rely on it.
+- **Values are unrounded floats** (e.g. `0.00043757999999999997`); round for display only.
+- **`BIDDER` values are Prebid bidder codes**, not company names: `ix`, `rubicon`, `msft`,
+  `unruly`, `adf`, `amazon`/`aps`, `adx`, with server-side variants suffixed `_s2s`
+  (`ix_s2s`, `vidazoo_s2s`). Also seen: `direct`, `openbidding`, `prebid`, `other`,
+  `unmapped`. Comparing with WinAd needs a code-to-vendor map (WinAd's classifier uses company
+  names such as Index Exchange, Magnite, Microsoft (Xandr)).
+
 ## Not captured
 
-- Rate limits and cache behaviour (separate tabs).
-- Response body shape: "one table per metric with rows only" is all the page says outside the
-  collapsed example. Check a live response before writing a parser.
+- Rate limits and cache behaviour (separate tabs in the docs; no headers seen live).
+- The filters endpoint response shape (not yet called).
