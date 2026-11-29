@@ -13,6 +13,14 @@ build/
 tests/fixtures/*.jsonl
 tests/fixtures/*.zip
 
+# Secrets: API keys live in .env / .env.local, never committed.
+.env
+.env.*
+!.env.example
+
+# Vendor reference PDFs: large, kept locally; the Markdown transcriptions are committed.
+project/reference/*.pdf
+
 # Editors / OS
 .idea/
 .vscode/
