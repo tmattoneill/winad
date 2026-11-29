@@ -1,4 +1,4 @@
-"""The filter language compiler (api/query.py): parsing, errors and SQL semantics."""
+"""The filter language compiler (core/query.py): parsing, errors and SQL semantics."""
 
 from __future__ import annotations
 
@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from winad.api.query import compile_query, tokenize
+from winad.core.query import compile_query, tokenize
 from winad.storage.db import Store
 
 ROWS = [
@@ -167,3 +167,10 @@ def test_vendor_without_resolver_uses_contains(db: sqlite3.Connection) -> None:
     c = compile_query("vendor:trade")
     rows = db.execute(f"SELECT q.id FROM requests q WHERE {c.where}", c.params).fetchall()
     assert [r[0] for r in rows] == [5]
+
+
+def test_api_query_reexports_the_core_compiler() -> None:
+    from winad.api import query as legacy
+
+    assert legacy.compile_query is compile_query
+    assert legacy.tokenize is tokenize

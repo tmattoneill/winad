@@ -27,7 +27,7 @@ SSE events (`event:` name, `data:` JSON):
 Comments (`: keepalive`) are sent every 15 s. A reconnecting EventSource gets a fresh hello and
 snapshot, so nothing needs replaying.
 
-Filtering (`q`, the query language of `api/query.py`): stored requests are filtered in SQL
+Filtering (`q`, the query language of `core/query.py`): stored requests are filtered in SQL
 with `compile_query`, exactly as the request list. Bus events, hook events and console
 errors use `LiveFilter`, a Python predicate over the event fields for the same Phase I terms.
 Its limits: `cat:`, `host:`, `path:`, `method:`, `status:`, `type:` and `ms` only match
@@ -54,7 +54,6 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, StreamingResponse
 from starlette.routing import BaseRoute, Route
 
-from winad.api.query import _STATUS_CLASS, _TERM, Compiled, compile_query
 from winad.api.routes.capture import CaptureController, get_controller
 from winad.api.store import connect, loads, resolve_session
 from winad.capture.bus import (
@@ -66,6 +65,7 @@ from winad.capture.bus import (
     is_network_bid,
 )
 from winad.core.classifier import Classifier
+from winad.core.query import _STATUS_CLASS, _TERM, Compiled, compile_query
 
 TAIL_LIMIT = 200
 POLL_INTERVAL = 1.0

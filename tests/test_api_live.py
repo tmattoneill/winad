@@ -18,11 +18,11 @@ from starlette.testclient import TestClient
 
 from winad.analysis.run import analyse_session
 from winad.api.app import create_app
-from winad.api.query import compile_query
 from winad.api.routes.capture import CaptureController
 from winad.api.routes.live import LiveFilter, live_events
 from winad.capture.offline import replay_recording
 from winad.core.classifier import Classifier
+from winad.core.query import compile_query
 from winad.profiles import ExeSpec, Profile
 from winad.storage.db import Store
 
@@ -497,3 +497,30 @@ def test_stream_from_the_in_process_bus(tmp_path: Path) -> None:
         assert not ctl.bus.active  # the stream unsubscribed
 
     asyncio.run(main())
+
+
+def test_server_shutdown_stops_a_capture_started_from_the_ui(tmp_path: Path) -> None:
+    """Ctrl+C on `winad ui` (the lifespan's shutdown) saves the session and closes the app,
+    as Ctrl+C on `winad capture` does."""
+    db = tmp_path / "winad.db"
+    ctl, _, apps, analysed = _controller(db)
+    with TestClient(create_app(db, TOKEN, live=ctl)) as client:
+        r = client.post("/api/capture/start", headers=H, json={"profile": "medal", "label": "ui"})
+        assert r.status_code == 200 and r.json()["state"] == "running"
+        sid = r.json()["session_id"]
+    # leaving the client shuts the app down without a stop request
+    assert ctl.state == "ended" and ctl.result is not None
+    assert ctl.result.reason == "stopped by user"
+    assert apps[0].closes == 1 and analysed == [sid]
+    store = Store(db)
+    [s] = store.sessions()
+    assert s["end_reason"] == "stopped by user" and s["ended_at"]
+    store.close()
+
+
+def test_server_shutdown_without_a_capture_is_a_no_op(tmp_path: Path) -> None:
+    db = tmp_path / "winad.db"
+    ctl, _, apps, _ = _controller(db)
+    with TestClient(create_app(db, TOKEN, live=ctl)) as client:
+        assert client.get("/api/capture/status", headers=H).json()["state"] == "idle"
+    assert ctl.state == "idle" and apps == []

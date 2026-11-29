@@ -7,11 +7,17 @@ ROUTE_MODULES below. Handlers read `request.app.state`:
     db_path     Path of the session store (open it with `api.store.connect`)
     classifier  winad Classifier (vendor rules), loaded once per launch
     live        the live capture hook (U2), or None
+
+On shutdown (Ctrl+C on `winad ui`) the lifespan stops a capture started from the UI the same
+way Ctrl+C stops `winad capture`: the session is saved, the app WinAd launched is closed, and
+analysis runs before the process exits.
 """
 
 from __future__ import annotations
 
 import logging
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Any
 
@@ -90,6 +96,21 @@ def _static(ui_dist: Path | None):
     return endpoint
 
 
+@asynccontextmanager
+async def _lifespan(app: Starlette) -> AsyncIterator[None]:
+    yield
+    live = getattr(app.state, "live", None)
+    shutdown = getattr(live, "shutdown", None)
+    if shutdown is None:
+        return
+    if getattr(live, "running", False):
+        log.warning("Stopping the capture: saving the session and closing the app ...")
+    try:
+        await shutdown()
+    except Exception:
+        log.exception("Stopping the capture on shutdown failed")
+
+
 def create_app(
     db_path: Path,
     token: str,
@@ -109,6 +130,7 @@ def create_app(
     ]
     app = Starlette(
         routes=routes,
+        lifespan=_lifespan,
         middleware=[Middleware(auth.TokenMiddleware, token=token)],
         exception_handlers={
             ApiError: _api_error,

@@ -255,7 +255,8 @@ def test_rules_and_ranking(synthetic) -> None:
     assert t.title == "OpenX times out on 50% of bids requested"
     assert t.impact["auctions_share"] == 1.0  # timeouts in both auctions
     [late] = rules["bid.late"]
-    assert late.subject == "Index Exchange"
+    assert late.subject == "Index Exchange" and late.auction == "A1"
+    assert late.as_dict()["auction"] == "A1"
     assert "$2.50 CPM, 500 ms late, higher than the bid that won" in late.detail
     assert late.impact["value_at_risk"] == [
         {"currency": "USD", "value": 0.0025, "upper_bound": True}

@@ -1,7 +1,7 @@
 """Requests: the filtered list, one request in full (the drawer), and stored blobs.
 
 GET /api/sessions/{id}/requests?q=&sort=&cursor=&limit=&run=
-    Compact rows for a table. `q` is the filter language (api/query.py); unknown terms come
+    Compact rows for a table. `q` is the filter language (core/query.py); unknown terms come
     back in `query.errors`. `sort` is a column key (time, ms, status, size, vendor, host,
     method, type, id), "-" prefix for descending; default "time".
 GET /api/requests/{row}
@@ -21,7 +21,6 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse, Response
 from starlette.routing import BaseRoute, Route
 
-from winad.api.query import PATH_SQL, compile_query
 from winad.api.store import (
     BadRequest,
     NotFound,
@@ -32,6 +31,7 @@ from winad.api.store import (
     page_params,
     resolve_session,
 )
+from winad.core.query import PATH_SQL, compile_query
 from winad.storage.codec import decompress
 
 SORTS = {

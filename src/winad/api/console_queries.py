@@ -49,9 +49,9 @@ from dataclasses import dataclass, field
 from typing import Any
 from urllib.parse import urlsplit
 
-from winad.api.query import QueryError, tokenize
 from winad.api.store import loads
 from winad.core.classifier import Classifier
+from winad.core.query import QueryError, tokenize
 
 BUCKETS = ("error", "warning", "info", "verbose")
 _ERROR = {"error", "assert"}

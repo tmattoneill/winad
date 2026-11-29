@@ -2,7 +2,7 @@
 
 A finding is a record, not free text: `rule` (stable id), `severity`, `subject`, `title` and
 `detail` in plain words with the numbers, `evidence` (counts plus a saved query in the filter
-language of api/query.py, run here so the count behind "Open evidence" is the real one),
+language of core/query.py, run here so the count behind "Open evidence" is the real one),
 `impact`, `confidence` (hook, network, inferred) and `next_action`.
 
 Sources:
@@ -33,8 +33,8 @@ from urllib.parse import urlsplit
 from winad.analysis import checks
 from winad.analysis.checks import SessionData
 from winad.analysis.ids import provider
-from winad.api.query import compile_query
 from winad.core.classifier import Classifier
+from winad.core.query import compile_query
 
 SEVERITIES = ("critical", "warn", "info", "insight")
 _SEV_RANK = {s: i for i, s in enumerate(SEVERITIES)}
@@ -64,6 +64,8 @@ class Finding:
     next_action: str
     flags: list[str] = field(default_factory=list)
     items: list[dict[str, Any]] = field(default_factory=list)
+    # The auction the finding points at (Prebid auction id), for a link to the Auctions screen.
+    auction: str | None = None
 
     @property
     def id(self) -> str:
@@ -83,6 +85,7 @@ class Finding:
             "next_action": self.next_action,
             "flags": self.flags,
             "items": self.items,
+            "auction": self.auction,
         }
 
     def rank_key(self) -> tuple[float, float, float]:
@@ -757,6 +760,7 @@ def _late_bids(ctx: Context) -> list[Finding]:
             "Compare the bidder's response time with the Prebid timeout; raise the timeout or "
             "move the bidder to Prebid Server.",
             items=late[:20],
+            auction=b0["auction_id"] or None,
         )
     ]  # fmt: skip
 

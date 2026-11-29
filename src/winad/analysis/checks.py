@@ -63,7 +63,7 @@ def _failed(r: dict[str, Any]) -> bool:
     body, which is what matters for a bid response or an ID envelope (LiveRamp's CORS-blocked
     envelope call is exactly this case). Findings split failures by kind (`failure_kind`) so
     a pixel the server received but the page could not read is not mistaken for an outage.
-    Same rule as `is:failed` in api/query.py and the summary's failed count."""
+    Same rule as `is:failed` in core/query.py and the summary's failed count."""
     if r.get("canceled"):
         return False
     return r["outcome"] == "failed" or (r["status"] or 0) >= 400

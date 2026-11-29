@@ -46,9 +46,9 @@ from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Route
 
 from winad.analysis.auctions import list_row, stitch_session
-from winad.api.query import QueryError, tokenize
 from winad.api.store import BadRequest, NotFound, connect, page, page_params, resolve_session
 from winad.core.classifier import Classifier
+from winad.core.query import QueryError, tokenize
 
 FIELDS = ("bidder", "vendor", "unit", "is", "cpm")
 IS_VALUES = ("won", "timeout", "late", "rendered", "viewable", "gam", "inferred", "hook")
