@@ -15,9 +15,16 @@ these files are a snapshot for review and history, kept beside the spec.
 | `canvas.json` | Board layout and the design system the canvas uses |
 | `ds/medal/` | Medal design system tokens (colors, type, spacing) |
 
+Rendered versions, for viewing without the canvas:
+
+- `png/`: one image per screen (`1 Brief.png`, `2 Live (bidders mode).png`,
+  `3 Auctions (waterfall).png`, `0 Console.png`, `9 Creatives.png`).
+- `html mocks/WinAd Terminal Brief and Live.html`: a self-contained export of the whole
+  canvas; open it in a browser.
+
 All numbers, sessions and findings in them are **sample data**.
 
-They are design-canvas components, not standalone pages: each one loads `support.js` (the
+The `.dc.html` files are design-canvas components, not standalone pages: each loads `support.js` (the
 canvas runtime) and fills `{{...}}` placeholders from the script at the bottom of the file, so
 opening one directly in a browser shows the unfilled template. Open the canvas link to see them
 rendered. The Inter font files the tokens reference (`ds/medal/fonts/`) are not copied.

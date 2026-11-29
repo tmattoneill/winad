@@ -445,10 +445,10 @@ Every list endpoint takes the same `q`, returns cursors, and filters and sorts i
 ## 10. Build order
 
 Scope decision (29 Nov 2026): **UI Phase I is five screens: Brief, Live, Auctions (waterfall),
-Console and Creatives.** Everything else is UI Phase II. Mockups of the five are on the
-"WinAd Terminal: Brief and Live" design canvas in Matt's claude.ai account
-(<https://claude.ai/artifact/MifJypzhnX1AEYx2XDNsN4>); a snapshot is in
-[`ui/canvases/`](ui/canvases/README.md).
+Console and Creatives.** Everything else is UI Phase II. Mockups of the five (sample data) are
+on the "WinAd Terminal: Brief and Live" design canvas in Matt's claude.ai account
+(<https://claude.ai/artifact/MifJypzhnX1AEYx2XDNsN4>, private until shared). A snapshot, PNGs
+and a standalone HTML export are in [`ui/canvases/`](ui/canvases/README.md).
 
 ### UI Phase I
 
