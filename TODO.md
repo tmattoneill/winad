@@ -21,17 +21,16 @@ into their `project/phase-*.md` doc.
 - [x] Replay tests over redacted fixtures; all four Phase 0 recordings verify exactly
 - [x] 2-hour soak test on the VM; counts match the raw recording ([results](project/phase-1-capture-core.md))
 
-## Enrichment (optional) ([spec](project/enrichment.md), branch `enrichment/external-api`)
+## Enrichment (optional) ([spec](project/enrichment.md))
 
 - [x] E1 skeleton: `winad/enrich/` config, static registry, `enrichment.db`, reference format, `file` source, `winad enrich` (no-op without config); isolation tests
 - [x] E2 mapping layer and `winad enrich map <source>` (`--stub`), tested against a synthetic wrapper file
 - [x] E3 ads.txt source, `ads_txt` seller domains on vendor rules, the three ads.txt comparisons (`winad enrich compare`, `winad enrich map ads_txt`)
-- [ ] Review E1-E3 on `enrichment/external-api`, then merge
+- [x] E1-E3 reviewed, tested live and merged to `main` (29 Nov)
 - [ ] Vendor rules from the ads.txt work list, using observed hosts only: AMX also uses `amxrtb.com`; candidates seen in ad context: TrustedStack (`hb.trustedstack.com`), Infolinks, Rich Audience, ConnectAd, Yahoo (`hb.yahoo.net`), LoopMe. No host seen yet for Contxtful, Goldbach, Hivestack, Insticator, LeagueM, Motorik, PGAM, Rise, Teal, Videoheroes, Vistars, WP, Snack Media, OKO
 - [ ] Ask Aditude why Nexx360 (610 bid requests in the soak), Criteo and Bidswitch get bid requests but aren't in medal.tv/ads.txt; find the seller domains for Cootlogix and Yellowblue
 - [ ] Bidder codes for Prebid bidders `winad check` shows as raw codes (live test, session 3, 29 Nov): add `rise` (Rise, `risecodes.com`), `teal` (Teal, `teal.works`), `league-m` (LeagueM, `league-m.de`), plus `verve` and `dexerto` once their companies are confirmed. Rise, Teal and LeagueM are ads.txt work-list sellers that bid through Prebid with no WinAd rule
 - [ ] Fold `_s2s` server variants into their vendor in the shared bidder-code lookup (`Classifier.vendor_for_code`): `ix_s2s`, `rubicon_s2s`, `msft_s2s`, `unruly_s2s`, `rise_s2s` show as separate bidders in `winad check`; keep the client/server path visible, as the enrichment mapping layer does
-- [x] E1-E3 reviewed, tested live and merged to `main` (29 Nov)
 - E4 (Sincera), E5 (Aditude) and E6 (surfacing) are not started
 
 ## Next

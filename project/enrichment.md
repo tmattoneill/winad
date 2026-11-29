@@ -1,7 +1,6 @@
 # Enrichment (optional): outside context for what WinAd observed
 
-Status: **In progress** (29 Nov 2026). Branch: `enrichment/external-api`. E1, E2 and E3 built;
-E4 to E6 not started (waiting for review).
+Status: **E1-E3 built and merged to `main`** (29 Nov 2026); E4 to E6 not started.
 
 ## Why, and where it stops
 
