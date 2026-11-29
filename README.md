@@ -43,7 +43,9 @@ uv run winad report                                            # the same as an 
 ```
 
 You don't need to close Medal first: WinAd closes it (tray icon included) and relaunches it
-with the debug port. When the capture ends, Medal keeps running.
+with the debug port. **Press Ctrl+C in the WinAd window to stop**: the session is saved and
+analysed, and Medal is closed. Clicking X in Medal doesn't stop anything; Medal keeps running
+in the tray.
 
 ## What can I ask it?
 
@@ -172,8 +174,9 @@ outside the team.
 ## Capturing
 
 ```powershell
-uv run winad capture medal --label "bidder-test"   # until Ctrl+C
-uv run winad capture medal --duration 600          # 10 minutes
+uv run winad capture medal --label "bidder-test"   # until Ctrl+C, then Medal is closed
+uv run winad capture medal --duration 600          # 10 minutes, then Medal is closed
+uv run winad capture medal --leave-app-running     # keep Medal open when the capture ends
 uv run winad capture medal --record                # also keep raw DevTools messages (for `winad verify`)
 uv run winad capture medal --on-exit stop          # end the session if Medal exits
 uv run winad capture medal -v                      # print every request, not just ad traffic

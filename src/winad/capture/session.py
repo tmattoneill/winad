@@ -37,6 +37,7 @@ class AppControl(Protocol):
 
     async def start(self, first: bool) -> dict[str, Any]: ...
     async def after_exit(self) -> None: ...
+    async def close(self) -> None: ...
     def app_version(self) -> str | None: ...
     @property
     def can_relaunch(self) -> bool: ...
@@ -87,6 +88,15 @@ class LiveApp:
             await launcher.wait_for_exit(self.profile.updaters, timeout=180.0)
         await asyncio.sleep(2.0)  # let an auto-restarted copy appear so start() closes it
 
+    async def close(self) -> None:
+        """Quit the app at the end of the session, if WinAd launched it. An app WinAd only
+        attached to (--no-launch) is left alone."""
+        if not self.launch_app:
+            return
+        if await asyncio.to_thread(launcher.find_processes, self.profile.close_first):
+            self._say(f"Closing {self.profile.display_name} ...")
+            await asyncio.to_thread(launcher.close_processes, self.profile.close_first)
+
     def app_version(self) -> str | None:
         return launcher.app_version(self.exe) if self.exe else None
 
@@ -119,6 +129,7 @@ class CaptureSession:
         duration: float = 0.0,
         on_exit: str = "relaunch",
         record_dir: Path | None = None,
+        close_app: bool = False,
         out: Output | None = None,
         verbose: bool = False,
         heartbeat_every: float = 30.0,
@@ -136,6 +147,10 @@ class CaptureSession:
         self.duration = duration
         self.on_exit = on_exit
         self.record_dir = record_dir
+        # Quit the app when the user stops the session (Ctrl+C) or the duration is reached.
+        self.close_app = close_app
+        # Set once the session is saved, so a caller interrupted by Ctrl+C can still report it.
+        self.result: SessionResult | None = None
         self.out = out
         self.verbose = verbose
         self.heartbeat_every = heartbeat_every
@@ -189,6 +204,9 @@ class CaptureSession:
                 await self._close(writer, session_id, result)
                 raise
         await self._close(writer, session_id, result)
+        self.result = result
+        if self.close_app and result.reason in (STOPPED, DURATION):
+            await self.app.close()
         return result
 
     async def _close(self, writer: StoreWriter, session_id: int, result: SessionResult) -> None:

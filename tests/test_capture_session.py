@@ -6,7 +6,14 @@ from typing import Any
 from fakes import FakeConn, attach_event
 
 from winad.capture.pipeline import Pipeline
-from winad.capture.session import APP_EXITED, DURATION, HEARTBEAT_FAILED, CaptureSession
+from winad.capture.session import (
+    APP_EXITED,
+    DURATION,
+    HEARTBEAT_FAILED,
+    STOPPED,
+    CaptureSession,
+    LiveApp,
+)
 from winad.core.classifier import Classifier
 from winad.profiles import ExeSpec, Profile
 from winad.storage.db import Store
@@ -26,6 +33,7 @@ class FakeApp:
     def __init__(self) -> None:
         self.starts = 0
         self.exits = 0
+        self.closes = 0
 
     @property
     def can_relaunch(self) -> bool:
@@ -40,6 +48,9 @@ class FakeApp:
 
     async def after_exit(self) -> None:
         self.exits += 1
+
+    async def close(self) -> None:
+        self.closes += 1
 
     def app_version(self) -> str | None:
         return "2648.669.1"
@@ -232,3 +243,62 @@ def test_ad_hook_events_are_stored(tmp_path: Path) -> None:
     [event] = store.ad_events(result.session_id)
     assert (event["type"], event["bidder"], event["vendor"]) == ("noBid", "ttd", "The Trade Desk")
     store.close()
+
+
+# -- ending a session ------------------------------------------------------------------------
+
+
+def test_app_is_closed_when_the_duration_ends(tmp_path: Path) -> None:
+    session, app, _ = make(tmp_path, lambda n, c: None, duration=0.1, close_app=True)
+    result = asyncio.run(session.run())
+    assert result.reason == DURATION and app.closes == 1
+    assert session.result is result
+
+
+def test_app_is_left_running_unless_asked(tmp_path: Path) -> None:
+    session, app, _ = make(tmp_path, lambda n, c: None, duration=0.1)
+    asyncio.run(session.run())
+    assert app.closes == 0
+
+
+def test_ctrl_c_saves_the_session_then_closes_the_app(tmp_path: Path) -> None:
+    session, app, _ = make(tmp_path, lambda n, c: None, close_app=True)
+
+    async def main():
+        task = asyncio.create_task(session.run())
+        await asyncio.sleep(0.1)
+        task.cancel()  # what asyncio.run does on Ctrl+C
+        return await task
+
+    result = asyncio.run(main())
+    assert result.reason == STOPPED and app.closes == 1 and session.result is result
+    store = Store(tmp_path / "w.db")
+    [s] = store.sessions()
+    assert s["end_reason"] == STOPPED and s["ended_at"] is not None
+    store.close()
+
+
+def test_app_that_exited_by_itself_is_not_closed_again(tmp_path: Path) -> None:
+    session, app, _ = make(
+        tmp_path, lambda n, c: close_after(c, 0.02), on_exit="stop", close_app=True
+    )
+    result = asyncio.run(session.run())
+    assert result.reason == APP_EXITED and app.closes == 0
+
+
+def test_live_app_close_only_closes_an_app_it_launched(monkeypatch) -> None:
+    from winad import launcher
+
+    closed: list[tuple[str, ...]] = []
+    monkeypatch.setattr(launcher, "find_processes", lambda patterns: ["Medal.exe"])
+    monkeypatch.setattr(
+        launcher, "close_processes", lambda patterns: closed.append(tuple(patterns))
+    )
+    profile = Profile(
+        name="medal", display_name="Medal", exe=ExeSpec(root="x", name="Medal.exe"),
+        close_first=("Medal*.exe",),
+    )  # fmt: skip
+    asyncio.run(LiveApp(profile, 9222, launch_app=False).close())
+    assert closed == []
+    asyncio.run(LiveApp(profile, 9222, launch_app=True).close())
+    assert closed == [("Medal*.exe",)]
