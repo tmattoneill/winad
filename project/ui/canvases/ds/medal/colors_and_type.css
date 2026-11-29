@@ -1,0 +1,208 @@
+/* ================================================================
+   Medal Design System — Tokens
+   Colors, type, spacing, radii, shadows, motion.
+   Dark-first, mobile-first.
+   ================================================================ */
+
+/* --- Fonts -------------------------------------------------------- */
+/* Inter is the primary UI typeface (local variable font). Consolas for numerics / stats / mono. */
+
+@font-face {
+  font-family: 'Inter';
+  src: url('fonts/Inter-VariableFont_opsz_wght.ttf') format('truetype-variations');
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Inter';
+  src: url('fonts/Inter-Italic-VariableFont_opsz_wght.ttf') format('truetype-variations');
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
+:root {
+
+  /* ===== Color — App (Figma source of truth) ======================= */
+
+  /* Surface layers (stack from back to front) */
+  --surface-0: rgb(16, 16, 16);        /* Layer 1 — app canvas */
+  --surface-1: rgb(22, 22, 23);        /* Layer 2 — sections / cards */
+  --surface-2: rgb(31, 31, 32);        /* Layer 3 — nested elements */
+  --surface-3: rgb(38, 38, 40);        /* rare, pressed state of L2/L3 */
+  --scrim:     rgba(0, 0, 0, 0.8);     /* modal overlay */
+
+  /* Glass (for floating & glass buttons) */
+  --glass-fill:   rgba(255, 255, 255, 0.04);
+  --glass-hover:  rgba(255, 255, 255, 0.08);
+  --glass-border: rgba(255, 255, 255, 0.16);
+
+  /* Foreground */
+  --fg-1: rgb(255, 255, 255);          /* primary text, icons */
+  --fg-2: rgb(179, 177, 182);          /* secondary text */
+  --fg-3: rgb(94, 92, 97);             /* tertiary / muted */
+  --fg-disabled: rgba(255, 255, 255, 0.4);
+
+  /* Accent */
+  --accent:          rgb(190, 248, 55);  /* Spashal Green — primary CTA (Brand Refresh 2025) */
+  --accent-warm:     rgb(255, 197, 72);  /* achievement gold (reserved for medal/trophy artefacts) */
+  --accent-on:       rgb(15, 14, 16);    /* text on accent (Kinda Black) */
+
+  /* Semantic */
+  --success: rgb(1, 210, 142);
+  --warning: rgb(255, 184, 75);
+  --danger:  rgb(235, 77, 85);
+  --info:    rgb(24, 78, 214);
+
+  /* ===== Color — 2025 Brand Refresh (marketing) ===================== */
+  --brand-sorta-white:    #F6FAF0;
+  --brand-kinda-black:    #0F0E10;
+  --brand-spashal-green:  #BEF837;
+  --brand-greyish-grey:   #6B6B6B;
+  --brand-blazing-blue:   #184ED6;
+  --brand-rage-red:       #FF4828;
+  --brand-pretty-purple:  #39286B;
+  --brand-grungy-grey:    #232323;
+
+  /* ===== Typography ================================================ */
+
+  --font-sans:    'Inter', system-ui, sans-serif;          /* primary UI — all text */
+  --font-display: 'Inter', system-ui, sans-serif;          /* hero, subheads */
+  --font-mono:    'Consolas', 'Consola', ui-monospace, monospace;  /* stats, timecodes */
+
+  /* Base role tokens — from Tokens System Figma. Sizes below 16 use 16/14/12 only. */
+  --text-h1:      700 32px/40px var(--font-sans);
+  --text-h2:      700 28px/36px var(--font-sans);
+  --text-h3:      700 24px/32px var(--font-sans);
+  --text-h4:      700 20px/28px var(--font-sans);
+  --text-title:   500 20px/28px var(--font-sans);
+  --text-body-lg: 400 16px/24px var(--font-sans);
+  --text-body:    400 14px/20px var(--font-sans);
+  --text-body-md: 500 14px/20px var(--font-sans);
+  --text-button:  500 14px/20px var(--font-sans);
+  --text-caption: 400 12px/16px var(--font-sans);
+  --text-hint:    400 12px/16px var(--font-sans);
+  --text-label:   500 12px/16px var(--font-sans);
+  --text-mono:    400 12px/16px var(--font-mono);
+  --text-hero:    700 40px/48px var(--font-sans);
+
+  /* Line height ramp */
+  --lh-md: 1.25;  /* @kind other */
+  --lh-lg: 1.5;   /* @kind other */
+  --lh-xl: 1.75;  /* @kind other */
+
+  --letter-cap: 0.08em;  /* @kind other */
+
+  /* ===== Spacing — Tokens System (Stack / Inline / Inset / Squish) === */
+  --spacing-stack-4:  4px;   /* quarck */
+  --spacing-stack-8:  8px;   /* nano */
+  --spacing-stack-12: 12px;  /* xxxs */
+  --spacing-stack-24: 24px;  /* xxs */
+  --spacing-stack-32: 32px;  /* xs */
+  --spacing-stack-48: 48px;  /* md */
+  --spacing-stack-64: 64px;  /* lg */
+
+  --spacing-inline-4:  4px;
+  --spacing-inline-8:  8px;
+  --spacing-inline-16: 16px;
+  --spacing-inline-24: 24px;
+  --spacing-inline-48: 48px;
+  --spacing-inline-64: 64px;
+
+  --spacing-inset-8:  8px;   /* nano */
+  --spacing-inset-16: 16px;  /* xs */
+  --spacing-inset-24: 24px;  /* sm */
+  --spacing-inset-32: 32px;  /* md */
+  --spacing-inset-40: 40px;  /* lg */
+
+  --spacing-squish-8-16:  8px 16px;
+  --spacing-squish-16-24: 16px 24px;
+  --spacing-squish-16-32: 16px 32px;
+
+  --safe-x: 16px;
+
+  /* ===== Radii — Tokens System ===================================== */
+  --border-radius-none: 0px;
+  --border-radius-m:    8px;
+  --border-radius-l:    16px;
+  --border-radius-xl:   24px;
+  --border-radius-xxl:  32px;
+  --border-radius-circular: 9999px;
+
+  /* Legacy aliases (kept for existing cards) */
+  --radius-xs:  4px;
+  --radius-sm:  var(--border-radius-m);
+  --radius-md:  12px;
+  --radius-lg:  var(--border-radius-l);
+  --radius-xl:  var(--border-radius-xxl);
+  --radius-pill: var(--border-radius-circular);
+
+  /* ===== Border width ============================================== */
+  --border-width-1: 1px;
+  --border-width-2: 2px;
+
+  /* ===== Elevation — Tokens System (box shadow) ==================== */
+  --shadow-20: 0 8px 24px 0 rgba(0, 0, 0, 0.4);   /* Raised   */
+  --shadow-30: 0 16px 32px 0 rgba(0, 0, 0, 0.4);  /* Gliding  */
+  --shadow-40: 0 20px 48px 0 rgba(0, 0, 0, 0.4);  /* Floating */
+
+  /* Overlay opacity ramp */
+  --opacity-04: 0.04;  /* @kind other */
+  --opacity-08: 0.08;  /* @kind other */
+  --opacity-16: 0.16;  /* @kind other */
+  --opacity-32: 0.32;  /* @kind other */
+  --opacity-64: 0.64;  /* @kind other */
+
+  /* Legacy shadow aliases */
+  --shadow-field: var(--shadow-20);
+  --shadow-sheet: var(--shadow-30);
+  --shadow-warm:  var(--shadow-20);
+  --shadow-press: 0 4px 4px 0 rgba(0, 0, 0, 0.25);
+  --shadow-none:  none;
+
+  /* ===== Motion ==================================================== */
+  --ease-out:    cubic-bezier(0.2, 0.8, 0.2, 1);  /* @kind other */
+  --ease-in-out: cubic-bezier(0.4, 0, 0.2, 1);    /* @kind other */
+  --dur-fast:    120ms;  /* @kind other */
+  --dur-base:    200ms;  /* @kind other */
+  --dur-slow:    320ms;  /* @kind other */
+
+  /* ===== Borders =================================================== */
+  --border-hair:    1px solid rgba(255, 255, 255, 0.08);  /* @kind other */
+  --border-edge:    1px solid rgba(255, 255, 255, 0.16);  /* @kind other */
+  --border-divider: 1px solid rgba(255, 255, 255, 0.08);  /* @kind other */
+
+  /* Focus ring */
+  --focus-ring: 0 0 0 2px var(--accent);  /* @kind other */
+}
+
+/* ==== Semantic element defaults =================================== */
+html, body {
+  background: var(--surface-0);
+  color: var(--fg-1);
+  font: var(--text-body);
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+h1 { font: var(--text-h1); letter-spacing: -0.01em; color: var(--fg-1); margin: 0; }
+h2 { font: var(--text-h2); letter-spacing: -0.005em; color: var(--fg-1); margin: 0; }
+h3 { font: var(--text-h3); color: var(--fg-1); margin: 0; }
+p  { font: var(--text-body); color: var(--fg-2); margin: 0; }
+small { font: var(--text-caption); color: var(--fg-3); }
+code, pre { font: var(--text-mono); color: var(--fg-2); }
+
+/* Utility classes */
+.caps      { text-transform: uppercase; letter-spacing: var(--letter-cap); }
+.u-mono    { font: var(--text-mono); }
+.u-accent  { color: var(--accent); }
+.u-dim     { color: var(--fg-2); }
+.u-mute    { color: var(--fg-3); }
+
+/* Press animation helper */
+.press { transition: transform var(--dur-fast) var(--ease-out), filter var(--dur-fast) var(--ease-out); }
+.press:active { transform: scale(0.98); filter: brightness(0.92); }
+
+/* Scrollbars — invisible on mobile-like surfaces */
+.invisible-scroll { scrollbar-width: none; }
+.invisible-scroll::-webkit-scrollbar { display: none; }

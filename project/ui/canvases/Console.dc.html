@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>WinAd Console</title>
+<script src="./support.js"></script>
+<link rel="stylesheet" href="ds/medal/color-palette.css">
+<link rel="stylesheet" href="ds/medal/colors_and_type.css">
+<script src="ds/medal/_ds_bundle.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0}
+a{color:inherit;text-decoration:none}a:hover{color:#ffffff}
+button{font:inherit;cursor:pointer}
+</style>
+</helmet>
+<div style="min-height: 960px; box-sizing: border-box; display: flex; flex-direction: column; background: var(--surface-0); color: var(--fg-1); font-family: var(--font-sans); font-size: 13px; line-height: 18px">
+
+<header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px; padding: 8px 16px; background: var(--surface-1); border-bottom: var(--border-hair)">
+<div style="font-family: var(--font-mono); font-weight: 700; font-size: 15px; letter-spacing: 0.12em; color: var(--accent)">WINAD</div>
+<div style="font-family: var(--font-mono); font-size: 12px; color: var(--fg-2)">medal <span style="color: var(--fg-3)">/</span> <span style="color: var(--fg-1)">#14 prebid11-test</span> <span style="color: var(--fg-3)">/</span> run 2</div>
+<label style="flex: 1 1 280px; display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 28px; background: var(--surface-2); border: 1px solid var(--accent); border-radius: var(--radius-xs)">
+<span style="font-family: var(--font-mono); color: var(--accent)">/</span>
+<input type="text" value="is:adctx level:error,warn" style="flex: 1; min-width: 0; background: transparent; border: 0; outline: 0; color: var(--fg-1); font-family: var(--font-mono); font-size: 12px">
+<span style="font-family: var(--font-mono); font-size: 11px; color: var(--fg-2)">7 groups, 414 messages</span>
+</label>
+<div style="font-family: var(--font-mono); font-size: 11px; color: var(--fg-2); padding: 2px 8px; border: var(--border-edge); border-radius: var(--radius-xs)">SAMPLE DATA</div>
+<div style="display: flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 12px; color: var(--fg-2)"><span style="width: 8px; height: 8px; border-radius: 50%; background: var(--fg-3)"></span>ENDED 11:21</div>
+</header>
+
+<div style="flex: 1; display: flex; flex-wrap: wrap; align-items: stretch">
+
+<nav aria-label="Screens" style="flex: 0 0 164px; box-sizing: border-box; display: flex; flex-direction: column; gap: 2px; padding: 12px 8px; background: var(--surface-1); border-right: var(--border-hair)">
+<sc-for list="{{nav}}" as="n" hint-placeholder-count="10">
+<a href="{{n.href}}" style="display: flex; align-items: center; gap: 10px; height: 30px; padding: 0 10px; border-radius: var(--radius-xs); background: {{n.bg}}; color: {{n.col}}; font-weight: {{n.weight}}">
+<span style="font-family: var(--font-mono); font-size: 11px; width: 12px; color: {{n.keyCol}}">{{n.key}}</span>
+<span style="flex: 1">{{n.label}}</span>
+<span style="font-family: var(--font-mono); font-size: 11px; color: var(--fg-2)">{{n.badge}}</span>
+</a>
+</sc-for>
+<div style="margin-top: 12px; padding: 10px; border-top: var(--border-hair); font-family: var(--font-mono); font-size: 11px; line-height: 18px; color: var(--fg-2)">g s  Sessions<br>g c  Compare<br>g h  Capture health<br>g r  Rules</div>
+</nav>
+
+<main style="flex: 999 1 560px; min-width: 0; box-sizing: border-box; padding: 16px; display: flex; flex-direction: column; gap: 12px">
+
+<section style="display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; padding: 10px 12px; background: var(--surface-1); border: var(--border-hair); border-radius: var(--radius-sm)">
+<sc-for list="{{levels}}" as="l" hint-placeholder-count="4">
+<button type="button" aria-pressed="{{l.pressed}}" style="display: flex; align-items: center; gap: 8px; height: 26px; padding: 0 10px; background: {{l.bg}}; color: {{l.col}}; border: {{l.border}}; border-radius: var(--radius-xs); font-size: 12px">
+<span style="width: 8px; height: 8px; border-radius: {{l.shape}}; background: {{l.dot}}"></span>{{l.label}}<span style="font-family: var(--font-mono); color: {{l.numCol}}">{{l.n}}</span>
+</button>
+</sc-for>
+<span style="width: 1px; height: 18px; background: var(--glass-border)"></span>
+<button type="button" aria-pressed="true" style="height: 26px; padding: 0 10px; background: var(--surface-2); color: var(--fg-1); border: var(--border-edge); border-radius: var(--radius-xs); font-size: 12px">Group by message</button>
+<button type="button" aria-pressed="true" style="height: 26px; padding: 0 10px; background: var(--surface-2); color: var(--fg-1); border: var(--border-edge); border-radius: var(--radius-xs); font-size: 12px">Ad vendors first</button>
+<button type="button" aria-pressed="false" style="height: 26px; padding: 0 10px; background: transparent; color: var(--fg-2); border: var(--border-hair); border-radius: var(--radius-xs); font-size: 12px">App messages</button>
+<span style="flex: 1"></span>
+<div style="display: flex; align-items: flex-end; gap: 3px; height: 26px" role="img" aria-label="Errors per minute over the session, peaking in minute 1">
+<sc-for list="{{perMin}}" as="p" hint-placeholder-count="8">
+<span style="width: 14px; height: {{p.h}}; background: {{p.col}}; border-radius: 1px"></span>
+</sc-for>
+</div>
+<span style="font-family: var(--font-mono); font-size: 11px; color: var(--fg-2)">errors / min</span>
+</section>
+
+<div style="display: flex; flex-wrap: wrap; gap: 12px; align-items: flex-start">
+
+<section style="flex: 3 1 560px; min-width: 0; background: var(--surface-1); border: var(--border-hair); border-radius: var(--radius-sm)">
+<div style="overflow-x: auto">
+<div style="min-width: 680px">
+<div style="display: grid; grid-template-columns: 56px 48px 128px minmax(0, 1fr) 84px 70px; gap: 10px; align-items: center; height: 28px; padding: 0 12px; font-family: var(--font-mono); font-size: 11px; letter-spacing: 0.04em; text-transform: uppercase; color: var(--fg-2); border-bottom: var(--border-hair)">
+<span>Level</span><span style="text-align: right">Count</span><span>Vendor</span><span>Message</span><span>Target</span><span>First</span>
+</div>
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="7">
+<a href="#" style="display: grid; grid-template-columns: 56px 48px 128px minmax(0, 1fr) 84px 70px; gap: 10px; align-items: start; padding: 8px 12px; border-bottom: var(--border-hair); background: {{g.bg}}; box-shadow: {{g.ring}}">
+<span style="display: flex; align-items: center; gap: 6px; font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: {{g.col}}"><span style="width: 8px; height: 8px; border-radius: {{g.shape}}; background: {{g.col}}"></span>{{g.level}}</span>
+<span style="font-family: var(--font-mono); font-size: 12px; text-align: right; color: var(--fg-1)">{{g.n}}</span>
+<span style="color: var(--fg-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{g.vendor}}</span>
+<span style="min-width: 0">
+<span style="display: block; font-family: var(--font-mono); font-size: 12px; color: var(--fg-1); overflow-wrap: anywhere">{{g.text}}</span>
+<span style="display: block; font-size: 12px; color: var(--fg-2)">{{g.link}}</span>
+</span>
+<span style="font-family: var(--font-mono); font-size: 12px; color: var(--fg-2)">{{g.target}}</span>
+<span style="font-family: var(--font-mono); font-size: 12px; color: var(--fg-2)">{{g.first}}</span>
+</a>
+</sc-for>
+<div style="padding: 8px 12px; font-size: 12px; color: var(--fg-2)">1,204 info and verbose messages and 212 app messages (not ad context) hidden by the filter.</div>
+</div>
+</div>
+</section>
+
+<aside aria-label="Selected message" style="flex: 2 1 340px; min-width: 0; background: var(--surface-1); border: var(--border-hair); border-radius: var(--radius-sm); display: flex; flex-direction: column">
+<div style="display: flex; align-items: center; gap: 8px; padding: 10px 14px; border-bottom: var(--border-hair)">
+<span style="font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--danger)">ERROR</span>
+<span style="font-weight: 500; color: var(--fg-1)">LiveRamp, 304 occurrences</span>
+</div>
+<div style="padding: 12px 14px; display: flex; flex-direction: column; gap: 14px">
+
+<div style="font-family: var(--font-mono); font-size: 12px; line-height: 18px; color: var(--fg-1); background: var(--surface-0); border: var(--border-hair); border-radius: var(--radius-xs); padding: 10px; overflow-wrap: anywhere">Access to fetch at 'https://api.rlcdn.com/api/identity/envelope?pid=••••' from origin 'https://medal.tv' has been blocked by CORS policy: No 'Access-Control-Allow-Origin' header is present on the requested resource.</div>
+
+<div>
+<div style="font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-2); margin-bottom: 6px">Occurrences over the session</div>
+<div style="display: flex; align-items: flex-end; gap: 2px; height: 36px" role="img" aria-label="Steady rate of about 40 per minute for the whole session">
+<sc-for list="{{occ}}" as="o" hint-placeholder-count="30">
+<span style="flex: 1; height: {{o.h}}; background: var(--danger); border-radius: 1px"></span>
+</sc-for>
+</div>
+<div style="display: flex; justify-content: space-between; font-family: var(--font-mono); font-size: 11px; color: var(--fg-2); margin-top: 4px"><span>11:13:31</span><span>about 40 / min, every refresh</span><span>11:21:13</span></div>
+</div>
+
+<div>
+<div style="font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-2); margin-bottom: 6px">Linked requests</div>
+<sc-for list="{{linked}}" as="q" hint-placeholder-count="3">
+<a href="#" style="display: grid; grid-template-columns: 40px minmax(0, 1fr) 96px 44px; gap: 8px; align-items: center; height: 24px; font-family: var(--font-mono); font-size: 12px">
+<span style="color: var(--fg-2)">{{q.m}}</span>
+<span style="color: var(--fg-1); white-space: nowrap; overflow: hidden; text-overflow: ellipsis">{{q.url}}</span>
+<span style="color: {{q.col}}">{{q.out}}</span>
+<span style="text-align: right; color: var(--fg-1)">{{q.n}}</span>
+</a>
+</sc-for>
+</div>
+
+<div>
+<div style="font-size: 11px; font-weight: 500; letter-spacing: 0.08em; text-transform: uppercase; color: var(--fg-2); margin-bottom: 6px">Stack</div>
+<div style="font-family: var(--font-mono); font-size: 12px; line-height: 18px; color: var(--fg-2)">at fetchEnvelope (ats.js:1:•••••)<br>at refreshEnvelope (ats.js:1:•••••)<br>target: ad page, medal.tv/ads/…</div>
+</div>
+
+<div style="display: flex; gap: 10px; align-items: flex-start; padding: 10px; background: var(--surface-2); border-radius: var(--radius-xs)">
+<span style="font-family: var(--font-mono); font-size: 11px; font-weight: 700; color: var(--danger)">CRIT</span>
+<div style="flex: 1; min-width: 0">
+<div style="font-weight: 500; color: var(--fg-1)">Finding: LiveRamp envelope blocked by CORS</div>
+<div style="font-size: 12px; color: var(--fg-2)">309 of 329 LiveRamp requests failed. RampID is unlikely to reach any bidder in this session.</div>
+</div>
+</div>
+
+<div style="display: flex; flex-wrap: wrap; gap: 8px">
+<button type="button" style="height: 26px; padding: 0 10px; background: var(--accent); color: var(--accent-on); border: 0; border-radius: var(--radius-xs); font-size: 12px; font-weight: 500"><span style="font-family: var(--font-mono)">Enter</span> Open in Network</button>
+<button type="button" style="height: 26px; padding: 0 10px; background: var(--glass-fill); color: var(--fg-1); border: var(--border-edge); border-radius: var(--radius-xs); font-size: 12px"><span style="font-family: var(--font-mono); color: var(--accent)">c</span> Copy as note</button>
+<button type="button" style="height: 26px; padding: 0 10px; background: var(--glass-fill); color: var(--fg-1); border: var(--border-edge); border-radius: var(--radius-xs); font-size: 12px"><span style="font-family: var(--font-mono); color: var(--accent)">x</span> Expand all 304</button>
+</div>
+
+</div>
+</aside>
+
+</div>
+</main>
+</div>
+
+<footer style="display: flex; flex-wrap: wrap; gap: 4px 22px; padding: 6px 16px; background: var(--surface-1); border-top: var(--border-hair); font-family: var(--font-mono); font-size: 12px; color: var(--fg-2)">
+<span>00:07:42</span>
+<span>req <span style="color: var(--fg-1)">6,214</span></span>
+<span>ad <span style="color: var(--fg-1)">71%</span></span>
+<span>auctions <span style="color: var(--fg-1)">38</span></span>
+<span>bids <span style="color: var(--fg-1)">412</span></span>
+<span>won <span style="color: var(--fg-1)">31</span></span>
+<span>obs. value <span style="color: var(--fg-1)">$0.094</span></span>
+<span style="color: var(--danger)">3 critical</span>
+<span style="color: var(--warning)">3 warn</span>
+</footer>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+renderVals() {
+var navRaw = [
+['1','Brief','Main.dc.html','8'],['2','Live','Live.dc.html',''],['3','Auctions','Auctions.dc.html','38'],['4','Bidders','#','13'],
+['5','Money','#',''],['6','Video','#','1'],['7','Identity','#','2'],['8','Network','#','6.2k'],['9','Creatives','Creatives.dc.html','27'],['0','Console','Console.dc.html','304']
+];
+var nav = navRaw.map(function (n) {
+var on = n[1] === 'Console';
+return { key: n[0], label: n[1], href: n[2], badge: n[3],
+bg: on ? 'var(--surface-2)' : 'transparent', col: on ? 'var(--fg-1)' : 'var(--fg-2)',
+weight: on ? 500 : 400, keyCol: on ? 'var(--accent)' : 'var(--fg-2)' };
+});
+var crit = 'var(--danger)', warn = 'var(--warning)', blue = 'var(--blue-400)', dim = 'var(--fg-2)';
+var levels = [
+['Errors', '317', crit, '50%', true], ['Warnings', '97', warn, '0', true], ['Info', '1,180', blue, '2px', false], ['Verbose', '24', dim, '2px', false]
+].map(function (l) {
+return { label: l[0], n: l[1], dot: l[2], shape: l[3], pressed: l[4] ? 'true' : 'false',
+bg: l[4] ? 'var(--surface-2)' : 'transparent', col: l[4] ? 'var(--fg-1)' : 'var(--fg-2)',
+border: l[4] ? 'var(--border-edge)' : 'var(--border-hair)', numCol: l[4] ? 'var(--fg-1)' : 'var(--fg-2)' };
+});
+var perMin = [42, 44, 41, 40, 43, 39, 41, 27].map(function (v) { return { h: Math.round(v / 44 * 26) + 'px', col: crit }; });
+var gRaw = [
+['ERROR', crit, '50%', '304', 'LiveRamp', "Access to fetch at 'https://api.rlcdn.com/api/identity/envelope?pid=••••' from origin 'https://medal.tv' has been blocked by CORS policy", '304 linked requests, finding: LiveRamp envelope blocked by CORS', 'ad page', '11:13:31'],
+['ERROR', crit, '50%', '10', 'JW Player', "Uncaught (in promise) NotAllowedError: play() failed because the user didn't interact with the document first", '10 video ads, finding: video ads load but do not start', 'ad page', '11:14:02'],
+['WARN', warn, '0', '41', 'Prebid.js', 'onetag: bid response received after auction timeout', '41 auctions, finding: OneTag times out on 18% of requests', 'ad page', '11:13:35'],
+['WARN', warn, '0', '38', 'Prebid.js', 'No bid response from openx, smaato, amazon', '38 auctions, finding: 3 bidders asked, never bid', 'ad page', '11:13:33'],
+['WARN', warn, '0', '18', 'Google DV360', '[Deprecation] Unload event listeners are deprecated and will be removed', 'creative iframe, 11 creatives', 'iframe', '11:13:40'],
+['ERROR', crit, '50%', '2', 'Unclassified', "Uncaught TypeError: Cannot read properties of undefined (reading 'renderAd')", 'creative iframe on clean.gg, add host in Rules', 'iframe', '11:17:31'],
+['ERROR', crit, '50%', '1', 'Google Publisher Tag', 'Failed to load resource: net::ERR_ABORTED (ad page reloaded)', '1 linked request, cancelled by the page', 'ad page', '11:19:34']
+];
+var groups = gRaw.map(function (g, i) {
+return { level: g[0], col: g[1], shape: g[2], n: g[3], vendor: g[4], text: g[5], link: g[6], target: g[7], first: g[8],
+bg: i === 0 ? 'var(--surface-2)' : 'transparent', ring: i === 0 ? 'inset 2px 0 0 var(--accent)' : 'none' };
+});
+var occ = [];
+for (var i = 0; i < 30; i++) { occ.push({ h: (22 + ((i * 7) % 11)) + 'px' }); }
+var linked = [
+{ m: 'GET', url: 'api.rlcdn.com/api/identity/envelope', out: 'CORS blocked', col: crit, n: '304' },
+{ m: 'GET', url: 'api.rlcdn.com/api/identity/v2/…', out: 'failed', col: crit, n: '5' },
+{ m: 'GET', url: 'ats-wrapper.privacymanager.io/…/ats.js', out: '200', col: 'var(--success)', n: '20' }
+];
+return { nav: nav, levels: levels, perMin: perMin, groups: groups, occ: occ, linked: linked };
+}
+}
+</script>
+</body>
+</html>

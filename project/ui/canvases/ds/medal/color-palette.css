@@ -1,0 +1,108 @@
+/* ================================================================
+   Medal — Full Color Palette (Tokens System 2025)
+   Organized by hue family, shipped as CSS custom properties.
+   ================================================================ */
+
+:root {
+  /* ---- Accents ------------------------------------------------- */
+  --color-cyan:   #23EEEE;
+  --color-lime:   #BEF837; /* Spashal Green — primary CTA */
+  --color-purple: #9183F6;
+  --color-orange: #FF8744;
+  --color-pink:   #EE2390;
+  --color-blue:   #1485FF;
+  --color-green:  #23EE80;
+
+  /* ---- Green (Spashal Green scale) ---------------------------- */
+  --green-50:  #FAFFE8;
+  --green-100: #F2FFC9;
+  --green-200: #E4FF94;
+  --green-300: #CFFF56;
+  --green-400: #BEF837;
+  --green-500: #99DE04;
+  --green-600: #76B200;
+  --green-700: #588704;
+  --green-800: #476A0A;
+  --green-900: #3C590E;
+  --green-950: #1E3201;
+
+  /* ---- Purple (Pretty Purple scale) --------------------------- */
+  --purple-50:  #EEEEFF;
+  --purple-100: #E1E1FE;
+  --purple-200: #C9C8FD;
+  --purple-300: #ABA7FA;
+  --purple-400: #9183F6;
+  --purple-500: #8166EE;
+  --purple-600: #7349E2;
+  --purple-700: #633BC7;
+  --purple-800: #5132A1;
+  --purple-900: #39286B;
+  --purple-950: #291C4A;
+
+  /* ---- Orange (Rage Red-adjacent) ----------------------------- */
+  --orange-100: #FFF2ED;
+  --orange-200: #FFE0D4;
+  --orange-300: #FFBDA8;
+  --orange-400: #FF8F71;
+  --orange-500: #FF4828;
+  --orange-600: #FE2B11;
+  --orange-700: #EF1107;
+  --orange-800: #C6080A;
+  --orange-900: #9D0F16;
+  --orange-950: #7E1015;
+  --orange-1000:#44060C;
+
+  /* ---- Blue (Blazing Blue scale) ------------------------------ */
+  --blue-50:  #ECF7FF;
+  --blue-100: #D4EBFF;
+  --blue-200: #B2DEFF;
+  --blue-300: #7DCAFF;
+  --blue-400: #40ACFF;
+  --blue-500: #1485FF;
+  --blue-600: #0061FF;
+  --blue-700: #0049FF;
+  --blue-800: #003ACC;
+  --blue-900: #0837A0;
+  --blue-950: #0A2261;
+
+  /* ---- Red (danger) ------------------------------------------- */
+  --red-50:  #FCF3F4;
+  --red-100: #FEE3E4;
+  --red-200: #FDCBCE;
+  --red-300: #FAA7AB;
+  --red-400: #F4757B;
+  --red-500: #EB4D55;
+  --red-600: #D72B34;
+  --red-700: #B52028;
+  --red-800: #961E24;
+  --red-900: #7C2025;
+  --red-950: #430C0F;
+
+  /* ---- Mint (success) ----------------------------------------- */
+  --mint-50:  #EAFFF5;
+  --mint-100: #CDFEE5;
+  --mint-200: #A0FAD2;
+  --mint-300: #63F2BA;
+  --mint-400: #26E19E;
+  --mint-500: #01D28E;
+  --mint-600: #00A36F;
+  --mint-700: #00825C;
+  --mint-800: #00674A;
+  --mint-900: #00543F;
+  --mint-950: #003024;
+
+  /* ---- Yellow / Gold ------------------------------------------ */
+  --yellow-100: #FFF9EB;
+  --yellow-200: #FFEEC6;
+  --yellow-300: #FFDC88;
+  --yellow-400: #FFC44A;
+  --yellow-500: #FFB232;
+
+  /* ---- Amber / Burnt orange ----------------------------------- */
+  --amber-500: #F98807;
+  --amber-600: #DD6202;
+  --amber-700: #B74206;
+  --amber-800: #94320C;
+  --amber-900: #7A290D;
+  --amber-950: #461302;
+}
