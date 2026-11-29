@@ -10,6 +10,7 @@ triggers cmd's "Terminate batch job (Y/N)?" prompt.
 
 from __future__ import annotations
 
+import contextlib
 import sys
 
 INTRO = """WinAd capture for Medal
@@ -52,10 +53,8 @@ def main() -> int:
         code = 1
 
     print("\nCapture ended. Next: uv run winad check   or   uv run winad report")
-    try:
+    with contextlib.suppress(KeyboardInterrupt, EOFError):
         input("Press Enter to close this window.")
-    except (KeyboardInterrupt, EOFError):
-        pass
     return code
 
 
