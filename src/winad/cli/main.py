@@ -920,7 +920,15 @@ def ui(
     typer.echo("Ctrl+C to stop.")
     if not no_browser:
         threading.Timer(1.0, webbrowser.open, args=(url,)).start()
-    uvicorn.run(create_app(db_path, token, ui_dist=dist), host=host, port=port, log_level="warning")
+    # The Live screen's SSE stream never ends on its own while a session is live: without a
+    # grace timeout, Ctrl+C would wait for the browser tab to close.
+    uvicorn.run(
+        create_app(db_path, token, ui_dist=dist),
+        host=host,
+        port=port,
+        log_level="warning",
+        timeout_graceful_shutdown=2,
+    )
 
 
 if __name__ == "__main__":
