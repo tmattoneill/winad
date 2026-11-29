@@ -129,6 +129,34 @@ def test_baseline_default_override_and_errors(
     assert client.get(f"/api/sessions/{sid}/findings").status_code == 401
 
 
+def test_results_are_cached_until_the_session_changes(tmp_path: Path, dist: Path) -> None:
+    import sqlite3
+
+    db = tmp_path / "winad.db"
+    store = Store(db)
+    sid = build_session(store, label="one", lean=True)
+    store.close()
+    app = create_app(db, TOKEN, ui_dist=dist)
+    client = TestClient(app)
+    first = client.get(f"/api/sessions/{sid}/findings", headers=H).json()
+    assert client.get(f"/api/sessions/{sid}/findings", headers=H).json() == first
+    assert len(app.state.findings_cache) == 1
+    client.get(f"/api/sessions/{sid}/findings?baseline=none", headers=H)
+    assert len(app.state.findings_cache) == 2
+    # a new hook event (a live session growing) means a fresh analysis
+    raw = sqlite3.connect(db)
+    run = raw.execute("SELECT id FROM runs WHERE session_id = ?", (sid,)).fetchone()[0]
+    raw.execute(
+        "INSERT INTO ad_events (run_id, library, type, auction_id, wall_time)"
+        " VALUES (?, 'prebid', 'auctionInit', 'B2', 5.0)",
+        (run,),
+    )
+    raw.commit()
+    raw.close()
+    again = client.get(f"/api/sessions/{sid}/findings", headers=H).json()
+    assert again["kpis"]["auctions"]["value"] == first["kpis"]["auctions"]["value"] + 1
+
+
 def test_findings_ranked_with_hook_rules(synthetic_client: tuple[TestClient, int, int]) -> None:
     client, base, sid = synthetic_client
     b = client.get(f"/api/sessions/{sid}/findings", headers=H).json()

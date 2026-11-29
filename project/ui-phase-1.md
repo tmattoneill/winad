@@ -62,7 +62,7 @@ lists them. Tests: `tests/test_api_<area>.py` and `ui/src/**/*.test.ts(x)`.
 | Step | State |
 | --- | --- |
 | U0 foundation | **done** (29 Nov 2026), see "U0 as built" below |
-| U1 Findings + Brief | not started |
+| U1 Findings + Brief | **done** (29 Nov 2026): `analysis/findings.py` (every `checks.flags` flag plus ID provider failing, vendor console errors, late bids, capture trust, insights; evidence queries compiled and run), `GET /api/sessions/{id}/findings[?baseline=N\|none]` (cached until the session changes), Brief screen with keyboard, copy-as-note and localStorage mutes. Hook counts in `checks.py` are now per bid ID (no rate over 100%); failed-with-2xx rows stay failed, split by `failure_kind` |
 | U2 Live | not started |
 | U3 Console + Creatives | not started |
 | U4 Auctions | not started |
