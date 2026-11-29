@@ -29,8 +29,8 @@ into their `project/phase-*.md` doc.
 - [x] E1-E3 reviewed, tested live and merged to `main` (29 Nov)
 - [ ] Vendor rules from the ads.txt work list, using observed hosts only: AMX also uses `amxrtb.com`; candidates seen in ad context: TrustedStack (`hb.trustedstack.com`), Infolinks, Rich Audience, ConnectAd, Yahoo (`hb.yahoo.net`), LoopMe. No host seen yet for Contxtful, Goldbach, Hivestack, Insticator, LeagueM, Motorik, PGAM, Rise, Teal, Videoheroes, Vistars, WP, Snack Media, OKO
 - [ ] Ask Aditude why Nexx360 (610 bid requests in the soak), Criteo and Bidswitch get bid requests but aren't in medal.tv/ads.txt; find the seller domains for Cootlogix and Yellowblue
-- [ ] Bidder codes for Prebid bidders `winad check` shows as raw codes (live test, session 3, 29 Nov): add `rise` (Rise, `risecodes.com`), `teal` (Teal, `teal.works`), `league-m` (LeagueM, `league-m.de`), plus `verve` and `dexerto` once their companies are confirmed. Rise, Teal and LeagueM are ads.txt work-list sellers that bid through Prebid with no WinAd rule
-- [ ] Fold `_s2s` server variants into their vendor in the shared bidder-code lookup (`Classifier.vendor_for_code`): `ix_s2s`, `rubicon_s2s`, `msft_s2s`, `unruly_s2s`, `rise_s2s` show as separate bidders in `winad check`; keep the client/server path visible, as the enrichment mapping layer does
+- [x] Bidder codes for Prebid bidders `winad check` shows as raw codes (live test, session 3, 29 Nov): add `rise` (Rise, `risecodes.com`), `teal` (Teal, `teal.works`), `league-m` (LeagueM, `league-m.de`), plus `verve` and `dexerto` once their companies are confirmed. Rise, Teal and LeagueM are ads.txt work-list sellers that bid through Prebid with no WinAd rule (done 29 Nov: rise, teal, league-m added; verve and dexerto still unconfirmed)
+- [x] Fold `_s2s` server variants into their vendor in the shared bidder-code lookup (`Classifier.vendor_for_code`): `ix_s2s`, `rubicon_s2s`, `msft_s2s`, `unruly_s2s`, `rise_s2s` show as separate bidders in `winad check`; keep the client/server path visible, as the enrichment mapping layer does (done 29 Nov: in `vendor_for_code`; the mapping layer treats `_s2s` as a built-in server suffix)
 - E4 (Sincera), E5 (Aditude) and E6 (surfacing) are not started
 
 ## Next
@@ -42,7 +42,7 @@ into their `project/phase-*.md` doc.
 - [ ] Watch for a Medal auto-update during a capture and confirm the relaunch (only crash and tray quit seen so far)
 - [ ] Decide whether to trim stored data before Phase 2 retention (~440 MB per 2-hour session: initiator stacks, raw headers and cookies)
 - [ ] Capture a Prebid 9.x baseline session before Prebid 11 goes live (date TBC)
-- [ ] Try the full desktop flow live: shortcut, use Medal, Ctrl+C: Medal closes and `winad ui` opens the session in the browser; also Ctrl+C on `winad ui` while a capture started from the UI is running (tested with fakes only)
+- [x] Try the full desktop flow live: shortcut, use Medal, Ctrl+C: Medal closes and `winad ui` opens the session in the browser; also Ctrl+C on `winad ui` while a capture started from the UI is running (tested with fakes only) (desktop flow confirmed 29 Nov, session 6: session saved, Medal closed, UI opened; Ctrl+C on `winad ui` with a UI-started capture still untested live)
 
 ## UI Phase I follow-ups ([plan](project/ui-phase-1.md))
 
