@@ -1,19 +1,29 @@
-"""`winad enrich`: fetch reference snapshots for the configured sources.
+"""`winad enrich` commands: fetch snapshots, show mappings, compare with a session.
 
-Imported lazily by `winad.cli.main` inside the enrich command only.
+Imported lazily by `winad.cli.main` inside the enrich commands only.
 """
 
 from __future__ import annotations
 
+import contextlib
 import time
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 from rich.console import Console
 from rich.table import Table
 from rich.text import Text
 
 from winad.core.classifier import Classifier
+from winad.enrich.adstxt import parse as parse_ads_txt
+from winad.enrich.compare_adstxt import (
+    AUTHORISED,
+    NO_DOMAIN,
+    NOT_LISTED,
+    AdsTxtComparison,
+    compare,
+)
 from winad.enrich.config import CONFIG_NAME, ConfigError, EnrichConfig, SourceConfig, load_config
 from winad.enrich.db import EnrichmentDB
 from winad.enrich.http import Fetcher, default_fetcher
@@ -26,12 +36,45 @@ from winad.enrich.mapping import (
     load_mapping,
 )
 from winad.enrich.reference import BaselineRow, Snapshot
-from winad.enrich.sources import SOURCES, Context, source_types
+from winad.enrich.session import SessionView, load_session
+from winad.enrich.sources import ALWAYS_ON, SOURCES, Context, source_types
+
+
+def _store_path(cfg: EnrichConfig, store_path: Path | None) -> Path:
+    return store_path or cfg.home / "winad.db"
+
+
+def effective_sources(cfg: EnrichConfig) -> list[SourceConfig]:
+    """Configured sources plus the always-on ones (ads.txt) unless configured or disabled."""
+    sources = [s for s in cfg.sources if s.options.get("enabled", True) is not False]
+    configured_types = {s.type for s in cfg.sources}
+    for kind in ALWAYS_ON:
+        if kind not in configured_types:
+            sources.append(SourceConfig(kind, kind, {}, cfg.home))
+    return sources
+
+
+def declared_domains(view: SessionView | None) -> tuple[list[str], list[str]]:
+    """Site and app domains for ads.txt: what the session's bid requests declared, else the
+    app profile's ads_txt_domains."""
+    if view is None:
+        return [], []
+    sites = [d for d, _ in view.site_domains.most_common()]
+    apps = [d for d, _ in view.app_domains.most_common()]
+    if not sites and not apps:
+        from winad.profiles import load_profile
+
+        with contextlib.suppress(FileNotFoundError):
+            sites = list(load_profile(view.profile).ads_txt_domains)
+    return sites, apps
 
 
 def _describe(snap: Snapshot) -> Text:
+    label = snap.source
+    if snap.source_type == "ads_txt":
+        label = f"{snap.source} {snap.params.get('domain')}/{snap.params.get('file')}"
     if snap.error:
-        return Text(f"  {snap.source}: skipped ({snap.error})", "yellow")
+        return Text(f"  {label}: skipped ({snap.error})", "yellow")
     parts = []
     if snap.rows:
         parts.append(f"{len(snap.rows)} baseline rows")
@@ -39,7 +82,7 @@ def _describe(snap: Snapshot) -> Text:
         parts.append(f"{len(snap.facts)} facts")
     if snap.raw is not None and not parts:
         parts.append(f"{len(snap.raw):,} bytes")
-    line = Text(f"  {snap.source}: " + (", ".join(parts) or "nothing"), "green")
+    line = Text(f"  {label}: " + (", ".join(parts) or "nothing"), "green")
     if snap.final_url and snap.final_url != snap.url:
         line.append(f"  (from {snap.final_url})", "dim")
     for note in snap.notes:
@@ -52,31 +95,43 @@ def run_fetch(
     *,
     home: Path | None = None,
     only: list[str] | None = None,
+    session: int | None = None,
+    store_path: Path | None = None,
     fetcher: Fetcher | None = None,
 ) -> int:
-    """Fetch every configured source (or the ones named in `only`). Returns an exit code."""
+    """Fetch every source (or the ones named in `only`). Returns an exit code."""
     try:
         cfg = load_config(home)
     except ConfigError as e:
         console.print(Text(str(e), "red"))
         return 2
-    selected = [s for s in cfg.sources if not only or s.name in only]
-    if not selected:
+    view = load_session(_store_path(cfg, store_path), session, Classifier.load_default())
+    sites, apps = declared_domains(view)
+    ctx = Context(
+        home=cfg.home, fetcher=fetcher or default_fetcher, now=time.time(),
+        site_domains=sites, app_domains=apps,
+    )  # fmt: skip
+    planned: list[tuple[SourceConfig, list[Snapshot]]] = []
+    for src in effective_sources(cfg):
+        if only and src.name not in only:
+            continue
+        fn = SOURCES.get(src.type)
+        if fn is None:
+            known = ", ".join(source_types())
+            console.print(Text(f"  {src.name}: unknown type {src.type!r} ({known})", "red"))
+            continue
+        planned.append((src, fn(src, ctx)))
+    snaps = [s for _, ss in planned for s in ss]
+    if not snaps:
         where = cfg.path or cfg.home / CONFIG_NAME
-        console.print(f"No enrichment sources configured ({where}). Nothing fetched.")
+        why = "no session to take a domain from" if view is None else "no declared domain"
+        console.print(f"Nothing fetched: no sources configured ({where}) and {why} for ads.txt.")
         return 0
-    ctx = Context(home=cfg.home, fetcher=fetcher or default_fetcher, now=time.time())
     db = EnrichmentDB(cfg.db_path)
     try:
-        for src in selected:
-            fn = SOURCES.get(src.type)
-            if fn is None:
-                known = ", ".join(source_types())
-                console.print(Text(f"  {src.name}: unknown type {src.type!r} ({known})", "red"))
-                continue
-            for snap in fn(src, ctx):
-                db.add(snap)
-                console.print(_describe(snap))
+        for snap in snaps:
+            db.add(snap)
+            console.print(_describe(snap))
     finally:
         db.close()
     console.print(f"Saved to {cfg.db_path}")
@@ -106,27 +161,22 @@ def bidder_weights(rows: list[BaselineRow]) -> dict[str, float]:
     return dict(counts)
 
 
-def session_bidder_vendors(db_path: Path, session: int | None) -> tuple[int | None, set[str]]:
-    """Bidder vendors WinAd saw in a session: classified SSP traffic and Prebid hook events."""
-    from winad.storage.db import Store
-
-    if not db_path.exists():
-        return None, set()
-    store = Store(db_path)
+def _latest(cfg: EnrichConfig, source: str, **params: Any) -> Snapshot | None:
+    if not cfg.db_path.exists():
+        return None
+    db = EnrichmentDB(cfg.db_path)
     try:
-        sid = store.resolve_session(session)
-        if sid is None:
-            return None, set()
-        rows = store.db.execute(
-            """SELECT DISTINCT q.vendor FROM requests q JOIN runs r ON r.id = q.run_id
-               WHERE r.session_id = ? AND q.category = 'ssp' AND q.vendor IS NOT NULL
-               UNION SELECT DISTINCT e.vendor FROM ad_events e JOIN runs r ON r.id = e.run_id
-               WHERE r.session_id = ? AND e.vendor IS NOT NULL""",
-            (sid, sid),
-        ).fetchall()
-        return sid, {row[0] for row in rows if not row[0].startswith("Unknown")}
+        return db.latest(source, **params)
     finally:
-        store.close()
+        db.close()
+
+
+def _find_source(console: Console, cfg: EnrichConfig, name: str) -> SourceConfig | None:
+    src = next((s for s in effective_sources(cfg) if s.name == name), None)
+    if src is None:
+        names = ", ".join(s.name for s in effective_sources(cfg))
+        console.print(Text(f"No source named {name!r} ({names}).", "red"))
+    return src
 
 
 def run_map(
@@ -138,33 +188,31 @@ def run_map(
     store_path: Path | None = None,
     home: Path | None = None,
 ) -> int:
-    """List every external bidder value with how it resolved, weighted by impressions."""
+    """How a source's names resolve to WinAd vendors, with mapping coverage."""
     try:
         cfg = load_config(home)
     except ConfigError as e:
         console.print(Text(str(e), "red"))
         return 2
-    src = next((s for s in cfg.sources if s.name == source), None)
+    src = _find_source(console, cfg, source)
     if src is None:
-        names = ", ".join(s.name for s in cfg.sources) or "none configured"
-        console.print(Text(f"No source named {source!r} in enrichment.yaml ({names}).", "red"))
         return 2
+    classifier = Classifier.load_default()
+    view = load_session(_store_path(cfg, store_path), session, classifier)
+    if src.type == "ads_txt":
+        return _map_ads_txt(console, cfg, src, view, classifier)
+
     path = mapping_path(cfg, src)
     try:
         mapping = load_mapping(path)
     except MappingError as e:
         console.print(Text(str(e), "red"))
         return 2
-    snap = None
-    if cfg.db_path.exists():
-        db = EnrichmentDB(cfg.db_path)
-        snap = db.latest(src.name)
-        db.close()
+    snap = _latest(cfg, src.name)
     if snap is None:
         console.print(f"No snapshot for {src.name!r} yet. Run `winad enrich -s {src.name}` first.")
         return 1
 
-    classifier = Classifier.load_default()
     weights = bidder_weights(snap.rows)
     total = sum(weights.values()) or 1.0
     resolved: list[tuple[Resolution, float]] = sorted(
@@ -180,16 +228,14 @@ def run_map(
         )  # fmt: skip
     console.print(table)
     console.print(coverage(resolved).describe())
-    console.print(
-        Text(f"mapping file: {path}" + ("" if path.is_file() else " (not created yet)"), "dim")
-    )
+    exists = "" if path.is_file() else " (not created yet)"
+    console.print(Text(f"mapping file: {path}{exists}", "dim"))
 
-    sid, seen = session_bidder_vendors(store_path or cfg.home / "winad.db", session)
-    if sid is not None:
+    if view is not None:
         counterparts = {r.vendor for r, _ in resolved if r.resolved}
-        missing = sorted(seen - counterparts)
+        missing = sorted(set(view.bidders) - counterparts)
         console.print(
-            f"WinAd vendors seen in session {sid} with no counterpart in {src.name}: "
+            f"WinAd vendors seen in session {view.id} with no counterpart in {src.name}: "
             + (", ".join(missing) if missing else "none")
         )
 
@@ -204,3 +250,165 @@ def run_map(
             Text(f"{len(unmapped)} unmapped; `--stub` adds them to the mapping file.", "yellow")
         )
     return 0
+
+
+def _ads_txt_comparisons(
+    console: Console,
+    cfg: EnrichConfig,
+    src: SourceConfig,
+    view: SessionView | None,
+    classifier: Classifier,
+) -> list[AdsTxtComparison] | None:
+    if view is None:
+        console.print("No session to compare with.")
+        return None
+    sites, _ = declared_domains(view)
+    sites = [str(d) for d in (src.options.get("domains") or sites)]
+    if not sites:
+        console.print(f"Session {view.id} declares no site domain; nothing to compare.")
+        return None
+    out = []
+    for domain in sites:
+        snap = _latest(cfg, src.name, domain=domain, file="ads.txt")
+        if snap is None or snap.raw is None:
+            console.print(f"No ads.txt snapshot for {domain}. Run `winad enrich` first.")
+            continue
+        comparison = compare(
+            domain, parse_ads_txt(snap.raw.decode("utf-8", "replace")), view, classifier
+        )
+        when = time.strftime("%d %b %H:%M", time.localtime(snap.fetched_at))
+        console.print(Text(f"ads.txt for {domain}, fetched {when} from {snap.final_url}", "bold"))
+        out.append(comparison)
+    return out
+
+
+def _map_ads_txt(
+    console: Console,
+    cfg: EnrichConfig,
+    src: SourceConfig,
+    view: SessionView | None,
+    classifier: Classifier,
+) -> int:
+    comparisons = _ads_txt_comparisons(console, cfg, src, view, classifier)
+    if not comparisons:
+        return 1
+    for c in comparisons:
+        table = Table("ad system domain", "WinAd vendor", "DIRECT", "RESELLER", "seen")
+        order = sorted(
+            c.systems,
+            key=lambda s: (s.first_party, s.vendor is not None, not s.direct, s.domain),
+        )
+        for s in order:
+            vendor = "(publisher)" if s.first_party else (s.vendor or "no rule")
+            style = "yellow" if not s.vendor and not s.first_party and s.direct else ""
+            table.add_row(
+                Text(s.domain, style), Text(vendor, style), str(s.direct or ""),
+                str(s.reseller or ""), s.seen,
+            )  # fmt: skip
+        console.print(table)
+        resolved, total = c.coverage()
+        console.print(
+            f"ads.txt coverage: {resolved} of {total} ad system domains resolve to a WinAd vendor"
+        )
+    return 0
+
+
+# -- winad enrich compare -----------------------------------------------------------------
+
+
+def run_compare(
+    console: Console,
+    *,
+    session: int | None = None,
+    store_path: Path | None = None,
+    home: Path | None = None,
+) -> int:
+    """Reference values beside what a session observed. ads.txt for now."""
+    try:
+        cfg = load_config(home)
+    except ConfigError as e:
+        console.print(Text(str(e), "red"))
+        return 2
+    src = next((s for s in effective_sources(cfg) if s.type == "ads_txt"), None)
+    if src is None:
+        console.print("ads.txt is disabled in enrichment.yaml; nothing to compare.")
+        return 0
+    classifier = Classifier.load_default()
+    view = load_session(_store_path(cfg, store_path), session, classifier)
+    comparisons = _ads_txt_comparisons(console, cfg, src, view, classifier)
+    if not comparisons:
+        return 1
+    for c in comparisons:
+        _print_adstxt(console, c)
+    return 0
+
+
+def _print_adstxt(console: Console, c: AdsTxtComparison) -> None:
+    resolved, total = c.coverage()
+    console.print(
+        Text(
+            f"coverage: {resolved} of {total} ad system domains resolve to a WinAd vendor; "
+            "unresolved ones can't be checked",
+            "dim",
+        )
+    )
+
+    console.print(Text(f"\nSellers called in session {c.session_id} but not in ads.txt", "bold"))
+    bad = c.not_authorised
+    if bad:
+        t = Table("vendor", "bid requests", "ads.txt domains looked for", "evidence")
+        for s in bad:
+            strong = s.status == NOT_LISTED
+            t.add_row(
+                Text(s.vendor, "yellow" if strong else ""), str(s.requests), ", ".join(s.domains),
+                "seller domain" if strong else "traffic host only (seller domain unknown)",
+            )  # fmt: skip
+        console.print(t)
+    else:
+        console.print("  none")
+    unknown = [s.vendor for s in c.called if s.status == NO_DOMAIN]
+    ok = len([s for s in c.called if s.status == AUTHORISED])
+    console.print(f"  {ok} called sellers are listed.")
+    if unknown:
+        console.print(
+            Text(f"  Can't check (no ads.txt domain in rules.yaml): {', '.join(unknown)}", "dim")
+        )
+
+    console.print(Text(f"\nAuthorised DIRECT sellers never seen in session {c.session_id}", "bold"))
+    unseen = c.direct_unseen
+    if unseen:
+        t = Table("ad system domain", "WinAd vendor", "DIRECT lines", "traffic in session")
+        for s in unseen:
+            t.add_row(s.domain, s.vendor or "", str(s.direct), s.seen or "none")
+        console.print(t)
+    else:
+        console.print("  none")
+
+    console.print(
+        Text("\nUnclassified ad-context hosts matching an ads.txt domain (likely SSPs)", "bold")
+    )
+    view_note = (
+        "  none"
+        if c.has_ad_context
+        else "  can't tell: no request in this session is marked as ad context "
+        "(run `winad analyse` on it first)"
+    )
+    if c.likely_ssps:
+        t = Table("host", "requests", "ads.txt domain", "match", "WinAd vendor of that domain")
+        for h in c.likely_ssps:
+            t.add_row(
+                Text(h.host, "yellow"), str(h.requests), h.ads_txt_domain, h.how,
+                h.vendor or "no rule",
+            )  # fmt: skip
+        console.print(t)
+    else:
+        console.print(view_note)
+
+    work = c.work_list
+    console.print(Text("\nDIRECT sellers with no WinAd rule (classifier work list)", "bold"))
+    console.print("  " + (", ".join(s.domain for s in work) if work else "none"))
+
+    if c.problems:
+        console.print(Text("\nads.txt lines that don't parse", "bold"))
+        for p in c.problems:
+            console.print(Text(f"  {p.describe()}", "yellow"))

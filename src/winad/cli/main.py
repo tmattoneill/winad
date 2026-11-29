@@ -780,16 +780,35 @@ app.add_typer(enrich_app, name="enrich")
 def enrich(
     ctx: typer.Context,
     source: Annotated[
-        list[str] | None, typer.Option("--source", "-s", help="Only this configured source")
+        list[str] | None, typer.Option("--source", "-s", help="Only this source")
     ] = None,
+    session: Annotated[
+        int | None, typer.Option(help="Session whose declared domains to use (default: latest)")
+    ] = None,
+    db: DbOption = None,
 ) -> None:
-    """Fetch reference snapshots for the sources in enrichment.yaml into enrichment.db."""
+    """Fetch reference snapshots into enrichment.db: the publisher's ads.txt (for the domains
+    the session's bid requests declare) and any sources in enrichment.yaml."""
     if ctx.invoked_subcommand is not None:
         return
     # The only import of winad.enrich outside that package, and lazy: no other command loads it.
     from winad.enrich.cli import run_fetch
 
-    raise typer.Exit(code=run_fetch(Console(), only=source))
+    raise typer.Exit(
+        code=run_fetch(Console(), only=source, session=session, store_path=_db_path(db))
+    )
+
+
+@enrich_app.command("compare")
+def enrich_compare(
+    session: Annotated[int | None, typer.Option(help="Session id (default: the latest)")] = None,
+    db: DbOption = None,
+) -> None:
+    """Reference values beside what a session observed (ads.txt: sellers called but not
+    authorised, DIRECT sellers never seen, likely SSPs among unclassified hosts)."""
+    from winad.enrich.cli import run_compare
+
+    raise typer.Exit(code=run_compare(Console(), session=session, store_path=_db_path(db)))
 
 
 @enrich_app.command("map")

@@ -1,7 +1,7 @@
 # Enrichment (optional): outside context for what WinAd observed
 
-Status: **In progress** (29 Nov 2026). Branch: `enrichment/external-api`. E1 and E2 built; E3
-next; E4 to E6 not started.
+Status: **In progress** (29 Nov 2026). Branch: `enrichment/external-api`. E1, E2 and E3 built;
+E4 to E6 not started (waiting for review).
 
 ## Why, and where it stops
 
@@ -138,6 +138,27 @@ capture.
   not deployment data, so it ships in the package.
 - **Seller IDs:** where a bid request carries a publisher or seller ID (`site.publisher.id`,
   `schain` nodes, bidder params), compare it with the account IDs listed for that seller.
+  *Not built in E3* (not one of its three comparisons). Medal's requests carry no `schain`,
+  and `site.publisher.id` only from Prebid Server, PubMatic and Smaato.
+
+### As built (E3)
+
+- `winad enrich` always includes ads.txt unless `enrichment.yaml` has
+  `ads_txt: {type: ads_txt, enabled: false}`. With no session to take a domain from, it
+  fetches nothing and creates no file. `domains:` on that source overrides the declared ones.
+- `winad enrich compare [--session N]` prints the three lists, the work list and unparseable
+  lines; `winad enrich map ads_txt` lists every ad system with its vendor and what the session
+  did with it. Surfacing in `winad check` and the report is E6.
+- **Called** means bid requests (Fetch/XHR to an SSP, or a Prebid hook event), not sync pixels.
+  A seller whose only traffic was syncs counts as never seen, labelled "sync only".
+- **Not listed** is reported only for a vendor with explicit `ads_txt` domains in `rules.yaml`.
+  A vendor with none is checked against its traffic hosts and labelled "traffic host only
+  (seller domain unknown)"; a vendor with no rule at all is "can't check". So every SSP rule
+  that has a known seller domain now lists it, even when it equals the host.
+- Likely SSPs match an ads.txt domain by subdomain, or by the same registrable name
+  (`yahoo.co.jp` vs `yahoo.com`), and show the WinAd vendor behind that domain. Matching needs
+  ad-context marks: on an old session run `winad analyse` first, or the list says it can't tell.
+- The session store is opened read-only; enrichment never migrates or writes it.
 
 ### What ads.txt teaches the classifier
 
@@ -152,6 +173,23 @@ Motorik, PGAM, Rich Audience, Rise (`risecodes.com`), Teal, Videoheroes, Vistars
 (`wpartner.pl`) and Yahoo. Sparteo is listed under `flashb.id`. One line was malformed
 (`motorik.io 5001589, DIRECT`, missing the comma after the domain; fixed the same day), which
 is the kind of thing the parser should report.
+
+**First E3 run** (29 Nov 2026, live file via the 302 to
+`cloud.aditude.io/adstxt/.../medal.tv/ads.txt`, 320 lines, 73 ad systems, no unparseable lines;
+compared with the 2-hour soak, session 2):
+
+- All 15 work-list sellers above are confirmed `DIRECT` in the live file. Two more have no
+  rule: `snack-media.com` and `oko.uk` (both `DIRECT`). `medal.tv, 1, DIRECT` sits under "The
+  Trade Desk (OpenPath)" and is treated as the publisher's own line. 33 of 73 ad system domains
+  resolve to a WinAd vendor.
+- Called but not in ads.txt, by seller domain: Nexx360 (`nexx360.io`, 610 bid requests),
+  Criteo (23), Bidswitch (3). By traffic host only (seller domain unknown): Cootlogix (860),
+  Yellowblue (305), The Trade Desk (281, OpenPath has no separate seller domain).
+- DIRECT sellers never bid to: Adform, Sharethrough and Pubx.ai (sync traffic only).
+- Likely SSPs among unclassified ad-context hosts: `a.amxrtb.com` (AMX's seller domain; AMX's
+  rule only knows `a-mo.net`), `hb.trustedstack.com`, `router.infolinks.com`,
+  `sync.richaudience.com`, `sync.connectad.io`, `hb.yahoo.net`, `csync.loopme.me` and others.
+  These are the evidence to write the missing rules from; WinAd does not guess traffic hosts.
 
 ## Name mapping
 
@@ -223,7 +261,7 @@ Managing it:
 | --- | --- | --- |
 | E1 | `winad/enrich/` skeleton: config loader, registry, `enrichment.db`, reference format, `file` source, `winad enrich` (no-op without config) | With no config, every existing command's output is byte-identical and the test suite makes no network call. **Built 29 Nov:** `tests/test_enrich_isolation.py` proves `sessions`, `check` (overview, JSON, video, ids) and `requests` are byte-identical with an `enrichment.yaml` and `enrichment.db` present, and that loading the CLI never loads `winad.enrich`; enrichment tests run under a `no_network` fixture |
 | E2 | Mapping layer and `winad enrich map`, tested against a synthetic wrapper file | Resolution order and coverage figure proven by tests; unmapped values are listed, not lost. **Built 29 Nov:** `winad/enrich/mapping.py`, `tests/test_enrich_mapping.py`. Coverage is the impression-weighted share of *bidder* values resolved to a WinAd vendor; channels and ignored values are counted beside it, not in it. An empty `--stub` entry counts as unmapped. `--stub` rewrites the file (comments are not kept) after saving `<name>.yaml.bak` |
-| E3 | ads.txt source, `ads_txt` domains on vendor rules, the three ads.txt comparisons | A Medal session lists sellers called but not authorised, direct sellers never seen, and a test fixture with a malformed line reports it |
+| E3 | ads.txt source, `ads_txt` domains on vendor rules, the three ads.txt comparisons | A Medal session lists sellers called but not authorised, direct sellers never seen, and a test fixture with a malformed line reports it. **Built 29 Nov:** `winad/enrich/adstxt.py`, `compare_adstxt.py`, `session.py`, `sources/ads_txt.py`, `winad enrich compare`; `tests/test_enrich_adstxt.py` replays the redacted Medal fixture end to end with a fake fetcher. First live run is under "What ads.txt teaches the classifier" |
 | E4 | Sincera source and the three Sincera comparisons | A Medal session shows observed refresh beside Sincera's (expect about 30 s vs 33 s) |
 | E5 | Aditude source (v2 metrics endpoint) filling baseline rows; first mapping file for this deployment | Mapping coverage above 95% of impressions; "expected but not seen" bidder list matches a manual check |
 | E6 | Surfacing: `winad check` rows, a "Reference" section in the HTML report, optional dashboard columns | Report renders identically without enrichment, and with it adds only the Reference section |

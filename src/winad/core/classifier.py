@@ -28,6 +28,9 @@ class Rule:
     host_contains: tuple[str, ...] = ()
     path_contains: tuple[str, ...] = ()
     path_regex: re.Pattern[str] | None = None
+    # Seller domains this vendor uses in ads.txt / sellers.json, which often differ from its
+    # traffic hosts (indexexchange.com vs casalemedia.com). Not used for classification.
+    ads_txt: tuple[str, ...] = ()
 
     def matches(self, host: str, path: str) -> bool:
         """All specified fields must match; any value within a field may match."""
@@ -58,6 +61,7 @@ class Rule:
             return tuple(str(v).lower() if lower else str(v) for v in values)
 
         regex = match.get("path_regex")
+        ads_txt = raw.get("ads_txt") or ()
         return cls(
             vendor=str(raw["vendor"]),
             category=str(raw["category"]),
@@ -66,6 +70,9 @@ class Rule:
             host_contains=as_tuple("host_contains", lower=True),
             path_contains=as_tuple("path_contains", lower=False),
             path_regex=re.compile(regex, re.IGNORECASE) if regex else None,
+            ads_txt=tuple(
+                str(d).lower() for d in ([ads_txt] if isinstance(ads_txt, str) else ads_txt)
+            ),
         )
 
 
@@ -93,6 +100,43 @@ class Classifier:
         self.bidder_codes = {k.lower(): v for k, v in (bidder_codes or {}).items()}
         self.buyers = {b: tuple(h.lower() for h in hosts) for b, hosts in (buyers or {}).items()}
         self._buyer_patterns = [(b, _host_pattern(h)) for b, h in self.buyers.items() if h]
+
+    # Categories whose own hosts can double as their ads.txt seller domain (pubmatic.com).
+    _SELLER_CATEGORIES = ("ssp", "video", "ad_server", "ad_library")
+
+    def vendor_for_ads_txt(self, domain: str) -> str | None:
+        """The vendor behind an ads.txt ad system domain: an explicit `ads_txt` entry first,
+        then a seller-type rule whose host matches the domain (or a parent of it)."""
+        domain = domain.strip().lower()
+        for rule in self.rules:
+            if domain in rule.ads_txt:
+                return rule.vendor
+        for rule in self.rules:
+            if rule.category in self._SELLER_CATEGORIES and any(
+                domain == h or domain.endswith("." + h) for h in rule.host_suffix
+            ):
+                return rule.vendor
+        return None
+
+    def explicit_ads_txt(self, vendor: str) -> tuple[str, ...]:
+        """Only the `ads_txt` entries listed for `vendor` (no host fallback)."""
+        out: dict[str, None] = {}
+        for rule in self.rules:
+            if rule.vendor == vendor:
+                out.update(dict.fromkeys(rule.ads_txt))
+        return tuple(out)
+
+    def ads_txt_domains(self, vendor: str) -> tuple[str, ...]:
+        """Every domain that would resolve to `vendor` in ads.txt: its explicit `ads_txt`
+        entries, then the hosts of its seller-type rules."""
+        out: dict[str, None] = {}
+        for rule in self.rules:
+            if rule.vendor == vendor:
+                out.update(dict.fromkeys(rule.ads_txt))
+        for rule in self.rules:
+            if rule.vendor == vendor and rule.category in self._SELLER_CATEGORIES:
+                out.update(dict.fromkeys(rule.host_suffix))
+        return tuple(out)
 
     def vendors(self) -> list[str]:
         """Every vendor name in the rules, in rule order, without duplicates."""
