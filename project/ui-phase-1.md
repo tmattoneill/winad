@@ -64,7 +64,7 @@ lists them. Tests: `tests/test_api_<area>.py` and `ui/src/**/*.test.ts(x)`.
 | U0 foundation | **done** (29 Nov 2026), see "U0 as built" below |
 | U1 Findings + Brief | not started |
 | U2 Live | not started |
-| U3 Console + Creatives | not started |
+| U3 Console + Creatives | **done** (29 Nov 2026): `/api/sessions/{id}/console` (grouped by normalised message, ad-vendor errors first, entries linked by network request id or the URL a CORS message quotes) and `/api/sessions/{id}/creatives` + `/api/creatives/{sha}` (images joined to bids by URL or frame, markup as text); on soak session 2 the LiveRamp CORS group (304) opens its failed requests; counts match `winad creatives` on sessions 2-5 |
 | U4 Auctions | not started |
 | Integration, build, Ctrl+C opens the UI | not started |
 

@@ -1,5 +1,119 @@
-// API types and hooks for the creatives area. Placeholder created by U0; owned by step U3
-// (see project/ui-phase-1.md, file ownership). Build on ./client (apiGet, apiPost) and the
-// patterns in ./core (TanStack Query hooks with typed responses).
+// Types and TanStack Query hooks for the creatives area. Mirrors
+// src/winad/api/routes/creatives.py.
 
-export {};
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { apiGet } from "./client";
+import type { SessionRef } from "./core";
+
+export type CreativeKind = "image" | "html" | "vast";
+export type CreativeGroup = "advertiser" | "bidder" | "size" | "none";
+
+export interface Creative {
+  id: string;
+  kind: CreativeKind;
+  sha256: string;
+  mime_type: string | null;
+  width: number | null;
+  height: number | null;
+  size: string | null;
+  bytes: number | null;
+  served: number;
+  first_seen: number | null;
+  hosts: string[];
+  vendor: string | null;
+  bidder: string | null;
+  bid_vendor: string | null;
+  bidder_vendor: string | null;
+  buyers: string[];
+  adomain: string[];
+  advertiser: string | null;
+  price: number | null;
+  currency: string | null;
+  price_source: "hook" | "bid response" | null;
+  crid: string | null;
+  won: number;
+  join: "markup" | "frame" | "bid" | null;
+  markup_id: string | null;
+  request_rows: number[];
+  example_url: string | null;
+  icon: boolean;
+  group: string | null;
+}
+
+export interface CreativeGroupSummary {
+  key: string;
+  count: number;
+  served: number;
+  unknown: boolean;
+}
+
+export interface VideoMedia {
+  url: string;
+  type: string | null;
+  size: string | null;
+  bitrate: number | null;
+  ad_system: string | null;
+  advertiser: string | null;
+  requested: boolean;
+}
+
+export interface CreativesResponse {
+  session_id: number;
+  group: CreativeGroup;
+  total: number;
+  items: Creative[];
+  groups: CreativeGroupSummary[];
+  counts: Record<CreativeKind, number> & { icons_hidden: number };
+  unpriced: number;
+  video_media: VideoMedia[];
+}
+
+export interface CreativeRequest {
+  id: number;
+  method: string | null;
+  url: string;
+  host: string | null;
+  status: number | null;
+  wall_time: number | null;
+  resource_type: string | null;
+  vendor: string | null;
+}
+
+export interface HookBid {
+  type: string;
+  bidder: string | null;
+  cpm: number | null;
+  currency: string | null;
+  size: string | null;
+  ad_unit: string | null;
+  auction_id: string | null;
+  wall_time: number | null;
+}
+
+export interface CreativeDetail {
+  session_id: number;
+  item: Creative;
+  markup: { id: string; kind: "html" | "vast"; text: string; length: number; clipped: boolean } | null;
+  requests: CreativeRequest[];
+  bids: HookBid[];
+  images: Creative[];
+}
+
+export function useCreatives(session: SessionRef | null, group: CreativeGroup, icons: boolean) {
+  return useQuery({
+    queryKey: ["creatives", session ?? "latest", group, icons] as const,
+    queryFn: ({ signal }) =>
+      apiGet<CreativesResponse>(`sessions/${session}/creatives`, { group, all: icons ? 1 : undefined }, { signal }),
+    enabled: session !== null,
+    placeholderData: keepPreviousData,
+  });
+}
+
+export function useCreative(session: SessionRef | null, id: string | null) {
+  return useQuery({
+    queryKey: ["creative", session ?? "latest", id] as const,
+    queryFn: ({ signal }) => apiGet<CreativeDetail>(`creatives/${id}`, { session }, { signal }),
+    enabled: session !== null && id !== null,
+    staleTime: 60_000,
+  });
+}
