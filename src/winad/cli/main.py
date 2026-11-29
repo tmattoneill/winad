@@ -770,6 +770,28 @@ def verify(
         raise typer.Exit(code=1)
 
 
+enrich_app = typer.Typer(
+    help="Optional: fetch outside reference data to compare with sessions (never during capture)."
+)
+app.add_typer(enrich_app, name="enrich")
+
+
+@enrich_app.callback(invoke_without_command=True)
+def enrich(
+    ctx: typer.Context,
+    source: Annotated[
+        list[str] | None, typer.Option("--source", "-s", help="Only this configured source")
+    ] = None,
+) -> None:
+    """Fetch reference snapshots for the sources in enrichment.yaml into enrichment.db."""
+    if ctx.invoked_subcommand is not None:
+        return
+    # The only import of winad.enrich outside that package, and lazy: no other command loads it.
+    from winad.enrich.cli import run_fetch
+
+    raise typer.Exit(code=run_fetch(Console(), only=source))
+
+
 def _print_checks(checks: list) -> bool:
     table = Table("check", "recording", "stored", "")
     for c in checks:

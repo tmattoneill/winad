@@ -1,6 +1,7 @@
 # Enrichment (optional): outside context for what WinAd observed
 
-Status: **Proposed** (29 Nov 2026). Branch: `enrichment/external-api`. Nothing here is built yet.
+Status: **In progress** (29 Nov 2026). Branch: `enrichment/external-api`. E1 built; E2 and E3
+next; E4 to E6 not started.
 
 ## Why, and where it stops
 
@@ -220,7 +221,7 @@ Managing it:
 
 | | Scope | Done when |
 | --- | --- | --- |
-| E1 | `winad/enrich/` skeleton: config loader, registry, `enrichment.db`, reference format, `file` source, `winad enrich` (no-op without config) | With no config, every existing command's output is byte-identical and the test suite makes no network call |
+| E1 | `winad/enrich/` skeleton: config loader, registry, `enrichment.db`, reference format, `file` source, `winad enrich` (no-op without config) | With no config, every existing command's output is byte-identical and the test suite makes no network call. **Built 29 Nov:** `tests/test_enrich_isolation.py` proves `sessions`, `check` (overview, JSON, video, ids) and `requests` are byte-identical with an `enrichment.yaml` and `enrichment.db` present, and that loading the CLI never loads `winad.enrich`; enrichment tests run under a `no_network` fixture |
 | E2 | Mapping layer and `winad enrich map`, tested against a synthetic wrapper file | Resolution order and coverage figure proven by tests; unmapped values are listed, not lost |
 | E3 | ads.txt source, `ads_txt` domains on vendor rules, the three ads.txt comparisons | A Medal session lists sellers called but not authorised, direct sellers never seen, and a test fixture with a malformed line reports it |
 | E4 | Sincera source and the three Sincera comparisons | A Medal session shows observed refresh beside Sincera's (expect about 30 s vs 33 s) |
