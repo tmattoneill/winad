@@ -444,17 +444,41 @@ Every list endpoint takes the same `q`, returns cursors, and filters and sorts i
 
 ## 10. Build order
 
+Scope decision (29 Nov 2026): **UI Phase I is five screens: Brief, Live, Auctions (waterfall),
+Console and Creatives.** Everything else is UI Phase II. Mockups of the five are on the
+"WinAd Terminal: Brief and Live" design canvas in Matt's claude.ai account
+(<https://claude.ai/artifact/MifJypzhnX1AEYx2XDNsN4>); a snapshot is in
+[`ui/canvases/`](ui/canvases/README.md).
+
+### UI Phase I
+
 | Step | Scope | Done when |
 | --- | --- | --- |
-| U0 | API over existing checks and requests; app shell, session picker, query bar | Brief and Network work on the soak database |
-| U1 | Findings table and Brief cards with evidence links and "copy as note" | Every flag from `winad check` is a card that opens its rows |
-| U2 | Live bus, SSE and the Live screen (Bidders and Events modes) | A capture started from the UI shows bids within a second |
-| U3 | Bidders and vendor pages, Identity matrix, Video funnel, Creatives, Console | `winad check`, `check video`, `check ids` and `report` are all answerable in the UI |
-| U4 | Stitched auctions (with Phase 3): Auctions waterfall, Live auctions mode, Money | An auction in the UI matches DevTools for the same page load |
-| U5 | Compare, saved views, markers, screenshot-safe mode | Prebid 9 baseline compared with a Prebid 11 session |
-| U6 | WebView2 shell, tray, packaging into the `.exe` | Double-click to run on a clean Windows box |
+| U0 | API over existing checks and requests; app shell, session picker, query bar; a request detail drawer (headers, payload, response, parsed, timing) | A request can be opened from any screen on the soak database |
+| U1 | Findings table and the Brief screen, with evidence links and "copy as note" | Every flag from `winad check` is a card that opens its rows |
+| U2 | Live bus, SSE and the Live screen (Bidders mode and the event tail) | A capture started from the UI shows bids within a second |
+| U3 | Console (grouped, linked to requests and findings) and Creatives (gallery, detail, markup as text) | The LiveRamp CORS errors open their requests; `winad creatives` is answerable in the UI |
+| U4 | Auctions list and waterfall | An auction in the UI matches DevTools for the same page load |
 
-U0 to U3 need no new capture work. U4 depends on Phase 3 stitching.
+Notes on Phase I:
+
+- With no Network screen yet, the request detail drawer in U0 is where "open evidence" and
+  "open in Network" land. The Live bidder table stands in for the Bidders screen.
+- The waterfall does not have to wait for all of Phase 3 stitching. Prebid hook events already
+  carry `auction_id`, so client-side bidders can be drawn from `ad_events` alone; Prebid Server
+  seats come from the parsed response of the same auction's `/openrtb2/auction` call; the GAM
+  request and render are joined by ad unit and time. Sessions captured without hooks fall back
+  to the 3-second grouping in `find_auctions`, marked as inferred.
+- U0 to U3 need no new capture work.
+
+### UI Phase II
+
+| Step | Scope | Done when |
+| --- | --- | --- |
+| U5 | Bidders and vendor pages, Money, Video funnel, Identity and consent | `winad check <vendor>`, `check video` and `check ids` are answerable in the UI |
+| U6 | Network (full table), Sessions, Capture health, Rules | DevTools-grade browsing of any request; unknown hosts become rule proposals |
+| U7 | Compare, saved views, markers, screenshot-safe mode | Prebid 9 baseline compared with a Prebid 11 session |
+| U8 | WebView2 shell, tray, packaging into the `.exe` | Double-click to run on a clean Windows box |
 
 ## 11. Open questions
 
