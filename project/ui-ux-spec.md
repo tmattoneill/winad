@@ -1,6 +1,7 @@
 # UI / UX design spec: the WinAd terminal
 
-Status: **Proposed** (29 Nov 2026). Nothing here is built. It is written against the store as
+Status: **UI Phase I built** (29 Nov 2026; Brief, Live, Auctions, Console, Creatives; see
+[ui-phase-1.md](ui-phase-1.md)). Phase II is not started. It is written against the store as
 it stands at schema v2 (`requests`, `headers`, `bodies`, `blobs`, `ad_events`, `parsed`,
 `console`, `targets`, `websocket_frames`) and the checks in `analysis/checks.py`.
 

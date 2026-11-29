@@ -4,6 +4,12 @@ Newest first. One line each, with the reason. Link a project doc when there's mo
 
 | Date | Decision | Why |
 | --- | --- | --- |
+| 2026-11-29 | The UI is a local web app (React + TypeScript in `ui/`, Starlette API in `winad/api/`, `winad ui`); its build in `src/winad/ui_dist/` is committed and ships as package data | No Node at runtime or in the `.exe`; reachable from the Mac host with `--listen` ([spec](ui-ux-spec.md), [plan](ui-phase-1.md)) |
+| 2026-11-29 | UI findings are computed from `checks.py` at request time and cached per session (no findings table yet); mutes live in the browser | Phase I needs ranking and evidence, not cross-session history; a table comes with Compare |
+| 2026-11-29 | Prebid hook counts are per bid ID: `bidRequested` fires once per bidder per auction but outcomes fire per bid, and every timeout also fires `noBid`; timeouts are taken out of no-bids | Rates mixed units and went over 100% on live sessions 4 and 5 |
+| 2026-11-29 | `outcome='failed'` counts as failed even with a 2xx status | Those rows are browser blocks after the server answered (ORB, CORS), e.g. LiveRamp's envelope; `failure_kind()` names them |
+| 2026-11-29 | The query compiler lives in `winad/core/query.py` (re-exported by `api/query.py`) | Analysis (findings evidence) and the API share it without analysis depending on the API |
+| 2026-11-29 | Ctrl+C in a capture ends the session, quits the app WinAd launched, and (from the desktop launcher) opens the session in `winad ui` | A user-controlled end to a session; clicking X only hides Medal in the tray |
 | 2026-11-29 | `cli/main.py` is the one module outside `winad/enrich/` that may import it, and only lazily inside the `enrich` command; a test enforces this | `winad enrich` must be registered somewhere; every other command must not load enrichment ([spec](enrichment.md)) |
 | 2026-11-29 | The publisher's ads.txt is a table-stakes reference: first enrichment source built, no key or config, fetched for the domains the app's own bid requests declare; vendor rules gain `ads_txt` seller domains | Public and present for every deployment; checks seller authorisation and surfaces vendors the classifier lacks ([spec](enrichment.md)) |
 | 2026-11-29 | Name mapping between a wrapper's values and WinAd vendors is a per-deployment file, applied at comparison time, with unmapped values flagged and coverage shown | Aditude reports Prebid codes and channel labels; WinAd uses company names; fixes must reach old sessions ([spec](enrichment.md)) |

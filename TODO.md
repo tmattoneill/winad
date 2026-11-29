@@ -42,6 +42,18 @@ into their `project/phase-*.md` doc.
 - [ ] Watch for a Medal auto-update during a capture and confirm the relaunch (only crash and tray quit seen so far)
 - [ ] Decide whether to trim stored data before Phase 2 retention (~440 MB per 2-hour session: initiator stacks, raw headers and cookies)
 - [ ] Capture a Prebid 9.x baseline session before Prebid 11 goes live (date TBC)
+- [ ] Try the full desktop flow live: shortcut, use Medal, Ctrl+C: Medal closes and `winad ui` opens the session in the browser; also Ctrl+C on `winad ui` while a capture started from the UI is running (tested with fakes only)
+
+## UI Phase I follow-ups ([plan](project/ui-phase-1.md))
+
+- [ ] Bug: `analysis/creatives.py` `_bids_with_markup` misreads IX / Prebid Server VAST responses (picks a non-bid node: prices 4 and 233041, size "23", seat "1"); `winad creatives` shows the same; the UI corrects it only where a hook creative id matches
+- [ ] SVG creatives (Criteo, Flashtalking icons) show as placeholders: `/api/blobs` serves SVG as a download; add a sanitised raster or an `<img>`-only SVG route
+- [ ] Auctions nav badge uses the hook auction count, so sessions without hooks (e.g. the soak) show none though the screen lists inferred auctions
+- [ ] Join client bidders to their request by the auction id (`tid`) many bidders put in the request, instead of vendor + time
+- [ ] Findings "new / resolved since baseline" and `seen_in` across sessions (needs findings computed for the baseline too); a baseline picker in the UI
+- [ ] Rules from the spec not built yet: rejected bids, price-bucket clipping, deal IDs never winning, duplicate client + s2s calls, consent differences
+- [ ] Live: running-auction progress bars, `t` tree and `m` markers; start capture with profile/duration choice; bus-sourced tail lines can't open the drawer (no row id yet)
+- [ ] Console findings card and Creatives "open winning auction" / export; VAST as a parsed tree
 
 ## Backlog
 
@@ -52,7 +64,6 @@ into their `project/phase-*.md` doc.
 - [ ] Confirm Medal's outstream renderer, and whether Aditude's player is JW Player-based
 - [ ] Option to launch the app onto the logged-in desktop when WinAd runs over SSH
 - [ ] Flaky: `tests/test_capture_session.py::test_health_samples_recorded` fails about 1 run in 10 (timing)
-- [ ] Phase 2: HAR export, REST + SSE API, CLI, retention
 - [ ] Phase 3: parsers, hooks, auction and video stitching, ID propagation
 - [ ] Phase 4: proxy tap, de-duplication, load testing, `.exe` packaging
 

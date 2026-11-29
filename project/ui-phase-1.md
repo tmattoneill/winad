@@ -1,6 +1,6 @@
 # UI Phase I: build plan
 
-Status: **In progress** (29 Nov 2026), branch `ui/dashboard`. Implements section 10 "UI Phase I"
+Status: **Built** (29 Nov 2026), branch `ui/dashboard`. Implements section 10 "UI Phase I"
 of [ui-ux-spec.md](ui-ux-spec.md) (U0 to U4: Brief, Live, Auctions, Console, Creatives). The
 spec is the source of truth for behaviour; this file records build decisions and who owns
 which files while several agents work in parallel.
@@ -68,7 +68,7 @@ lists them. Tests: `tests/test_api_<area>.py` and `ui/src/**/*.test.ts(x)`.
 | U3 Console + Creatives | **done** (29 Nov 2026): `/api/sessions/{id}/console` (grouped by normalised message, ad-vendor errors first, entries linked by network request id or the URL a CORS message quotes) and `/api/sessions/{id}/creatives` + `/api/creatives/{sha}` (images joined to bids by URL or frame, markup as text); on soak session 2 the LiveRamp CORS group (304) opens its failed requests; counts match `winad creatives` on sessions 2-5 |
 | U4 Auctions | **done** (29 Nov 2026): `analysis/auctions.py` stitches hooks + PBS seats + GAM (hb_adid, else unit + time) at request time, cached per session; inferred fallback from `find_auctions` (moved there from `tools/dashboard_export.py`) |
 | Integration polish | **done** (29 Nov 2026): ticker shows findings counts (critical / warn), nav badges (Brief = critical + warn, Auctions, Console errors); `SeverityGlyph` `insight` (◆); money below a cent keeps two significant figures everywhere (`fmtMoney`); shared `app/keys.ts` (`typing`, `useScreenKeys`) and `app/clipboard.ts` (`copyText`); `Table` column `className`/`wrap` and contained scroll-to-selected; Auctions list fits at 1440 and 1280 (compact columns, resizable split, ms column hides under 480 px); auction deep link `?a=<id>` (findings carry `auction`, e.g. `bid.late`); query compiler moved to `core/query.py`; lifespan stops a UI-started capture on server shutdown |
-| Build committed (`ui_dist`) | not started (integrator) |
+| Build committed (`ui_dist`) | **done** (29 Nov 2026): `src/winad/ui_dist/` un-ignored and committed; `winad ui` serves it from the package path (checked: index, asset, 401 without the token) |
 
 ## U0 as built
 
@@ -83,8 +83,8 @@ U0-owned files (ask first if one truly needs a change).
   upgrades a schema-v1 store, like every command); the API itself only ever opens read-only
   connections and answers 409 on a v1 store.
 - Build the front end: `cd ui && npm ci && npm run build` (writes `src/winad/ui_dist/`).
-  `src/winad/ui_dist/` is **git-ignored for now**; integration commits the build (and removes
-  the ignore line). `pyproject.toml` already lists it as a hatch artifact so a built copy ships.
+  `src/winad/ui_dist/` is committed: rebuild and commit it with any front-end change.
+  `pyproject.toml` lists it as a hatch artifact so it ships in the wheel.
 - Dev mode with hot reload: in one shell `WINAD_UI_TOKEN=dev uv run winad ui --no-browser`, in
   another `cd ui && WINAD_UI_TOKEN=dev npm run dev`, then open <http://127.0.0.1:5173/>. The Vite
   proxy forwards `/api` to 8765 (override with `WINAD_API`) and adds the token header.
