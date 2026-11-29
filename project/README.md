@@ -11,6 +11,7 @@ links here; it stays short and holds only north-star instructions.
 | [phase-1-capture-core.md](phase-1-capture-core.md) | Done | Phase 1 spec, soak results and findings |
 | [phase-2-explore.md](phase-2-explore.md) | Built; live acceptance pending | Phase 2: checks, hooks, parsers, creatives, HAR, report |
 | [reference/aditude-insights-api.md](reference/aditude-insights-api.md) | Reference | Aditude Insights API v2: endpoints, params, metrics, dimensions (text of `aditude_api_docs.pdf`) |
+| [reference/sincera-api.md](reference/sincera-api.md) | Reference | Sincera publisher API: endpoint, auth, response fields, live findings |
 
 ## Adding a doc
 
