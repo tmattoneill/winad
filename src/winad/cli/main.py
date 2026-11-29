@@ -792,6 +792,23 @@ def enrich(
     raise typer.Exit(code=run_fetch(Console(), only=source))
 
 
+@enrich_app.command("map")
+def enrich_map(
+    source: Annotated[str, typer.Argument(help="Configured source name, e.g. aditude")],
+    stub: Annotated[
+        bool, typer.Option(help="Add unmapped values to the mapping file as empty entries")
+    ] = False,
+    session: Annotated[int | None, typer.Option(help="Session id (default: the latest)")] = None,
+    db: DbOption = None,
+) -> None:
+    """How a source's names resolve to WinAd vendors, with mapping coverage."""
+    from winad.enrich.cli import run_map
+
+    raise typer.Exit(
+        code=run_map(Console(), source, stub=stub, session=session, store_path=_db_path(db))
+    )
+
+
 def _print_checks(checks: list) -> bool:
     table = Table("check", "recording", "stored", "")
     for c in checks:

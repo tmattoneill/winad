@@ -24,7 +24,7 @@ into their `project/phase-*.md` doc.
 ## Enrichment (optional) ([spec](project/enrichment.md), branch `enrichment/external-api`)
 
 - [x] E1 skeleton: `winad/enrich/` config, static registry, `enrichment.db`, reference format, `file` source, `winad enrich` (no-op without config); isolation tests
-- [ ] E2 mapping layer and `winad enrich map <source>` (`--stub`), tested against a synthetic wrapper file
+- [x] E2 mapping layer and `winad enrich map <source>` (`--stub`), tested against a synthetic wrapper file
 - [ ] E3 ads.txt source, `ads_txt` seller domains on vendor rules, the three ads.txt comparisons
 - E4 (Sincera), E5 (Aditude) and E6 (surfacing) wait until E1-E3 are reviewed
 

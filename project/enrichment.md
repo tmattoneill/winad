@@ -1,6 +1,6 @@
 # Enrichment (optional): outside context for what WinAd observed
 
-Status: **In progress** (29 Nov 2026). Branch: `enrichment/external-api`. E1 built; E2 and E3
+Status: **In progress** (29 Nov 2026). Branch: `enrichment/external-api`. E1 and E2 built; E3
 next; E4 to E6 not started.
 
 ## Why, and where it stops
@@ -222,7 +222,7 @@ Managing it:
 | | Scope | Done when |
 | --- | --- | --- |
 | E1 | `winad/enrich/` skeleton: config loader, registry, `enrichment.db`, reference format, `file` source, `winad enrich` (no-op without config) | With no config, every existing command's output is byte-identical and the test suite makes no network call. **Built 29 Nov:** `tests/test_enrich_isolation.py` proves `sessions`, `check` (overview, JSON, video, ids) and `requests` are byte-identical with an `enrichment.yaml` and `enrichment.db` present, and that loading the CLI never loads `winad.enrich`; enrichment tests run under a `no_network` fixture |
-| E2 | Mapping layer and `winad enrich map`, tested against a synthetic wrapper file | Resolution order and coverage figure proven by tests; unmapped values are listed, not lost |
+| E2 | Mapping layer and `winad enrich map`, tested against a synthetic wrapper file | Resolution order and coverage figure proven by tests; unmapped values are listed, not lost. **Built 29 Nov:** `winad/enrich/mapping.py`, `tests/test_enrich_mapping.py`. Coverage is the impression-weighted share of *bidder* values resolved to a WinAd vendor; channels and ignored values are counted beside it, not in it. An empty `--stub` entry counts as unmapped. `--stub` rewrites the file (comments are not kept) after saving `<name>.yaml.bak` |
 | E3 | ads.txt source, `ads_txt` domains on vendor rules, the three ads.txt comparisons | A Medal session lists sellers called but not authorised, direct sellers never seen, and a test fixture with a malformed line reports it |
 | E4 | Sincera source and the three Sincera comparisons | A Medal session shows observed refresh beside Sincera's (expect about 30 s vs 33 s) |
 | E5 | Aditude source (v2 metrics endpoint) filling baseline rows; first mapping file for this deployment | Mapping coverage above 95% of impressions; "expected but not seen" bidder list matches a manual check |
