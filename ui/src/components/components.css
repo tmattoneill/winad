@@ -81,6 +81,9 @@
 .sev-ref {
   color: var(--state-ref);
 }
+.sev-insight {
+  color: var(--accent);
+}
 
 /* -- tile -- */
 .tile {
@@ -246,6 +249,11 @@
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+/* A td's height is a minimum, so wrapped cells grow the row. */
+.table td.wrap {
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 .table td.mono {
   font-family: var(--font-mono);

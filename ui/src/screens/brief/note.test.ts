@@ -47,7 +47,7 @@ describe("copy as note", () => {
         latency_ms: 1720,
         value_at_risk: [{ currency: "USD", value: 0.0025, upper_bound: true }],
       }),
-    ).toBe("40% of auctions affected (2); latency 1720 ms; value at risk $0.00250 (upper bound)");
+    ).toBe("40% of auctions affected (2); latency 1720 ms; value at risk $0.0025 (upper bound)");
     const text = noteText(finding({ impact: {} }), { sessionId: 1 });
     expect(text).not.toContain("Impact:");
   });

@@ -11,6 +11,10 @@ export interface Column<T> {
   /** Server or client sort key; the header is clickable when set. */
   sortKey?: string;
   title?: (row: T) => string | undefined;
+  /** Extra class on the column's header and cells (e.g. to hide it in a narrow panel). */
+  className?: string;
+  /** Let cell text wrap onto several lines instead of one ellipsised line. */
+  wrap?: boolean;
   render: (row: T) => ReactNode;
 }
 
@@ -29,6 +33,23 @@ export interface TableProps<T> {
   empty?: ReactNode;
   footer?: ReactNode;
   label?: string;
+  /** Keep the selected row visible by scrolling the table (only the table, never the page)
+   * when the selection changes. Default true. */
+  scrollSelected?: boolean;
+}
+
+/** Scroll `wrap` (only) so that `row` is visible below the sticky header. */
+export function scrollRowIntoView(wrap: HTMLElement, row: HTMLElement): void {
+  const head = wrap.querySelector("thead")?.getBoundingClientRect().height ?? 0;
+  const box = wrap.getBoundingClientRect();
+  const r = row.getBoundingClientRect();
+  if (r.top < box.top + head) wrap.scrollTop -= box.top + head - r.top;
+  else if (r.bottom > box.bottom) wrap.scrollTop += r.bottom - box.bottom;
+}
+
+function cellClass(c: { align?: "left" | "right"; mono?: boolean; wrap?: boolean; className?: string }): string | undefined {
+  const parts = [c.align === "right" ? "right" : "", c.mono ? "mono" : "", c.wrap ? "wrap" : "", c.className ?? ""];
+  return parts.filter(Boolean).join(" ") || undefined;
 }
 
 /** Dense table: 24 px rows, sortable headers, keyboard selection (↑ ↓ j k, Home, End,
@@ -47,15 +68,17 @@ export default function Table<T>({
   empty,
   footer,
   label,
+  scrollSelected = true,
 }: TableProps<T>) {
+  const wrapRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLTableSectionElement>(null);
   const selectedIndex = rows.findIndex((r) => rowKey(r) === selectedKey);
 
   useEffect(() => {
-    if (selectedIndex < 0) return;
-    const el = bodyRef.current?.children[selectedIndex] as HTMLElement | undefined;
-    el?.scrollIntoView?.({ block: "nearest" });
-  }, [selectedIndex]);
+    if (!scrollSelected || selectedIndex < 0 || !wrapRef.current) return;
+    const el = bodyRef.current?.children[selectedIndex];
+    if (el instanceof HTMLElement) scrollRowIntoView(wrapRef.current, el);
+  }, [scrollSelected, selectedIndex, selectedKey]);
 
   const move = (delta: number) => {
     if (!rows.length || !onSelect) return;
@@ -92,11 +115,11 @@ export default function Table<T>({
   const desc = sort?.startsWith("-") ?? false;
 
   return (
-    <div className="table-wrap" tabIndex={0} onKeyDown={onKeyDown} aria-label={label}>
+    <div className="table-wrap" ref={wrapRef} tabIndex={0} onKeyDown={onKeyDown} aria-label={label}>
       <table className="table">
         <colgroup>
           {columns.map((c) => (
-            <col key={c.key} style={c.width ? { width: c.width } : undefined} />
+            <col key={c.key} className={c.className} style={c.width ? { width: c.width } : undefined} />
           ))}
         </colgroup>
         <thead>
@@ -104,9 +127,10 @@ export default function Table<T>({
             {columns.map((c) => {
               const active = c.sortKey !== undefined && c.sortKey === sortKey;
               const align = c.align === "right" ? " right" : "";
+              const extra = c.className ? ` ${c.className}` : "";
               if (!c.sortKey || !onSort) {
                 return (
-                  <th key={c.key} className={align.trim() || undefined} scope="col">
+                  <th key={c.key} className={`${align}${extra}`.trim() || undefined} scope="col">
                     {c.header}
                   </th>
                 );
@@ -115,7 +139,7 @@ export default function Table<T>({
               return (
                 <th
                   key={c.key}
-                  className={`sortable${align}${active ? " active" : ""}`}
+                  className={`sortable${align}${extra}${active ? " active" : ""}`}
                   scope="col"
                   aria-sort={active ? (desc ? "descending" : "ascending") : "none"}
                   onClick={() => onSort(next)}
@@ -146,7 +170,7 @@ export default function Table<T>({
                 {columns.map((c) => (
                   <td
                     key={c.key}
-                    className={`${c.align === "right" ? "right " : ""}${c.mono ? "mono" : ""}`.trim() || undefined}
+                    className={cellClass(c)}
                     title={c.title?.(row)}
                   >
                     {c.render(row)}

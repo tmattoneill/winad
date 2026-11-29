@@ -273,6 +273,20 @@ button {
   color: var(--fg-3);
 }
 
+.nav-item .badge.count {
+  font-size: 11px;
+  color: var(--fg-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.nav-item .badge.count.crit {
+  color: var(--state-crit);
+}
+
+.nav-item .badge.count.warn {
+  color: var(--state-warn);
+}
+
 .nav-foot {
   margin-top: 12px;
   padding: 10px;
@@ -317,6 +331,22 @@ button {
 .shell-footer b {
   font-weight: 400;
   color: var(--fg-1);
+}
+
+.ticker-findings {
+  display: inline-flex;
+  gap: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+}
+
+.ticker-findings:hover span,
+.ticker-findings:focus-visible span {
+  text-decoration: underline;
 }
 
 /* -- panels ----------------------------------------------------------------------------- */

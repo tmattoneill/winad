@@ -136,9 +136,6 @@
   color: var(--fg-1);
   font-size: 12px;
 }
-.sev-insight {
-  color: var(--accent);
-}
 @media (max-width: 800px) {
   .finding-row {
     grid-template-columns: 70px minmax(0, 1fr);

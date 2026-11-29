@@ -54,29 +54,3 @@ export function noteText(f: Finding, ctx: NoteContext): string {
   lines.push(`${session}${ctx.when ? `, ${ctx.when}` : ""}; rule ${f.rule}`);
   return lines.join("\n");
 }
-
-/** Copy text to the clipboard; resolves false when the browser refuses. */
-export async function copyText(text: string): Promise<boolean> {
-  try {
-    if (navigator.clipboard?.writeText) {
-      await navigator.clipboard.writeText(text);
-      return true;
-    }
-  } catch {
-    // fall through to the textarea route
-  }
-  try {
-    const area = document.createElement("textarea");
-    area.value = text;
-    area.setAttribute("readonly", "");
-    area.style.position = "fixed";
-    area.style.opacity = "0";
-    document.body.appendChild(area);
-    area.select();
-    const ok = document.execCommand("copy");
-    area.remove();
-    return ok;
-  } catch {
-    return false;
-  }
-}

@@ -88,5 +88,9 @@ describe("fmtMoney", () => {
     expect(fmtMoney(0.094, "USD")).toBe("$0.094");
     expect(fmtMoney(1.84, "EUR")).toBe("€1.84");
     expect(fmtMoney(0.5, "SEK")).toBe("0.500 SEK");
+    expect(fmtMoney(0.0012345, "USD")).toBe("$0.0012");
+    expect(fmtMoney(0.0000012, "USD")).toBe("$0.0000012");
+    expect(fmtMoney(0.0099, null)).toBe("0.0099");
+    expect(fmtMoney(0, "USD")).toBe("$0.000");
   });
 });

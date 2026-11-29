@@ -3,13 +3,9 @@
 
 import { useEffect } from "react";
 import { QUERY_INPUT_ID } from "./Header";
+import { typing } from "./keys";
 import { screenForHotkey } from "./screens";
 import { useScope } from "./store";
-
-function typing(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-}
 
 export function handleHotkey(e: KeyboardEvent): boolean {
   if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return false;

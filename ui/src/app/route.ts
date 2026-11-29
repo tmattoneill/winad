@@ -1,5 +1,6 @@
-// The URL is `#/s/<session>/<screen>?q=<query>&run=<run>` (hash routing, so the static build
-// needs no server routes). These pure functions convert between that path and the scope.
+// The URL is `#/s/<session>/<screen>?q=<query>&run=<run>&a=<auction>` (hash routing, so the
+// static build needs no server routes). `a` is the selected auction on the Auctions screen, so
+// a copied link opens that auction. These pure functions convert between that path and the scope.
 
 import type { SessionRef } from "../api/core";
 
@@ -8,6 +9,8 @@ export interface Route {
   screen: string;
   q: string;
   run: number | null;
+  /** Selected auction id (Auctions screen). */
+  auction: string | null;
 }
 
 export const DEFAULT_SCREEN = "brief";
@@ -30,7 +33,7 @@ export function parseLocation(pathname: string, search: string): Route {
   const params = new URLSearchParams(search);
   const runText = params.get("run");
   const run = runText && /^\d+$/.test(runText) ? Number(runText) : null;
-  return { session, screen, q: params.get("q") ?? "", run };
+  return { session, screen, q: params.get("q") ?? "", run, auction: params.get("a") || null };
 }
 
 /** Build the router path (without the leading #) for a scope. */
@@ -39,6 +42,7 @@ export function buildLocation(r: Route): string {
   const params = new URLSearchParams();
   if (r.q.trim()) params.set("q", r.q.trim());
   if (r.run !== null) params.set("run", String(r.run));
+  if (r.auction) params.set("a", r.auction);
   const search = params.toString();
   return search ? `${path}?${search}` : path;
 }

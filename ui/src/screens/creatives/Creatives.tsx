@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { blobUrl } from "../../api/client";
 import { useCreative, useCreatives, type Creative, type CreativeGroup, type CreativeKind } from "../../api/creatives";
+import { copyText } from "../../app/clipboard";
 import { useScope } from "../../app/store";
 import EmptyState from "../../components/EmptyState";
 import ErrorState from "../../components/ErrorState";
@@ -58,11 +59,7 @@ function Thumb({ c, large = false }: { c: Creative; large?: boolean }) {
 }
 
 function copy(text: string): void {
-  try {
-    void navigator.clipboard?.writeText(text);
-  } catch {
-    // clipboard blocked
-  }
+  void copyText(text);
 }
 
 function Detail({ c, session }: { c: Creative; session: number | string }) {

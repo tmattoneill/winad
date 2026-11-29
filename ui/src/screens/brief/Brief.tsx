@@ -3,12 +3,15 @@
 // bidders, top advertisers and changes since the baseline.
 //
 // Keys on the findings list: ↑ ↓ (j k) select, Enter opens the evidence (the request list with
-// the finding's query, or the one request in the drawer), c copies a note, m mutes (or unmutes)
-// the finding for this rule and subject.
+// the finding's query, or the one request in the drawer), a opens the auction the finding points
+// at (when it has one), c copies a note, m mutes (or unmutes) the finding for this rule and
+// subject.
 
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { useSummary } from "../../api/core";
 import { useFindings, type Finding, type FindingsResponse, type KpiKey } from "../../api/findings";
+import { copyText } from "../../app/clipboard";
+import { typing } from "../../app/keys";
 import { useScope } from "../../app/store";
 import EmptyState from "../../components/EmptyState";
 import ErrorState from "../../components/ErrorState";
@@ -17,37 +20,18 @@ import Money from "../../components/Money";
 import SeverityGlyph, { type Severity } from "../../components/SeverityGlyph";
 import Tile from "../../components/Tile";
 import { fmtClock, fmtInt, fmtMoney } from "../../components/format";
-import { go, openEvidence } from "./evidence";
+import { go, openAuction, openEvidence } from "./evidence";
 import { KPI_ORDER, kpiDelta, kpiDisplay } from "./kpi";
 import { useMutes } from "./mutes";
-import { copyText, evidenceText, noteText } from "./note";
+import { evidenceText, noteText } from "./note";
 import "./brief.css";
 
-const GLYPH_LEVEL: Record<Exclude<Finding["severity"], "insight">, Severity> = {
+const GLYPH_LEVEL: Record<Finding["severity"], Severity> = {
   critical: "crit",
   warn: "warn",
   info: "info",
+  insight: "insight",
 };
-
-function SeverityCell({ severity }: { severity: Finding["severity"] }) {
-  if (severity === "insight") {
-    return (
-      <span className="sev sev-insight" title="INSIGHT">
-        <span className="sev-glyph" aria-hidden="true">
-          ◆
-        </span>
-        <span className="sev-label">INSIGHT</span>
-      </span>
-    );
-  }
-  return <SeverityGlyph level={GLYPH_LEVEL[severity]} label />;
-}
-
-
-function typing(target: EventTarget | null): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-}
 
 // -- verdict and KPIs --------------------------------------------------------------------------
 
@@ -187,6 +171,10 @@ function FindingsPanel({ data, sessionLabel, startedAt }: FindingsProps) {
       case "Enter":
         if (selected) open(selected);
         break;
+      case "a":
+        if (!selected?.auction) return;
+        openAuction(selected.auction);
+        break;
       case "c":
         if (selected) void copy(selected);
         break;
@@ -252,7 +240,7 @@ function FindingsPanel({ data, sessionLabel, startedAt }: FindingsProps) {
                 onDoubleClick={() => open(f)}
               >
                 <div className="finding-sev">
-                  <SeverityCell severity={f.severity} />
+                  <SeverityGlyph level={GLYPH_LEVEL[f.severity]} label />
                 </div>
                 <div className="finding-main">
                   <div className="finding-title">{f.title}</div>
@@ -293,6 +281,19 @@ function FindingsPanel({ data, sessionLabel, startedAt }: FindingsProps) {
                     {e.source}
                     {e.query && e.rows !== null && !e.exact ? ` · ${fmtInt(e.rows)} rows` : ""}
                   </div>
+                  {f.auction && (
+                    <button
+                      type="button"
+                      className="linkish mono"
+                      title={`Open auction ${f.auction} on the Auctions screen (a)`}
+                      onClick={(ev) => {
+                        ev.stopPropagation();
+                        openAuction(f.auction ?? "");
+                      }}
+                    >
+                      auction {f.auction.slice(0, 8)} ›
+                    </button>
+                  )}
                 </div>
                 <div className="finding-action dim">{f.next_action}</div>
               </div>
@@ -304,6 +305,11 @@ function FindingsPanel({ data, sessionLabel, startedAt }: FindingsProps) {
         <button type="button" className="btn primary" disabled={!selected} onClick={() => selected && open(selected)}>
           <span className="k">Enter</span>Open evidence
         </button>
+        {selected?.auction && (
+          <button type="button" className="btn" onClick={() => selected.auction && openAuction(selected.auction)}>
+            <span className="k">a</span>Open auction
+          </button>
+        )}
         <button type="button" className="btn" disabled={!selected} onClick={() => selected && void copy(selected)}>
           <span className="k">c</span>Copy as note
         </button>

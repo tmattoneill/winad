@@ -17,12 +17,19 @@ export function openEvidence(f: Finding): boolean {
     return true;
   }
   if (!f.evidence.query) return false;
-  s.setRoute({ ...routeOf(s), screen: REQUESTS_SCREEN, q: f.evidence.query });
+  s.setRoute({ ...routeOf(s), screen: REQUESTS_SCREEN, q: f.evidence.query, auction: null });
   return true;
 }
 
 /** Switch screen with a query in the query bar (KPI tiles, top bidders). */
 export function go(screen: string, q: string): void {
   const s = useScope.getState();
-  s.setRoute({ ...routeOf(s), screen, q });
+  s.setRoute({ ...routeOf(s), screen, q, auction: null });
+}
+
+/** Open one auction on the Auctions screen (findings that point at an auction). The query is
+ * cleared so the auction is not filtered out of the list. */
+export function openAuction(id: string): void {
+  const s = useScope.getState();
+  s.setRoute({ ...routeOf(s), screen: "auctions", q: "", auction: id });
 }

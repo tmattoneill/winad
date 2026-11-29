@@ -83,6 +83,28 @@ describe("Brief", () => {
     expect(useScope.getState().screen).toBe("brief");
   });
 
+  it("a finding that points at an auction links to it (click or a); insights get ◆", async () => {
+    const late = finding({
+      id: "bid.late:Index Exchange",
+      rule: "bid.late",
+      severity: "warn",
+      subject: "Index Exchange",
+      title: "Bid arrived after the auction closed",
+      auction: "656fe71c-aaaa-bbbb",
+    });
+    const best = finding({ id: "insight.highest_bid:session", rule: "insight.highest_bid", severity: "insight", subject: "session", title: "Highest bid" });
+    mount([late, best]);
+    expect(await screen.findByText("INSIGHT")).toBeTruthy();
+    expect(screen.getByText("◆")).toBeTruthy();
+    useScope.setState({ q: "vendor:x" });
+    fireEvent.click(screen.getByText("auction 656fe71c ›"));
+    expect(useScope.getState()).toMatchObject({ screen: "auctions", auction: "656fe71c-aaaa-bbbb", q: "" });
+
+    useScope.setState({ screen: "brief", auction: null });
+    fireEvent.keyDown(screen.getByRole("listbox"), { key: "a" });
+    expect(useScope.getState().auction).toBe("656fe71c-aaaa-bbbb");
+  });
+
   it("KPI tiles click through with their filter", async () => {
     mount();
     fireEvent.click((await screen.findByText("Bid rate")).closest("button") as HTMLElement);

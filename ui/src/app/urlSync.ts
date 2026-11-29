@@ -1,6 +1,7 @@
 // Keeps the Zustand scope and the hash URL in step, both ways. The URL wins on navigation
 // (back/forward, pasted links); store changes (screen keys, query bar, session picker) push
-// a new history entry so back and forward work.
+// a new history entry so back and forward work. Moving between auctions (only `a` changes)
+// replaces the entry instead, so j / k through a list does not flood the history.
 
 import { useEffect, useRef } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
@@ -21,10 +22,13 @@ export function useUrlSync(): void {
   useEffect(
     () =>
       useScope.subscribe((state, prev) => {
-        const next = buildLocation(routeOf(state));
-        if (next === buildLocation(routeOf(prev)) || next === current.current) return;
+        const route = routeOf(state);
+        const before = routeOf(prev);
+        const next = buildLocation(route);
+        if (next === buildLocation(before) || next === current.current) return;
+        const onlyAuction = buildLocation({ ...before, auction: route.auction }) === next;
         current.current = next;
-        navigate(next);
+        navigate(next, onlyAuction ? { replace: true } : undefined);
       }),
     [navigate],
   );

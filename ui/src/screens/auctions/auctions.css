@@ -9,9 +9,11 @@
   --wf-pbs: rgb(150, 125, 255);
   --wf-gam: rgb(64, 214, 230);
   --wf-render: var(--state-ok);
+  /* List width: dragged (inline style) or the default, wide enough for every column at a
+     1440 px window and still leaving the waterfall most of the room. */
+  --auctions-list-w: clamp(440px, calc(34vw + 20px), 560px);
   display: grid;
-  grid-template-columns: minmax(420px, 36%) minmax(0, 1fr);
-  gap: 12px;
+  grid-template-columns: var(--auctions-list-w) 12px minmax(0, 1fr);
   min-height: 0;
   flex: 1;
 }
@@ -19,20 +21,58 @@
 @media (max-width: 1100px) {
   .auctions {
     grid-template-columns: minmax(0, 1fr);
+    gap: 12px;
   }
+  .auctions-split {
+    display: none;
+  }
+}
+
+.auctions-split {
+  cursor: col-resize;
+  position: relative;
+  outline: none;
+}
+.auctions-split::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 5px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+}
+.auctions-split:hover::after,
+.auctions-split:focus-visible::after {
+  background: var(--accent);
 }
 
 .auctions-list {
   display: flex;
   flex-direction: column;
   min-height: 0;
+  min-width: 0;
   max-height: calc(100vh - 140px);
+  container-type: inline-size;
 }
 
 .auctions-list .table-wrap {
   flex: 1;
   min-height: 0;
   overflow: auto;
+}
+
+/* Tighter cells than the default table so all eight columns fit beside the waterfall. */
+.auctions-list .table th,
+.auctions-list .table td {
+  padding: 0 6px;
+}
+
+@container (max-width: 480px) {
+  .auctions-list .col-ms {
+    display: none;
+  }
 }
 
 .auctions-list tr.inferred td {
@@ -79,7 +119,7 @@
   display: grid;
   grid-template-columns: max-content max-content minmax(240px, 1fr) max-content max-content;
   column-gap: 12px;
-  min-width: 760px;
+  min-width: 720px;
   font-size: 12px;
 }
 

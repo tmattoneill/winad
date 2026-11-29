@@ -61,6 +61,20 @@ describe("useUrlSync", () => {
     expect(location).toBe("/s/7/brief?q=a");
   });
 
+  it("keeps the selected auction in the URL, replacing history while moving between auctions", () => {
+    mount("/s/5/auctions?a=A1");
+    expect(useScope.getState().auction).toBe("A1");
+    act(() => useScope.getState().setAuction("A2"));
+    expect(location).toBe("/s/5/auctions?a=A2");
+    act(() => useScope.getState().setAuction("A3"));
+    act(() => nav?.(-1)); // replaced, so back leaves the screen's entry: nothing before it
+    expect(location).toBe("/s/5/auctions?a=A3");
+    act(() => useScope.getState().setScreen("brief"));
+    expect(location).toBe("/s/5/brief");
+    act(() => nav?.(-1));
+    expect(useScope.getState().auction).toBe("A3");
+  });
+
   it("closes an unpinned drawer when the screen changes, keeps a pinned one", () => {
     mount("/s/7/brief");
     act(() => useScope.getState().openRequest(42));

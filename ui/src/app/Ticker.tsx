@@ -1,14 +1,18 @@
-// Footer ticker: session totals from /api/sessions/{id}/summary (spec section 2). Refreshes
-// every few seconds while the session is live. U1 adds findings counts.
+// Footer ticker: session totals from /api/sessions/{id}/summary and the open findings counts
+// from /api/sessions/{id}/findings (spec section 2, Brief mock). Refreshes while the session is
+// live. Failed requests and console errors are on the nav (Console badge) and the screens.
 
 import { useSummary } from "../api/core";
 import Money from "../components/Money";
 import { fmtDuration, fmtInt, fmtPct } from "../components/format";
+import { useShellCounts } from "./counts";
 import { useScope } from "./store";
 
 export default function Ticker() {
   const session = useScope((s) => s.session);
+  const setScreen = useScope((s) => s.setScreen);
   const summary = useSummary(session);
+  const counts = useShellCounts();
   const s = summary.data;
   if (!s) return <footer className="shell-footer">{summary.isError ? "summary unavailable" : ""}</footer>;
   const money = s.observed_value.values;
@@ -42,8 +46,17 @@ export default function Ticker() {
           ))
         )}
       </span>
-      {s.failed_requests > 0 && <span className="warn">▲ {fmtInt(s.failed_requests)} failed</span>}
-      {s.console_errors > 0 && <span className="crit">● {fmtInt(s.console_errors)} console errors</span>}
+      {counts.critical !== null && counts.warn !== null && (
+        <button
+          type="button"
+          className="ticker-findings"
+          title="Open findings (muted ones included); opens the Brief"
+          onClick={() => setScreen("brief")}
+        >
+          <span className={counts.critical ? "crit" : "dim"}>● {fmtInt(counts.critical)} critical</span>
+          <span className={counts.warn ? "warn" : "dim"}>▲ {fmtInt(counts.warn)} warn</span>
+        </button>
+      )}
     </footer>
   );
 }

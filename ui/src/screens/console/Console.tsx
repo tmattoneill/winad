@@ -13,6 +13,8 @@ import {
   type ConsoleGroup,
   type ConsoleOptions,
 } from "../../api/console";
+import { copyText } from "../../app/clipboard";
+import { useScreenKeys } from "../../app/keys";
 import { useScope } from "../../app/store";
 import EmptyState from "../../components/EmptyState";
 import ErrorState from "../../components/ErrorState";
@@ -61,11 +63,7 @@ function Level({ bucket }: { bucket: Bucket }) {
 }
 
 function copy(text: string): void {
-  try {
-    void navigator.clipboard?.writeText(text);
-  } catch {
-    // clipboard blocked: nothing else to do
-  }
+  void copyText(text);
 }
 
 export default function Console() {
@@ -120,24 +118,19 @@ export default function Console() {
   };
 
   // Screen keys: x expands all entries of the group, c copies it as a note.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented) return;
-      const t = e.target;
-      if (t instanceof HTMLElement && (t.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName))) return;
-      if (!grouped || !selected) return;
-      if (e.key === "x") {
-        setExpandedKey(selected.key);
-        e.preventDefault();
-      } else if (e.key === "c") {
-        copy(groupAsNote(selected, data?.session_id ?? String(session)));
-        setCopiedKey(selected.key);
-        e.preventDefault();
-      }
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [grouped, selected, data, session]);
+  useScreenKeys((e) => {
+    if (!grouped || !selected) return false;
+    if (e.key === "x") {
+      setExpandedKey(selected.key);
+      return true;
+    }
+    if (e.key === "c") {
+      copy(groupAsNote(selected, data?.session_id ?? String(session)));
+      setCopiedKey(selected.key);
+      return true;
+    }
+    return false;
+  });
 
   const groupColumns: Column<ConsoleGroup>[] = [
     { key: "level", header: "Level", width: "92px", render: (g) => <Level bucket={g.level} /> },
@@ -152,6 +145,7 @@ export default function Console() {
     {
       key: "message",
       header: "Message",
+      wrap: true,
       render: (g) => {
         const note = groupNote(g);
         return (

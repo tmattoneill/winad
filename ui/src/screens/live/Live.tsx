@@ -6,9 +6,10 @@
 // the tail, e errors only, f follow the selected bidder, ↑ ↓ j k select, Enter open the
 // latest bid request of the selected bidder in the drawer.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { latestBidRequestRow, useLiveSessions, type BidderRow } from "../../api/live";
 import { fmtDuration, fmtInt } from "../../components/format";
+import { useScreenKeys } from "../../app/keys";
 import { openRequest, useScope } from "../../app/store";
 import BidderTable from "./BidderTable";
 import CaptureControl from "./CaptureControl";
@@ -22,12 +23,6 @@ import "./live.css";
 
 const MODES = ["bidders", "auctions", "events"] as const;
 type Mode = (typeof MODES)[number];
-
-function typing(target: EventTarget | null, key: string): boolean {
-  if (!(target instanceof HTMLElement)) return false;
-  if (target.tagName === "BUTTON") return key === " " || key === "Enter"; // let buttons click
-  return target.isContentEditable || ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
-}
 
 function RecPill({ state }: { state: LiveState }) {
   const source = state.hello?.source;
@@ -96,10 +91,8 @@ export default function Live() {
     }
   };
 
-  // Keyboard, through a ref so the listener sees current state without re-binding.
-  const keys = useRef<(e: KeyboardEvent) => boolean>(() => false);
-  const handleKey = (e: KeyboardEvent): boolean => {
-    if (e.ctrlKey || e.metaKey || e.altKey || e.defaultPrevented || typing(e.target, e.key)) return false;
+  // Keyboard (a focused button keeps Space and Enter, so it still clicks).
+  useScreenKeys((e: KeyboardEvent): boolean => {
     const inTable = e.target instanceof HTMLElement && e.target.closest(".table-wrap") !== null;
     switch (e.key) {
       case "Tab": {
@@ -145,17 +138,7 @@ export default function Live() {
       }
     }
     return false;
-  };
-  useEffect(() => {
-    keys.current = handleKey;
-  });
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (keys.current(e)) e.preventDefault();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, []);
+  }, { buttons: true });
 
   const meters = state.meters;
   const running = meters?.running_auction;

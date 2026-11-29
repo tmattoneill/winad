@@ -29,6 +29,8 @@ export interface ScopeState extends Route {
   setScreen: (screen: string) => void;
   setRun: (run: number | null) => void;
   setQuery: (q: string) => void;
+  /** Select an auction (Auctions screen); kept in the URL as `a`. */
+  setAuction: (auction: string | null) => void;
   setFeedback: (feedback: QueryFeedback) => void;
   openRequest: (row: number) => void;
   closeDrawer: () => void;
@@ -42,6 +44,7 @@ export const useScope = create<ScopeState>()((set) => ({
   screen: DEFAULT_SCREEN,
   q: "",
   run: null,
+  auction: null,
   drawer: { row: null, pinned: false },
   feedback: NO_FEEDBACK,
   setRoute: (route) =>
@@ -51,15 +54,22 @@ export const useScope = create<ScopeState>()((set) => ({
       drawer: route.screen !== s.screen && !s.drawer.pinned ? { ...s.drawer, row: null } : s.drawer,
       feedback: route.screen !== s.screen || route.q !== s.q ? NO_FEEDBACK : s.feedback,
     })),
-  setSession: (session) => set((s) => (s.session === session ? s : { session, run: null })),
+  setSession: (session) => set((s) => (s.session === session ? s : { session, run: null, auction: null })),
   setScreen: (screen) =>
     set((s) =>
       s.screen === screen
         ? s
-        : { screen, feedback: NO_FEEDBACK, drawer: s.drawer.pinned ? s.drawer : { ...s.drawer, row: null } },
+        : {
+            screen,
+            auction: null,
+            feedback: NO_FEEDBACK,
+            drawer: s.drawer.pinned ? s.drawer : { ...s.drawer, row: null },
+          },
     ),
-  setRun: (run) => set({ run }),
-  setQuery: (q) => set((s) => (s.q === q ? s : { q, feedback: NO_FEEDBACK })),
+  setRun: (run) => set({ run, auction: null }),
+  // A new filter starts from the first matching auction again.
+  setQuery: (q) => set((s) => (s.q === q ? s : { q, auction: null, feedback: NO_FEEDBACK })),
+  setAuction: (auction) => set({ auction }),
   setFeedback: (feedback) => set({ feedback }),
   openRequest: (row) => set((s) => ({ drawer: { ...s.drawer, row } })),
   closeDrawer: () => set((s) => ({ drawer: { ...s.drawer, row: null } })),
@@ -71,5 +81,5 @@ export function openRequest(row: number): void {
 }
 
 export function routeOf(s: Route): Route {
-  return { session: s.session, screen: s.screen, q: s.q, run: s.run };
+  return { session: s.session, screen: s.screen, q: s.q, run: s.run, auction: s.auction };
 }

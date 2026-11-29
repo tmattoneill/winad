@@ -57,6 +57,8 @@ export interface Finding {
   next_action: string;
   flags: string[];
   items: Record<string, unknown>[];
+  /** The auction the finding points at (e.g. the top late bid's), for the Auctions screen. */
+  auction?: string | null;
 }
 
 export interface Kpi {

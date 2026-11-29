@@ -61,12 +61,21 @@ export function fmtOffset(t: number | null | undefined, start: number | null | u
 
 const SYMBOLS: Record<string, string> = { USD: "$", EUR: "€", GBP: "£" };
 
-/** A money amount with its currency ("$0.094", "0.094 SEK"); decimals adapt to size. */
+/** Decimals for a money amount: 0 from 100, 2 from 1, 3 from 0.01, and below a cent enough
+ * for two significant figures ($0.00039, $0.0000012), so small values never round to zero. */
+export function moneyDigits(value: number): number {
+  const a = Math.abs(value);
+  if (a >= 100) return 0;
+  if (a >= 1) return 2;
+  if (a >= 0.01 || a === 0 || !Number.isFinite(a)) return 3;
+  return Math.min(10, Math.ceil(-Math.log10(a)) + 1);
+}
+
+/** A money amount with its currency ("$0.094", "0.094 SEK", "$0.00039"); decimals adapt to
+ * size (moneyDigits). With no currency, just the number (for columns with $ in the header). */
 export function fmtMoney(value: number | null | undefined, currency: string | null | undefined): string {
   if (value === null || value === undefined) return "–";
-  const a = Math.abs(value);
-  const digits = a >= 100 ? 0 : a >= 1 ? 2 : a >= 0.01 || a === 0 ? 3 : 5;
-  const text = value.toFixed(digits);
+  const text = value.toFixed(moneyDigits(value));
   const symbol = currency ? SYMBOLS[currency.toUpperCase()] : undefined;
   if (symbol) return `${symbol}${text}`;
   return currency ? `${text} ${currency}` : text;

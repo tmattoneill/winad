@@ -2,7 +2,7 @@
 
 import type { BidderRow, BidderState } from "../../api/live";
 import Table, { type Column } from "../../components/Table";
-import { fmtInt, fmtMs } from "../../components/format";
+import { fmtInt, fmtMoney, fmtMs } from "../../components/format";
 import Sparkline from "./Sparkline";
 
 const STATE_VIEW: Record<BidderState, { glyph: string; label: string; tone: string; title: string }> = {
@@ -15,12 +15,12 @@ const STATE_VIEW: Record<BidderState, { glyph: string; label: string; tone: stri
 
 const num = (n: number | null | undefined) => (n === null || n === undefined ? "–" : fmtInt(n));
 const ms = (n: number | null) => (n === null ? "–" : fmtMs(n).replace(" ms", ""));
-const cpm = (n: number | null) => (n === null ? "–" : n.toFixed(2));
+const cpm = (n: number | null) => fmtMoney(n, null);
 
 function obsCell(row: BidderRow) {
   if (row.obs_value === null) return "–";
   const extra = row.obs.length > 1 ? " +" : "";
-  return `${row.obs_value.toFixed(3)}${row.obs_currency && row.obs_currency !== "USD" ? ` ${row.obs_currency}` : ""}${extra}`;
+  return `${fmtMoney(row.obs_value, null)}${row.obs_currency && row.obs_currency !== "USD" ? ` ${row.obs_currency}` : ""}${extra}`;
 }
 
 export interface BidderTableProps {
@@ -66,7 +66,7 @@ export default function BidderTable({
     {
       key: "state",
       header: "State",
-      width: "112px",
+      width: "124px",
       sortKey: "state",
       render: (r) => {
         const s = STATE_VIEW[r.state];

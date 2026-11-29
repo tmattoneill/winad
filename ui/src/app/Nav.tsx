@@ -1,13 +1,34 @@
+import { fmtCompact } from "../components/format";
+import { useShellCounts, type ShellCounts } from "./counts";
 import { HIDDEN_SCREENS, SCREENS } from "./screens";
 import { useScope } from "./store";
+
+/** Count badges on nav items (as in the Brief mock): open critical + warn findings, auctions,
+ * console errors. Only counts the shell already has; nothing is fetched for a badge alone. */
+function badgeFor(key: string, c: ShellCounts): { text: string; title: string; tone?: string } | null {
+  if (key === "brief" && c.critical !== null && c.warn !== null && c.critical + c.warn > 0) {
+    return {
+      text: fmtCompact(c.critical + c.warn),
+      title: `${c.critical} critical, ${c.warn} warn findings`,
+      tone: c.critical > 0 ? "crit" : "warn",
+    };
+  }
+  if (key === "auctions" && c.auctions) return { text: fmtCompact(c.auctions), title: `${c.auctions} Prebid auctions (hooks)` };
+  if (key === "console" && c.consoleErrors) {
+    return { text: fmtCompact(c.consoleErrors), title: `${c.consoleErrors} console errors` };
+  }
+  return null;
+}
 
 export default function Nav() {
   const screen = useScope((s) => s.screen);
   const setScreen = useScope((s) => s.setScreen);
+  const counts = useShellCounts();
   return (
     <nav className="shell-nav" aria-label="Screens">
       {SCREENS.map((s) => {
         const enabled = s.component !== null;
+        const badge = enabled ? badgeFor(s.key, counts) : null;
         return (
           <button
             key={s.key}
@@ -22,6 +43,11 @@ export default function Nav() {
             <span className="key">{s.hotkey}</span>
             <span className="label">{s.label}</span>
             {!enabled && <span className="badge">II</span>}
+            {badge && (
+              <span className={`badge count${badge.tone ? ` ${badge.tone}` : ""}`} title={badge.title}>
+                {badge.text}
+              </span>
+            )}
           </button>
         );
       })}
