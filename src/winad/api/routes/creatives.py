@@ -1,11 +1,123 @@
-"""Creatives gallery and detail (GET /api/sessions/{id}/creatives).
+"""Creatives: the gallery and one creative in detail (what `winad creatives` answers).
 
-Placeholder created by U0. Owned by step U3 (see project/ui-phase-1.md, file ownership).
-Add Starlette routes under /api/... to `routes`; `api/app.py` already mounts this module.
+GET /api/sessions/{id}/creatives?group=advertiser|bidder|size|none&kind=&all=
+    {session_id, group, total, items: [creative], groups: [{key, count, served, unknown}],
+     counts: {image, html, vast, icons_hidden}, video_media: [...], rendered_wins, note}
+    `kind` limits to image, html or vast (commas OR); `all=1` includes icons under 50 px.
+    Creative: {id, kind, sha256, mime_type, width, height, size, bytes, served, first_seen,
+    hosts, vendor, bidder, bid_vendor, bidder_vendor, buyers, adomain, advertiser, price,
+    currency, price_source: hook | bid response | null, crid, won, join: markup | frame |
+    bid | null, markup_id, request_rows, example_url, icon, group}. Images are fetched only
+    from /api/blobs/{sha256}; `id` is the blob sha256 for images and the markup's sha256
+    for HTML / VAST.
+GET /api/creatives/{sha256}?session=
+    {session_id, item, markup: {kind, text, length, clipped} | null, requests: [row],
+     bids: [hook events with the same creative id], images: [creatives drawn by this markup]}
+    The markup is text for display only (escaped by the UI, never rendered).
 """
 
 from __future__ import annotations
 
-from starlette.routing import BaseRoute
+from typing import Any
 
-routes: list[BaseRoute] = []
+from starlette.requests import Request
+from starlette.responses import JSONResponse
+from starlette.routing import BaseRoute, Route
+
+from winad.api.creatives_queries import GROUPS, MARKUP_CAP, build, grouped
+from winad.api.store import BadRequest, NotFound, connect, resolve_session
+
+KINDS = ("image", "html", "vast")
+
+
+def _flag(value: str | None) -> bool:
+    return value in ("1", "true", "yes")
+
+
+def list_creatives(request: Request) -> JSONResponse:
+    params = request.query_params
+    group = params.get("group") or "advertiser"
+    if group not in GROUPS:
+        raise BadRequest(f"group must be one of {', '.join(GROUPS)}.")
+    kinds = {k.strip().lower() for k in (params.get("kind") or "").split(",") if k.strip()}
+    if kinds - set(KINDS):
+        raise BadRequest(f"kind takes {', '.join(KINDS)}.")
+    with connect(request.app.state.db_path) as db:
+        session_id = resolve_session(db, request.path_params["session"])
+        data = build(
+            db, session_id, request.app.state.classifier, include_icons=_flag(params.get("all"))
+        )
+    items = data["items"]
+    counts = {k: sum(1 for i in items if i["kind"] == k) for k in KINDS}
+    counts["icons_hidden"] = data["icons_hidden"]
+    if kinds:
+        items = [i for i in items if i["kind"] in kinds]
+    groups = grouped(items, group)
+    unpriced = sum(1 for i in items if i["price"] is None)
+    return JSONResponse(
+        {
+            "session_id": session_id,
+            "group": group,
+            "total": len(items),
+            "items": items,
+            "groups": groups,
+            "counts": counts,
+            "unpriced": unpriced,
+            "video_media": data["video_media"],
+        }
+    )
+
+
+def creative_detail(request: Request) -> JSONResponse:
+    sha = request.path_params["sha256"].lower()
+    if not (len(sha) == 64 and all(c in "0123456789abcdef" for c in sha)):
+        raise BadRequest("Not a sha256.")
+    with connect(request.app.state.db_path) as db:
+        session_id = resolve_session(db, request.query_params.get("session"))
+        data = build(db, session_id, request.app.state.classifier, include_icons=True)
+        item = next((i for i in data["items"] if i["id"] == sha), None)
+        if item is None:
+            raise NotFound(f"Creative {sha[:12]} not found in session {session_id}.")
+        rows = item["request_rows"][:200]
+        marks = ",".join("?" * len(rows)) or "NULL"
+        requests = [
+            dict(r)
+            for r in db.execute(
+                f"""SELECT id, method, url, host, status, wall_time, resource_type, vendor
+                    FROM requests WHERE id IN ({marks}) ORDER BY wall_time, id""",
+                rows,
+            )
+        ]
+    markup_id = sha if item["kind"] != "image" else item["markup_id"]
+    markup: dict[str, Any] | None = None
+    if markup_id and markup_id in data["texts"]:
+        text = data["texts"][markup_id]["markup"]
+        markup = {
+            "id": markup_id,
+            "kind": data["texts"][markup_id]["kind"],
+            "text": text[:MARKUP_CAP],
+            "length": len(text),
+            "clipped": len(text) > MARKUP_CAP,
+        }
+    hook = data["hooks"].get(item["crid"]) if item["crid"] else None
+    images = (
+        [i for i in data["items"] if i["kind"] == "image" and i["markup_id"] == sha]
+        if item["kind"] != "image"
+        else []
+    )
+    return JSONResponse(
+        {
+            "session_id": session_id,
+            "item": item,
+            "markup": markup,
+            "requests": requests,
+            "bids": hook["events"] if hook else [],
+            "images": images,
+        }
+    )
+
+
+routes: list[BaseRoute] = [
+    Route("/api/sessions/{session}/creatives", list_creatives),
+    Route("/api/creatives/{sha256}", creative_detail),
+]

@@ -1,0 +1,350 @@
+"""Creatives for the UI: what `winad creatives` answers, joined to bids and advertisers.
+
+Read-only helpers for `api/routes/creatives.py`. The lists come from `analysis/creatives.py`
+(images from `blobs` via `bodies`, HTML and VAST markup inside parsed bid responses, video
+media named in VAST), run over a read-only connection.
+
+How an image is joined to a bid, most certain first (`join`):
+
+    markup   the image's own URL (without its query) appears in a bid's markup
+    frame    another request made by the same frame (the creative's iframe) appears in a
+             bid's markup: the ad script or tag that drew the image
+    (none)   no join; bidder, buyer and advertiser stay empty rather than guessed
+
+A joined bid gives the bidder (PBS seat or the bid response's vendor), advertiser domains
+(adomain), creative id, price and DSP (buyers recognised from hosts in the markup). Where a
+Prebid hook bidResponse or bidWon carries the same creative id, its bidder code and CPM win
+over the parsed network values (spec section 3: hook values first) and `won` counts its
+bidWon events. Markup is returned as text for display only: never rendered.
+"""
+
+from __future__ import annotations
+
+import json
+import sqlite3
+from typing import Any, cast
+from urllib.parse import urlsplit
+
+from winad.analysis import creatives as cr
+from winad.core.classifier import Classifier
+from winad.storage.db import Store
+
+GROUPS = ("advertiser", "bidder", "size", "none")
+MARKUP_CAP = 256 * 1024  # characters of markup sent to the browser
+_MIN_KEY = 16  # shortest URL (host + path) used to look for a frame request in markup
+
+
+class _ReadOnlyStore:
+    """The two `Store` members analysis/creatives.py uses, over a read-only connection."""
+
+    def __init__(self, db: sqlite3.Connection):
+        self.db = db
+
+    def parsed(self, session_id: int, parser: str | None = None) -> list[dict[str, Any]]:
+        where = ["r.session_id = ?"]
+        args: list[Any] = [session_id]
+        if parser:
+            where.append("p.parser = ?")
+            args.append(parser)
+        rows = self.db.execute(
+            f"""SELECT p.request_row, p.parser, p.version, p.data, q.vendor, q.category, q.host,
+                   q.url, q.status, q.wall_time, q.duration_ms, q.cdp_session_id, q.ad_context
+                FROM parsed p JOIN requests q ON q.id = p.request_row JOIN runs r ON r.id = q.run_id
+                WHERE {" AND ".join(where)} ORDER BY q.wall_time, q.id""",
+            args,
+        ).fetchall()
+        return [{**dict(row), "data": json.loads(row["data"])} for row in rows]
+
+
+def _store(db: sqlite3.Connection) -> Store:
+    # analysis/creatives.py only reads `store.db` and `store.parsed`; it never writes.
+    return cast(Store, _ReadOnlyStore(db))
+
+
+def _url_key(url: str | None) -> str | None:
+    """host + path of a URL, the part that survives cache busters."""
+    if not url:
+        return None
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return None
+    if not parts.hostname:
+        return None
+    return f"{parts.hostname.lower()}{parts.path}"
+
+
+def _hook_bids(db: sqlite3.Connection, session_id: int) -> dict[str, dict[str, Any]]:
+    """Prebid hook bidResponse / bidWon events by creative id."""
+    out: dict[str, dict[str, Any]] = {}
+    rows = db.execute(
+        """SELECT e.type, e.bidder, e.cpm, e.currency, e.size, e.ad_unit, e.auction_id,
+                  e.wall_time, e.payload
+           FROM ad_events e JOIN runs u ON u.id = e.run_id
+           WHERE u.session_id = ? AND e.type IN ('bidResponse', 'bidWon')
+           ORDER BY e.wall_time, e.id""",
+        (session_id,),
+    ).fetchall()
+    for r in rows:
+        try:
+            data = (json.loads(r["payload"] or "{}") or {}).get("data") or {}
+        except (ValueError, AttributeError):
+            data = {}
+        crid = data.get("creativeId") if isinstance(data, dict) else None
+        if not crid:
+            continue
+        slot = out.setdefault(
+            str(crid),
+            {
+                "bidder": r["bidder"],
+                "cpm": r["cpm"],
+                "currency": r["currency"],
+                "responses": 0,
+                "won": 0,
+                "events": [],
+                "adomain": [],
+            },
+        )
+        if r["type"] == "bidWon":
+            slot["won"] += 1
+            slot["cpm"], slot["currency"] = r["cpm"], r["currency"]
+        else:
+            slot["responses"] += 1
+        meta = data.get("meta") if isinstance(data.get("meta"), dict) else {}
+        for d in (meta or {}).get("advertiserDomains") or []:
+            if isinstance(d, str) and d not in slot["adomain"]:
+                slot["adomain"].append(d)
+        if len(slot["events"]) < 50:
+            slot["events"].append(
+                {
+                    "type": r["type"],
+                    "bidder": r["bidder"],
+                    "cpm": r["cpm"],
+                    "currency": r["currency"],
+                    "size": r["size"],
+                    "ad_unit": r["ad_unit"],
+                    "auction_id": r["auction_id"],
+                    "wall_time": r["wall_time"],
+                }
+            )
+    return out
+
+
+def _image_requests(db: sqlite3.Connection, session_id: int) -> dict[str, list[dict[str, Any]]]:
+    out: dict[str, list[dict[str, Any]]] = {}
+    for r in db.execute(
+        """SELECT b.blob_sha256 AS sha, q.id, q.run_id, q.frame_id, q.method, q.url, q.host,
+                  q.status, q.wall_time, q.vendor, q.resource_type
+           FROM bodies b JOIN requests q ON q.id = b.request_row JOIN runs u ON u.id = q.run_id
+           WHERE u.session_id = ? AND b.blob_sha256 IS NOT NULL
+           ORDER BY q.wall_time, q.id""",
+        (session_id,),
+    ):
+        out.setdefault(r["sha"], []).append(dict(r))
+    return out
+
+
+def _pick_markup(cands: list[dict[str, Any]], t: float | None) -> dict[str, Any]:
+    """Of several matching bids, the latest one seen before the image; else the first."""
+    before = [m for m in cands if t is None or (m["first_seen"] or 0) <= t]
+    return max(before, key=lambda m: m["first_seen"] or 0) if before else cands[0]
+
+
+def _frame_keys(db: sqlite3.Connection, run_id: int, frame_id: str) -> set[str]:
+    keys = set()
+    for (url,) in db.execute(
+        "SELECT url FROM requests WHERE run_id = ? AND frame_id = ?", (run_id, frame_id)
+    ):
+        key = _url_key(url)
+        if key and len(key) >= _MIN_KEY:
+            keys.add(key)
+    return keys
+
+
+def _apply_bid(item: dict[str, Any], m: dict[str, Any] | None, hooks: dict[str, Any]) -> None:
+    """Fill bidder, advertiser, price and buyer fields from a markup bid and hook events."""
+    if m is not None:
+        item["bidder"] = m["seat"] or None
+        item["bid_vendor"] = m["vendor"]
+        item["adomain"] = [d for d in m["adomain"] if isinstance(d, str)]
+        item["crid"] = str(m["crid"]) if m["crid"] is not None else None
+        item["price"] = m["price"]
+        item["price_source"] = "bid response"
+        item["buyers"] = sorted(set(item["buyers"]) | set(m["buyers"]))
+        item["markup_id"] = m["sha256"]
+    crid = item.get("crid")
+    hook = hooks.get(crid) if crid else None
+    if hook:
+        item["bidder"] = hook["bidder"] or item["bidder"]
+        if hook["cpm"] is not None:
+            item["price"], item["currency"] = hook["cpm"], hook["currency"]
+            item["price_source"] = "hook"
+        item["won"] = hook["won"]
+        if not item["adomain"]:
+            item["adomain"] = list(hook["adomain"])
+    item["advertiser"] = item["adomain"][0] if item["adomain"] else None
+
+
+def _blank(kind: str) -> dict[str, Any]:
+    return {
+        "id": "",
+        "kind": kind,
+        "sha256": "",
+        "mime_type": None,
+        "width": None,
+        "height": None,
+        "size": None,
+        "bytes": None,
+        "served": 0,
+        "first_seen": None,
+        "hosts": [],
+        "vendor": None,
+        "bidder": None,
+        "bid_vendor": None,
+        "bidder_vendor": None,
+        "buyers": [],
+        "adomain": [],
+        "advertiser": None,
+        "price": None,
+        "currency": None,
+        "price_source": None,
+        "crid": None,
+        "won": 0,
+        "join": None,
+        "markup_id": None,
+        "request_rows": [],
+        "example_url": None,
+        "icon": False,
+        "group": None,
+    }
+
+
+def build(
+    db: sqlite3.Connection, session_id: int, classifier: Classifier, *, include_icons: bool
+) -> dict[str, Any]:
+    """Every creative of a session (images and markup), joined, plus the raw markup texts
+    (by id) for the detail endpoint."""
+    store = _store(db)
+    images = cr.images(store, session_id, include_icons=True)
+    marks = cr.markup(store, session_id, classifier)
+    media = cr.video_media(store, session_id)
+    hooks = _hook_bids(db, session_id)
+    requests = _image_requests(db, session_id)
+    frame_cache: dict[tuple[int, str], set[str]] = {}
+    items: list[dict[str, Any]] = []
+    icons_hidden = 0
+    for img in images:
+        if img["icon"] and not include_icons:
+            icons_hidden += 1
+            continue
+        item = _blank("image")
+        rows = requests.get(img["sha256"], [])
+        w, h = img["width"], img["height"]
+        item.update(
+            id=img["sha256"],
+            sha256=img["sha256"],
+            mime_type=img["mime_type"],
+            width=w,
+            height=h,
+            size=f"{w}x{h}" if w and h else None,
+            bytes=img["size"],
+            served=img["seen"],
+            first_seen=img["first_seen"],
+            hosts=[x for x in img["hosts"] if x],
+            vendor=(img["vendors"] or [None])[0],
+            example_url=img["example_url"],
+            icon=img["icon"],
+            request_rows=[r["id"] for r in rows],
+        )
+        t = img["first_seen"]
+        match: dict[str, Any] | None = None
+        own = {k for k in (_url_key(r["url"]) for r in rows) if k}
+        direct = [m for m in marks if any(k in m["markup"] for k in own)]
+        if direct:
+            match, item["join"] = _pick_markup(direct, t), "markup"
+        else:
+            keys: set[str] = set()
+            for r in rows:
+                if r["frame_id"]:
+                    fk = (r["run_id"], r["frame_id"])
+                    if fk not in frame_cache:
+                        frame_cache[fk] = _frame_keys(db, *fk)
+                    keys |= frame_cache[fk]
+            framed = [m for m in marks if any(k in m["markup"] for k in keys)] if keys else []
+            if framed:
+                match, item["join"] = _pick_markup(framed, t), "frame"
+        item["buyers"] = classifier.buyers_in(" ".join(r["url"] for r in rows))
+        _apply_bid(item, match, hooks)
+        items.append(item)
+    texts: dict[str, dict[str, Any]] = {}
+    for m in marks:
+        item = _blank(m["kind"])
+        item.update(
+            id=m["sha256"],
+            sha256=m["sha256"],
+            mime_type="text/xml" if m["kind"] == "vast" else "text/html",
+            size=m["size"],
+            bytes=m["length"],
+            served=m["seen"],
+            first_seen=m["first_seen"],
+            vendor=m["vendor"],
+            request_rows=[m["request_row"]],
+            join="bid",
+        )
+        if m["size"] and "x" in m["size"]:
+            a, _, b = m["size"].partition("x")
+            item["width"] = int(a) if a.isdigit() else None
+            item["height"] = int(b) if b.isdigit() else None
+        _apply_bid(item, m, hooks)
+        item["markup_id"] = None
+        items.append(item)
+        texts[m["sha256"]] = m
+    for item in items:
+        item["bidder_vendor"] = _bidder_vendor(classifier, item["bidder"])
+    return {
+        "items": items,
+        "texts": texts,
+        "hooks": hooks,
+        "video_media": media,
+        "icons_hidden": icons_hidden,
+    }
+
+
+def _bidder_vendor(classifier: Classifier, code: str | None) -> str | None:
+    """The vendor behind a bidder code or PBS seat; "rubicon_s2s" is Rubicon's server-side
+    alias, so the suffix is tried off too. None when the code is unknown (no guess)."""
+    if not code:
+        return None
+    return classifier.vendor_for_code(code) or (
+        classifier.vendor_for_code(code.removesuffix("_s2s")) if code.endswith("_s2s") else None
+    )
+
+
+def _group_value(item: dict[str, Any], group: str) -> str:
+    if group == "advertiser":
+        return item["advertiser"] or "unknown advertiser"
+    if group == "bidder":
+        return item["bidder_vendor"] or item["bidder"] or item["vendor"] or "unknown bidder"
+    if group == "size":
+        return item["size"] or "unknown size"
+    return ""
+
+
+def grouped(items: list[dict[str, Any]], group: str) -> list[dict[str, Any]]:
+    """Set each item's `group` and order items by group (most served first), then by times
+    served. Returns the group summaries."""
+    if group == "none":
+        items.sort(key=lambda i: (-i["served"], i["first_seen"] or 0))
+        return []
+    summary: dict[str, dict[str, Any]] = {}
+    for item in items:
+        key = _group_value(item, group)
+        item["group"] = key
+        g = summary.setdefault(key, {"key": key, "count": 0, "served": 0, "unknown": False})
+        g["count"] += 1
+        g["served"] += item["served"]
+        g["unknown"] = key.startswith("unknown ")
+    order = sorted(summary.values(), key=lambda g: (g["unknown"], -g["served"], g["key"]))
+    rank = {g["key"]: i for i, g in enumerate(order)}
+    items.sort(key=lambda i: (rank[i["group"]], -i["served"], i["first_seen"] or 0))
+    return order
