@@ -26,6 +26,7 @@ from starlette.routing import BaseRoute, Route
 from winad.analysis.auctions import count_auctions
 from winad.analysis.sites import sites_by_session
 from winad.api.store import connect, resolve_session
+from winad.core.outcome import FAILED_SQL
 from winad.profiles import load_profile
 
 
@@ -178,10 +179,10 @@ def summary(request: Request) -> JSONResponse:
             )
         ]
         req = db.execute(
-            """SELECT COUNT(*) AS requests,
+            f"""SELECT COUNT(*) AS requests,
                       SUM(q.category IS NOT NULL) AS ad_requests,
                       SUM(q.ad_context = 1) AS ad_context_requests,
-                      SUM(q.canceled = 0 AND (q.outcome = 'failed' OR q.status >= 400)) AS failed,
+                      SUM({FAILED_SQL}) AS failed,
                       MAX(q.wall_time) AS last_seen
                FROM requests q JOIN runs u ON u.id = q.run_id WHERE u.session_id = ?""",
             (session_id,),

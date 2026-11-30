@@ -50,6 +50,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from winad.api.store import loads
+from winad.core import outcome
 from winad.core.classifier import Classifier
 from winad.core.query import QueryError, tokenize
 
@@ -206,7 +207,7 @@ _REQ_COLS = """id, run_id, request_id, seq, hop, wall_time, method, url, host, v
 
 
 def _request_json(r: sqlite3.Row) -> dict[str, Any]:
-    failed = not r["canceled"] and (r["outcome"] == "failed" or (r["status"] or 0) >= 400)
+    failed = outcome.is_failed(r["outcome"], r["status"], r["canceled"])
     cors = loads(r["cors_error"])
     return {
         "row": r["id"],

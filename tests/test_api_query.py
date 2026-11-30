@@ -137,7 +137,7 @@ def test_values_are_parameters_not_sql(db: sqlite3.Connection) -> None:
         ("ms:5", "use ms>N or ms<N"),
         ("ms>fast", "ms needs a number"),
         ("status:abc", "status needs a code"),
-        ("is:won", "is: takes failed, adctx, bid"),
+        ("is:won", "is: takes failed, declined, adctx, bid"),
         ("cat:", "cat needs a value"),
     ],
 )
@@ -174,3 +174,12 @@ def test_api_query_reexports_the_core_compiler() -> None:
 
     assert legacy.compile_query is compile_query
     assert legacy.tokenize is tokenize
+
+
+def test_is_declined_and_failed_are_disjoint() -> None:
+    from winad.core.query import compile_query
+
+    failed = compile_query("is:failed")
+    declined = compile_query("is:declined")
+    assert not failed.errors and not declined.errors
+    assert "451" in failed.where and "451" in declined.where

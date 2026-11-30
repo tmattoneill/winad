@@ -15,7 +15,8 @@ Phase I fields:
     status:X             status code; 2xx, 4xx ... for a class; status:none for no response
     type:X               CDP resource type (XHR, Fetch, Script, Image ...)
     ms>N  ms<N           duration in ms (also >= and <=)
-    is:failed            HTTP error or network error, not cancelled by the page
+    is:failed            HTTP error, blocked or network error (winad.core.outcome)
+    is:declined          refused for legal reasons (HTTP 451): an answer, not a failure
     is:adctx             made by an ad page (ad context)
     is:bid               a parsed bid request
     -term                negates any term
@@ -33,6 +34,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
+from winad.core import outcome
+
 FIELDS = (
     "vendor",
     "bidder",
@@ -45,7 +48,7 @@ FIELDS = (
     "ms",
     "is",
 )
-IS_VALUES = ("failed", "adctx", "bid")
+IS_VALUES = ("failed", "declined", "adctx", "bid")
 _COMPARISON_FIELDS = ("ms",)
 
 # A field term: optional "-", a lower-case name, then an operator. "https://..." is not one.
@@ -159,7 +162,9 @@ class _Compiler:
     def is_(self, value: str) -> tuple[str, list[Any]]:
         v = value.lower()
         if v == "failed":
-            return "(q.canceled = 0 AND (q.outcome = 'failed' OR q.status >= 400))", []
+            return outcome.FAILED_SQL, []
+        if v == "declined":
+            return outcome.DECLINED_SQL, []
         if v == "adctx":
             return "q.ad_context = 1", []
         if v == "bid":

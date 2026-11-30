@@ -16,6 +16,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from winad.analysis.ids import provider
+from winad.core import outcome
 from winad.core.classifier import Classifier
 from winad.storage.db import Store
 
@@ -54,8 +55,9 @@ def _strip_s2s(code: str) -> str:
 
 
 def _failed(r: dict[str, Any]) -> bool:
-    """A real failure: an HTTP error or a network error. Requests the page cancelled (Medal
-    reloads its ad page often, aborting whatever is in flight) don't count.
+    """A real failure, as `winad.core.outcome` defines it for every part of WinAd: an HTTP
+    error, a blocked response or a network error. Not a request the page cancelled before any
+    error came back (Medal reloads its ad page often), and not an HTTP 451 legal decline.
 
     A row can be `outcome='failed'` with a 2xx status: the server answered, then the browser
     refused the response (`ERR_BLOCKED_BY_ORB`, a CORS failure reported as `ERR_FAILED`,
@@ -64,24 +66,15 @@ def _failed(r: dict[str, Any]) -> bool:
     envelope call is exactly this case). Findings split failures by kind (`failure_kind`) so
     a pixel the server received but the page could not read is not mistaken for an outage.
     Same rule as `is:failed` in core/query.py and the summary's failed count."""
-    if r.get("canceled"):
-        return False
-    return r["outcome"] == "failed" or (r["status"] or 0) >= 400
+    return outcome.row_failed(r)
 
 
 def failure_kind(r: dict[str, Any]) -> str | None:
     """Why a failed request failed: "http" (4xx/5xx), "blocked" (the server answered but the
     browser withheld the response: ORB, CORS, CORP), "network" (no response). None when the
     request did not fail."""
-    if not _failed(r):
-        return None
-    status = r.get("status") or 0
-    error = r.get("error_text") or ""
-    if r.get("cors_error") or "BLOCKED_BY" in error or (200 <= status < 400):
-        return "blocked"
-    if status >= 400:
-        return "http"
-    return "network"
+    k = outcome.row_kind(r)
+    return k if k in outcome.FAILED_KINDS else None
 
 
 _REQUEST_COLUMNS = """q.id, q.url, q.host, q.method, q.vendor, q.category, q.status, q.outcome,
