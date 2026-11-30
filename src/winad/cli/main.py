@@ -695,7 +695,8 @@ def creatives(
             mt.add_column(col, overflow="ellipsis", max_width=28)
         for m in marks[:40]:
             mt.add_row(
-                m["kind"], m["vendor"] or "-", f"{m['price']:g}", m["size"] or "-",
+                m["kind"], m["vendor"] or "-",
+                f"{m['price']:g}" if m["price"] is not None else "-", m["size"] or "-",
                 ", ".join(m["adomain"][:2]) or "-", ", ".join(m["buyers"]) or "-", str(m["seen"]),
             )  # fmt: skip
         console.print(mt)

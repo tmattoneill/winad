@@ -5,21 +5,39 @@ Everything else (Kueez-style `results`, CPMStar `creatives`, OneTag `nobids`, Un
 ...) goes through a generic walk that finds bid-like objects: anything with a positive price
 or CPM. A response with no bid-like object is a no-bid. The Prebid hooks are the source of
 truth for client-side bidders; this is what the network itself shows.
+
+`normalise_bids` is the one reading of a response's bids; `parse_bid_response` stores it and
+`analysis/creatives.py` takes the markup from it. Endpoint quirks it knows:
+
+- Index Exchange's client endpoint (`htlb.casalemedia.com/openrtb/pbjs`) sends `price` as
+  an integer in cents (9 = $0.09; IX's Prebid adapter divides by 100) and `seatbid[].seat`
+  as IX's numeric buyer seat, not a bidder code. The price is divided by 100, the seat goes
+  to `buyer_seat` and `seat` stays None (the bidder is the request's vendor). IX bids inside
+  a Prebid Server response (`ix_s2s`) are already in dollars and are left alone.
+- Prebid Server video bids may carry no `adm`, only the cached VAST's URL in
+  `ext.prebid.cache.vastXml.url`; that URL becomes the bid's markup (`markup_source`
+  "vast_url").
+- VAST bids often have no w/h; the size falls back to the matching `imp` (by `impid`) in the
+  request: its video w/h, else its banner w/h or single format.
 """
 
 from __future__ import annotations
 
 import json
 from typing import Any
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 from winad.analysis.ids import find_id_sources
 from winad.core.classifier import Classifier
 
-VERSION = 1
+VERSION = 2
 
 _PRICE_KEYS = ("price", "cpm", "CPM", "bidPrice", "bid_price")
 _MEDIA_KEYS = ("banner", "video", "native", "audio")
+_MARKUP_KEYS = ("adm", "ad", "markup", "creative", "vastXml")
+_VAST_URL_KEYS = ("vastUrl", "vast_url")
+# Hosts whose bid prices are integer cents and whose seats are numeric buyer seats.
+_CENTS_HOSTS = ("casalemedia.com",)
 
 
 def load_json(text: str | bytes | None) -> Any:
@@ -123,62 +141,138 @@ def parse_bid_request(text: str | None) -> dict[str, Any] | None:
 # -- responses ---------------------------------------------------------------------------
 
 
+def _host(url: str | None) -> str:
+    if not url:
+        return ""
+    try:
+        return (urlsplit(url).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _in_cents(url: str | None) -> bool:
+    host = _host(url)
+    return any(host == h or host.endswith("." + h) for h in _CENTS_HOSTS)
+
+
+def _imp_sizes(request: Any) -> dict[str, str]:
+    """impid -> size, from an OpenRTB request: video w/h, else banner w/h or a single format."""
+    body = load_json(request) if isinstance(request, str | bytes) else request
+    if not isinstance(body, dict) or not isinstance(body.get("imp"), list):
+        return {}
+    out: dict[str, str] = {}
+    for imp in body["imp"]:
+        if not isinstance(imp, dict) or imp.get("id") is None:
+            continue
+        size = None
+        for mk in ("video", "banner"):
+            m = imp.get(mk)
+            if not isinstance(m, dict):
+                continue
+            size = _size(m.get("w"), m.get("h"))
+            fmt = m.get("format")
+            if not size and isinstance(fmt, list) and len(fmt) == 1 and isinstance(fmt[0], dict):
+                size = _size(fmt[0].get("w"), fmt[0].get("h"))
+            if size:
+                break
+        if size:
+            out[str(imp["id"])] = size
+    return out
+
+
+def _markup(obj: dict[str, Any]) -> tuple[str | None, str | None]:
+    """A bid's creative markup and where it came from: "adm" (the markup itself, under any of
+    the usual keys) or "vast_url" (a VAST URL: `vastUrl` or Prebid Server's cache URL)."""
+    for k in _MARKUP_KEYS:
+        v = obj.get(k)
+        if isinstance(v, str) and v.strip():
+            return v, "adm"
+    for k in _VAST_URL_KEYS:
+        v = obj.get(k)
+        if isinstance(v, str) and v.strip():
+            return v, "vast_url"
+    ext = obj.get("ext") if isinstance(obj.get("ext"), dict) else {}
+    prebid = (ext or {}).get("prebid")
+    cache = prebid.get("cache") if isinstance(prebid, dict) else None
+    vast_xml = cache.get("vastXml") if isinstance(cache, dict) else None
+    url = vast_xml.get("url") if isinstance(vast_xml, dict) else None
+    if isinstance(url, str) and url.strip():
+        return url, "vast_url"
+    return None, None
+
+
 def _bid_from(
-    obj: dict[str, Any], classifier: Classifier | None, seat: str | None
+    obj: dict[str, Any],
+    classifier: Classifier | None,
+    seat: str | None,
+    *,
+    cents: bool = False,
+    currency: str | None = None,
+    sizes: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     price = next((_num(obj.get(k)) for k in _PRICE_KEYS if _num(obj.get(k)) is not None), None)
+    buyer_seat = None
+    if cents:
+        price = price / 100 if price is not None else None
+        buyer_seat, seat = (str(seat) if seat is not None else None), None
     adm = obj.get("adm") or obj.get("ad") or obj.get("markup") or obj.get("creative")
-    vast = obj.get("vastXml") or obj.get("vastUrl") or obj.get("vast_url")
+    markup, source = _markup(obj)
     adm_text = adm if isinstance(adm, str) else ""
+    vast = source == "vast_url" or bool(obj.get("vastXml")) or "<VAST" in adm_text
+    ext = obj.get("ext") if isinstance(obj.get("ext"), dict) else {}
+    pbs_type = ((ext or {}).get("prebid") or {}).get("type")
     is_video = (
-        bool(vast)
-        or "<VAST" in adm_text
-        or obj.get("mediaType") == "video"
-        or obj.get("mtype") == 2
+        vast or obj.get("mediaType") == "video" or obj.get("mtype") == 2 or pbs_type == "video"
     )
     adomain = obj.get("adomain") or (obj.get("meta") or {}).get("advertiserDomains") or []
     buyers = classifier.buyers_in(json.dumps(obj)) if classifier else []
-    bid = {
+    size = _size(obj.get("w") or obj.get("width"), obj.get("h") or obj.get("height"))
+    if not size and sizes and obj.get("impid") is not None:
+        size = sizes.get(str(obj["impid"]))
+    return {
         "price": price,
-        "currency": obj.get("cur") or obj.get("currency"),
-        "size": _size(obj.get("w") or obj.get("width"), obj.get("h") or obj.get("height")),
-        "seat": seat,
+        "currency": obj.get("cur") or obj.get("currency") or currency,
+        "size": size,
+        "seat": seat if isinstance(seat, str) else (str(seat) if seat is not None else None),
+        "buyer_seat": buyer_seat,
         "media": "video" if is_video else (obj.get("mediaType") or "banner"),
         "adomain": adomain if isinstance(adomain, list) else [adomain],
         "crid": obj.get("crid") or obj.get("creativeId") or obj.get("creative_id"),
         "dealid": obj.get("dealid") or obj.get("dealId"),
         "has_adm": bool(adm),
-        "vast": bool(vast) or "<VAST" in adm_text,
+        "vast": vast,
         "buyers": buyers,
+        "markup": markup,
+        "markup_source": source,
     }
-    return bid
 
 
-def parse_bid_response(
-    text: str | None, status: int | None, classifier: Classifier | None = None
-) -> dict[str, Any] | None:
-    """Bids in a response, or a no-bid. None if the response can't be read as one."""
-    if status == 204 or (status and 200 <= status < 300 and not (text or "").strip()):
-        return {"format": "empty", "no_bid": True, "bids": []}
-    body = load_json(text)
-    if body is None:
-        return None
-    out: dict[str, Any] = {"format": "custom", "no_bid": True, "bids": []}
-    if isinstance(body, dict) and "seatbid" in body or (isinstance(body, dict) and "nbr" in body):
-        out["format"] = "openrtb"
-        out["nbr"] = body.get("nbr")
-        for sb in body.get("seatbid") or []:
-            for b in (sb or {}).get("bid") or []:
+def normalise_bids(
+    body: Any,
+    *,
+    url: str | None = None,
+    request: Any = None,
+    classifier: Classifier | None = None,
+) -> list[dict[str, Any]]:
+    """Every priced bid in a decoded response body, normalised (dollar price, bidder seat,
+    size, markup). `url` is the bid request's URL and `request` its body (text or decoded),
+    both optional; they drive the endpoint quirks in the module docstring. Includes
+    `markup` and `markup_source`, which `parse_bid_response` drops before storing."""
+    cents = _in_cents(url)
+    sizes = _imp_sizes(request) if request is not None else {}
+    found: list[dict[str, Any]] = []
+    if isinstance(body, dict) and isinstance(body.get("seatbid"), list):
+        cur = body.get("cur") if isinstance(body.get("cur"), str) else None
+        for sb in body["seatbid"]:
+            if not isinstance(sb, dict):
+                continue
+            for b in sb.get("bid") or []:
                 if isinstance(b, dict):
-                    out["bids"].append(_bid_from(b, classifier, sb.get("seat")))
-        ext = body.get("ext") if isinstance(body.get("ext"), dict) else {}
-        assert isinstance(ext, dict)
-        if "responsetimemillis" in ext:  # Prebid Server: per-bidder detail
-            out["pbs"] = {
-                "responsetimemillis": ext.get("responsetimemillis"),
-                "errors": ext.get("errors"),
-                "warnings": ext.get("warnings"),
-            }
+                    found.append(
+                        _bid_from(
+                            b, classifier, sb.get("seat"), cents=cents, currency=cur, sizes=sizes
+                        )
+                    )
     else:
         seen: set[int] = set()
 
@@ -186,7 +280,7 @@ def parse_bid_response(
             if isinstance(node, dict):
                 if any(_num(node.get(k)) for k in _PRICE_KEYS) and id(node) not in seen:
                     seen.add(id(node))
-                    out["bids"].append(_bid_from(node, classifier, seat))
+                    found.append(_bid_from(node, classifier, seat, cents=cents, sizes=sizes))
                     return
                 for v in node.values():
                     walk(v, node.get("seat") if isinstance(node.get("seat"), str) else seat)
@@ -195,6 +289,39 @@ def parse_bid_response(
                     walk(v, seat)
 
         walk(body)
-    out["bids"] = [b for b in out["bids"] if b["price"] and b["price"] > 0]
+    return [b for b in found if b["price"] and b["price"] > 0]
+
+
+def parse_bid_response(
+    text: str | None,
+    status: int | None,
+    classifier: Classifier | None = None,
+    *,
+    url: str | None = None,
+    request: Any = None,
+) -> dict[str, Any] | None:
+    """Bids in a response, or a no-bid. None if the response can't be read as one. `url` and
+    `request` are the bid request's URL and body (see `normalise_bids`)."""
+    if status == 204 or (status and 200 <= status < 300 and not (text or "").strip()):
+        return {"format": "empty", "no_bid": True, "bids": []}
+    body = load_json(text)
+    if body is None:
+        return None
+    out: dict[str, Any] = {"format": "custom", "no_bid": True, "bids": []}
+    if isinstance(body, dict) and ("seatbid" in body or "nbr" in body):
+        out["format"] = "openrtb"
+        out["nbr"] = body.get("nbr")
+        ext = body.get("ext") if isinstance(body.get("ext"), dict) else {}
+        assert isinstance(ext, dict)
+        if "responsetimemillis" in ext:  # Prebid Server: per-bidder detail
+            out["pbs"] = {
+                "responsetimemillis": ext.get("responsetimemillis"),
+                "errors": ext.get("errors"),
+                "warnings": ext.get("warnings"),
+            }
+    bids = normalise_bids(body, url=url, request=request, classifier=classifier)
+    out["bids"] = [
+        {k: v for k, v in b.items() if k not in ("markup", "markup_source")} for b in bids
+    ]
     out["no_bid"] = not out["bids"]
     return out

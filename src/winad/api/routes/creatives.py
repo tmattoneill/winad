@@ -5,14 +5,17 @@ GET /api/sessions/{id}/creatives?group=advertiser|bidder|size|none&kind=&all=
      counts: {image, html, vast, icons_hidden}, video_media: [...], rendered_wins, note}
     `kind` limits to image, html or vast (commas OR); `all=1` includes icons under 50 px.
     Creative: {id, kind, sha256, mime_type, width, height, size, bytes, served, first_seen,
-    hosts, vendor, bidder, bid_vendor, bidder_vendor, buyers, adomain, advertiser, price,
-    currency, price_source: hook | bid response | null, crid, won, join: markup | frame |
-    bid | null, markup_id, request_rows, example_url, icon, group}. Images are fetched only
-    from /api/blobs/{sha256}; `id` is the blob sha256 for images and the markup's sha256
-    for HTML / VAST.
+    hosts, vendor, bidder, bid_vendor, bidder_vendor, buyer_seat, buyers, adomain,
+    advertiser, price, currency, price_source: hook | bid response | null, crid, won, join:
+    markup | frame | bid | null, markup_id, request_rows, example_url, icon, group}. Images
+    are fetched only from /api/blobs/{sha256}; `id` is the blob sha256 for images and the
+    markup's sha256 for HTML / VAST. `buyer_seat` is a client bidder's own buyer seat (Index
+    Exchange's numeric seat), never a bidder code. A VAST bid that carried only a URL (Prebid
+    Server's cache) is kind vast with mime_type text/uri-list and the URL as its markup.
 GET /api/creatives/{sha256}?session=
-    {session_id, item, markup: {kind, text, length, clipped} | null, requests: [row],
-     bids: [hook events with the same creative id], images: [creatives drawn by this markup]}
+    {session_id, item, markup: {kind, source: adm | vast_url, text, length, clipped} | null,
+     requests: [row], bids: [hook events with the same creative id],
+     images: [creatives drawn by this markup]}
     The markup is text for display only (escaped by the UI, never rendered).
 """
 
@@ -95,6 +98,7 @@ def creative_detail(request: Request) -> JSONResponse:
         markup = {
             "id": markup_id,
             "kind": data["texts"][markup_id]["kind"],
+            "source": data["texts"][markup_id]["source"],
             "text": text[:MARKUP_CAP],
             "length": len(text),
             "clipped": len(text) > MARKUP_CAP,

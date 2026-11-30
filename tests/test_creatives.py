@@ -214,3 +214,54 @@ def test_export_writes_images_and_markup_as_text(store, tmp_path: Path) -> None:
     assert "adsrvr.org" in (out / html).read_text(encoding="utf-8")
     index = json.loads((out / "index.json").read_text(encoding="utf-8"))
     assert index["images"][0]["file"] == image and "markup" not in index["markup"][0]
+
+
+def test_markup_from_ix_client_and_pbs_cached_vast(tmp_path: Path) -> None:
+    """Invented IX client bid (cents, numeric buyer seat, VAST without w/h) and a Prebid
+    Server video bid that carries only its cached VAST URL."""
+    s = Store(tmp_path / "w.db")
+    sid = s.begin_session("medal", None)
+    run = s.begin_run(sid)
+    vast = '<VAST version="4.0"><Ad id="x"><InLine><AdSystem>Test</AdSystem></InLine></Ad></VAST>'
+    calls = [
+        (
+            "x1",
+            "https://htlb.casalemedia.com/openrtb/pbjs?s=1000001",
+            {"imp": [{"id": "iv", "video": {"w": 640, "h": 480, "mimes": ["video/mp4"]}}]},
+            {"cur": "USD", "seatbid": [{"seat": "1234567", "bid": [
+                {"impid": "iv", "price": 9, "mtype": 2, "crid": "900001", "adm": vast}]}]},
+        ),
+        (
+            "p2",
+            "https://pbs.example/openrtb2/auction",
+            {"imp": [{"id": "pv", "video": {"w": 640, "h": 360}}]},
+            {"cur": "USD", "seatbid": [{"seat": "rubicon", "bid": [
+                {"impid": "pv", "price": 0.14, "crid": "c2", "ext": {"prebid": {"cache": {
+                    "vastXml": {"url": "https://pbs.example/cache?uuid=abc"}}}}}]}]},
+        ),
+    ]  # fmt: skip
+    items = []
+    for rid, url, req, resp in calls:
+        r = request(rid, url, method="POST", mime_type="application/json")
+        r.post_data = json.dumps(req)
+        r.bodies = [
+            BodyRecord("request", None, 10, f"{rid}-q", r.post_data.encode()),
+            BodyRecord("response", "application/json", 10, f"{rid}-s", json.dumps(resp).encode()),
+        ]
+        items.append(Item("request", run, r))
+    s.write_batch(items)
+    analyse_session(s, sid)
+    by_vendor = {m["vendor"]: m for m in cr.markup(s, sid)}
+    ix = by_vendor["Index Exchange"]
+    assert (ix["kind"], ix["source"], ix["price"], ix["seat"], ix["buyer_seat"], ix["size"]) == (
+        "vast", "adm", 0.09, None, "1234567", "640x480",
+    )  # fmt: skip
+    pbs = by_vendor["Prebid Server"]
+    assert (pbs["kind"], pbs["source"], pbs["markup"], pbs["seat"], pbs["size"]) == (
+        "vast", "vast_url", "https://pbs.example/cache?uuid=abc", "rubicon", "640x360",
+    )  # fmt: skip
+    [bid_row] = [p for p in s.parsed(sid, "bid_response") if p["vendor"] == "Index Exchange"]
+    assert bid_row["data"]["bids"][0]["price"] == 0.09
+    assert cr.export(s, sid, tmp_path / "out")["markup"] == 2
+    assert any(p.name.endswith(".url.txt") for p in (tmp_path / "out").iterdir())
+    s.close()

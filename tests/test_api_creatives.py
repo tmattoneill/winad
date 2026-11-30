@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 from starlette.testclient import TestClient
 
+from winad.analysis.run import analyse_session
 from winad.api.app import create_app
 from winad.capture.records import BodyRecord, RequestRecord
 from winad.storage.db import Item, Store
@@ -227,3 +228,32 @@ def test_empty_session(syn: tuple[TestClient, int, int]) -> None:
     d = get(c, empty)
     assert d["total"] == 0 and d["items"] == [] and d["groups"] == []
     assert d["counts"] == {"image": 0, "html": 0, "vast": 0, "icons_hidden": 0}
+
+
+def test_ix_client_bid_is_index_exchange_with_buyer_seat(tmp_path: Path, dist: Path) -> None:
+    """Invented IX client bid: price in cents, numeric seat is IX's buyer seat, not a bidder."""
+    path = tmp_path / "winad.db"
+    store = Store(path)
+    sid = store.begin_session("test", "ix")
+    run = store.begin_run(sid)
+    req = json.dumps({"imp": [{"id": "iv", "video": {"w": 640, "h": 480}}]}).encode()
+    resp = json.dumps({"cur": "USD", "seatbid": [{"seat": "1234567", "bid": [
+        {"impid": "iv", "price": 9, "mtype": 2, "crid": "900001", "adm": VAST}]}]}).encode()  # fmt: skip
+    r = _req("x1", "https://htlb.casalemedia.com/openrtb/pbjs?s=1000001", 10.0, "main", [
+        BodyRecord("request", None, len(req), None, req),
+        BodyRecord("response", "application/json", len(resp), None, resp),
+    ])  # fmt: skip
+    r.method, r.post_data = "POST", req.decode()
+    store.write_batch([Item("request", run, r)])
+    analyse_session(store, sid)
+    store.end_session(sid, "test")
+    store.close()
+    c = TestClient(create_app(path, TOKEN, ui_dist=dist))
+    [item] = get(c, sid)["items"]
+    assert (item["kind"], item["price"], item["currency"], item["size"]) == (
+        "vast", 0.09, "USD", "640x480",
+    )  # fmt: skip
+    assert (item["bidder"], item["buyer_seat"], item["bidder_vendor"]) == (
+        None, "1234567", "Index Exchange",
+    )  # fmt: skip
+    assert [g["key"] for g in get(c, sid, group="bidder")["groups"]] == ["Index Exchange"]

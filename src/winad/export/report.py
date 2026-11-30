@@ -272,7 +272,8 @@ def _markup(store: Store, session_id: int, data: checks.SessionData) -> str:
     items = []
     for m in marks[:40]:
         head = (
-            f"{escape(m['kind'].upper())} · {escape(m['vendor'] or '?')} · {m['price']:g}"
+            f"{escape(m['kind'].upper())} · {escape(m['vendor'] or '?')}"
+            f"{' · ' + format(m['price'], 'g') if m['price'] is not None else ''}"
             f"{' · ' + escape(m['size']) if m['size'] else ''}"
             f"{' · ' + escape(', '.join(m['adomain'][:2])) if m['adomain'] else ''}"
             f"{' · bought by ' + escape(', '.join(m['buyers'])) if m['buyers'] else ''}"

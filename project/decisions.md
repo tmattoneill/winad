@@ -4,6 +4,7 @@ Newest first. One line each, with the reason. Link a project doc when there's mo
 
 | Date | Decision | Why |
 | --- | --- | --- |
+| 2026-11-30 | Bid responses are read by one normaliser (`bids.normalise_bids`) for both stored bids and creatives markup; endpoint quirks are keyed on the bid request's host (IX client `casalemedia.com`: price in cents, seat is a buyer seat kept as `buyer_seat`) | Two parsers drifted and both misread IX by 100x; PBS `ix_s2s` bids are in dollars, so the host, not the seat, decides |
 | 2026-11-29 | The UI is a local web app (React + TypeScript in `ui/`, Starlette API in `winad/api/`, `winad ui`); its build in `src/winad/ui_dist/` is committed and ships as package data | No Node at runtime or in the `.exe`; reachable from the Mac host with `--listen` ([spec](ui-ux-spec.md), [plan](ui-phase-1.md)) |
 | 2026-11-29 | UI findings are computed from `checks.py` at request time and cached per session (no findings table yet); mutes live in the browser | Phase I needs ranking and evidence, not cross-session history; a table comes with Compare |
 | 2026-11-29 | Prebid hook counts are per bid ID: `bidRequested` fires once per bidder per auction but outcomes fire per bid, and every timeout also fires `noBid`; timeouts are taken out of no-bids | Rates mixed units and went over 100% on live sessions 4 and 5 |
