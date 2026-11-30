@@ -141,7 +141,7 @@ def _parse_one(
         if ldjh:
             out.append((row_id, "gam_response", gam.VERSION, ldjh))
     elif r["category"] in BID_CATEGORIES and r["method"] == "POST" and r["request"]:
-        request = bids.parse_bid_request(r["request"])
+        request = bids.parse_bid_request(r["request"], url=url)
         if request is not None:
             out.append((row_id, "bid_request", bids.VERSION, request))
             if r["status"] is not None:

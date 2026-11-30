@@ -29,6 +29,7 @@ class Builder:
     events and no bodies)."""
 
     def __init__(self, db: Path):
+        self.db = db
         self.store = Store(db)
         self.session = self.store.begin_session("test", "auctions")
         self.run = self.store.begin_run(self.session)
@@ -52,7 +53,7 @@ class Builder:
         )  # fmt: skip
 
     def request(
-        self, name: str, t: float, url: str, vendor: str, category: str, ms: float,
+        self, name: str, t: float, url: str, vendor: str | None, category: str, ms: float,
         *, status: int = 200, method: str = "POST", parsed: dict[str, Any] | None = None,
         target: str = TARGET,
     ) -> int:  # fmt: skip
@@ -494,3 +495,97 @@ def test_win_from_a_late_bid_does_not_crash(tmp_path: Path) -> None:
     _, auctions = _counts(db, session)
     ix = next(x for a in auctions for x in a["bidders"] if x["code"] == "ix")
     assert ix["outcome"] == "won"
+
+
+# -- id joins (bid_id, tid) before vendor + time ------------------------------------------
+
+PUBMATIC_URL = "https://hbopenbid.pubmatic.com/translator"
+RUBICON_URL = "https://fastlane.rubiconproject.com/a/api"
+PBS_URL = "https://pbs.example/openrtb2/auction"
+
+
+def _requested(b: Builder, t: float, auction: str, bidder: str, bid_id: str | None = None) -> None:
+    bids = [{"adUnitCode": "div-1", **({"bidId": bid_id} if bid_id else {})}]
+    b.event("prebid", "bidRequested", t, {"auctionId": auction, "bidder": bidder, "bids": bids})
+
+
+def _ids(**ids: list[str]) -> dict[str, Any]:
+    return {"bid_request": {"format": "openrtb", "auction_ids": [], "bid_ids": [], **ids}}
+
+
+def _stitched(b: Builder) -> tuple[dict[str, int], dict[str, dict[str, Any]]]:
+    """Close the builder; its rows by name and its auctions by id."""
+    rows, session, db = dict(b.rows), b.session, b.db
+    b.close()
+    _, auctions = _counts(db, session)
+    return rows, {a["id"]: a for a in auctions}
+
+
+def test_overlapping_auctions_split_by_tid(tmp_path: Path) -> None:
+    """Two auctions 50 ms apart, both asking PubMatic, and the second auction's request
+    leaves first. Time alone gave both rows to the first auction; the auction id splits them.
+    The Prebid Server call goes to the auction it names, not the one whose window it is in."""
+    b = Builder(tmp_path / "winad.db")
+    b.event("prebid", "auctionInit", T0, {"auctionId": A1, "adUnits": []})
+    b.event("prebid", "auctionInit", T0 + 0.05, {"auctionId": A2, "adUnits": []})
+    _requested(b, T0 + 0.01, A1, "pubmatic")
+    _requested(b, T0 + 0.06, A2, "pubmatic")
+    b.request("p2", T0 + 0.065, PUBMATIC_URL, "PubMatic", "ssp", 100, parsed=_ids(auction_ids=[A2]))
+    b.request("p1", T0 + 0.07, PUBMATIC_URL, "PubMatic", "ssp", 100, parsed=_ids(auction_ids=[A1]))
+    b.request("pbs", T0 + 0.02, PBS_URL, "Prebid Server", "prebid_server", 200,
+              parsed=_ids(auction_ids=[A2]))  # fmt: skip
+    b.event("prebid", "auctionEnd", T0 + 1.5, {"auctionId": A1, "adUnitCodes": ["div-1"]})
+    b.event("prebid", "auctionEnd", T0 + 1.55, {"auctionId": A2, "adUnitCodes": ["div-1"]})
+    rows, auctions = _stitched(b)
+    p1, p2 = _bidder(auctions[A1], "pubmatic"), _bidder(auctions[A2], "pubmatic")
+    assert [r["row"] for r in p1["requests"]] == [rows["p1"]] and p1["join"] == "tid"
+    assert [r["row"] for r in p2["requests"]] == [rows["p2"]] and p2["join"] == "tid"
+    assert auctions[A1]["pbs"] == []
+    assert [(c["row"], c["join"]) for c in auctions[A2]["pbs"]] == [(rows["pbs"], "tid")]
+
+
+def test_unknown_tid_falls_back_to_time(tmp_path: Path) -> None:
+    """A tid that is no hook auction's (TIDs off: a random UUID) joins by vendor + time."""
+    b = Builder(tmp_path / "winad.db")
+    b.event("prebid", "auctionInit", T0, {"auctionId": A1, "adUnits": []})
+    _requested(b, T0 + 0.01, A1, "pubmatic")
+    b.request("p", T0 + 0.02, PUBMATIC_URL, "PubMatic", "ssp", 100,
+              parsed=_ids(auction_ids=["ffffffff-0000-4000-8000-00000000ffff"]))  # fmt: skip
+    b.request("pbs", T0 + 0.02, PBS_URL, "Prebid Server", "prebid_server", 200)
+    b.event("prebid", "auctionEnd", T0 + 1, {"auctionId": A1, "adUnitCodes": ["div-1"]})
+    rows, auctions = _stitched(b)
+    p = _bidder(auctions[A1], "pubmatic")
+    assert [r["row"] for r in p["requests"]] == [rows["p"]] and p["join"] == "vendor+time"
+    assert [(c["row"], c["join"]) for c in auctions[A1]["pbs"]] == [(rows["pbs"], "time")]
+
+
+def test_time_join_never_takes_a_row_naming_another_auction(tmp_path: Path) -> None:
+    """A1's Magnite request carries no ids and leaves late; A2's (tid A2) is nearer A1's
+    bidRequested. The time join skips A2's row and finds A1's own."""
+    b = Builder(tmp_path / "winad.db")
+    b.event("prebid", "auctionInit", T0, {"auctionId": A1, "adUnits": []})
+    b.event("prebid", "auctionInit", T0 + 0.3, {"auctionId": A2, "adUnits": []})
+    _requested(b, T0 + 0.01, A1, "rubicon")
+    _requested(b, T0 + 0.31, A2, "rubicon")
+    b.request("r2", T0 + 0.32, RUBICON_URL, "Magnite", "ssp", 100, parsed=_ids(auction_ids=[A2]))
+    b.request("r1", T0 + 0.50, RUBICON_URL, "Magnite", "ssp", 100, parsed=_ids())
+    b.event("prebid", "auctionEnd", T0 + 1.5, {"auctionId": A1, "adUnitCodes": ["div-1"]})
+    b.event("prebid", "auctionEnd", T0 + 1.8, {"auctionId": A2, "adUnitCodes": ["div-1"]})
+    rows, auctions = _stitched(b)
+    r1, r2 = _bidder(auctions[A1], "rubicon"), _bidder(auctions[A2], "rubicon")
+    assert [r["row"] for r in r1["requests"]] == [rows["r1"]] and r1["join"] == "vendor+time"
+    assert [r["row"] for r in r2["requests"]] == [rows["r2"]] and r2["join"] == "tid"
+
+
+def test_bid_id_joins_a_bidder_with_no_known_vendor(tmp_path: Path) -> None:
+    """The bidId in the body joins any bidder, even one no rule names, outside the window."""
+    b = Builder(tmp_path / "winad.db")
+    b.event("prebid", "auctionInit", T0, {"auctionId": A1, "adUnits": []})
+    _requested(b, T0 + 0.01, A1, "mysterybidder", bid_id="3f2a9c81d0e4b7")
+    b.request("m", T0 + 1.8, "https://bid.mystery.example/pbjs", None, "ssp", 100,
+              parsed=_ids(bid_ids=["3f2a9c81d0e4b7"]))  # fmt: skip
+    b.event("prebid", "auctionEnd", T0 + 2, {"auctionId": A1, "adUnitCodes": ["div-1"]})
+    rows, auctions = _stitched(b)
+    m = _bidder(auctions[A1], "mysterybidder")
+    assert m["vendor"] is None
+    assert [r["row"] for r in m["requests"]] == [rows["m"]] and m["join"] == "bid_id"

@@ -20,10 +20,22 @@ grouped by `auction_id`:
 
 Joins to the network (`requests`, `parsed`), each with the rule it used:
 
-    client bidder -> bid request  same target, the bidder's vendor, starting within 1 s after
-                                  its bidRequested event (nearest first, each row used once)
-    Prebid Server                 /openrtb2/auction calls of the same target inside the
-                                  auction's window; seats from the parsed response
+    client bidder -> bid request  same target, each row used once, in this order over all
+                                  the session's auctions (ids from bids.parse_bid_request):
+                                  "bid_id"       the body carries one of the bidder's
+                                                 bidRequested bidIds (any vendor)
+                                  "tid"          the body carries the auction id
+                                                 (`source.tid`, `ortb2.source.tid`,
+                                                 `auctionId`) and the row is the bidder's
+                                                 vendor (Amazon APS excluded: own tid)
+                                  "vendor+time"  the bidder's vendor, starting within 1 s
+                                                 after its bidRequested event, nearest first,
+                                                 never a row naming another hook auction
+                                  Ad-unit-only bodies (`imp[].ext.tid`, `transactionId`) and
+                                  bodies without ids fall to the time join.
+    Prebid Server                 /openrtb2/auction calls of the same target carrying the
+                                  auction id (join "tid"), else inside the auction's window
+                                  ("time"); seats from the parsed response
                                   (`ext.responsetimemillis`, seatbid)
     GAM                           the /gampad/ads request carrying the auction's hb_adid for
                                   the ad unit ("hb_adid"), else the request for the GPT slot's
@@ -82,6 +94,12 @@ def _is_gam_ad(r: Mapping[str, Any]) -> bool:
 
 def _is_pbs(r: Mapping[str, Any]) -> bool:
     return "/openrtb2/auction" in (r["url"] or "")
+
+
+def _is_aps(r: Mapping[str, Any]) -> bool:
+    """Amazon APS (its own auction, its own ids; not a Prebid bidder's request)."""
+    host = (r["host"] or _host(r["url"]) or "").lower()
+    return (r["vendor"] or "").startswith("Amazon") or host.endswith("amazon-adsystem.com")
 
 
 def bursts(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -226,7 +244,7 @@ def _load(db: sqlite3.Connection, session_id: int) -> dict[str, Any]:
     for p in db.execute(
         """SELECT p.request_row, p.parser, p.data FROM parsed p
            JOIN requests q ON q.id = p.request_row JOIN runs u ON u.id = q.run_id
-           WHERE u.session_id = ? AND p.parser IN ('bid_response', 'gam_request')""",
+           WHERE u.session_id = ? AND p.parser IN ('bid_request', 'bid_response', 'gam_request')""",
         (session_id,),
     ):
         parsed[p[0]][p[1]] = _json(p[2])
@@ -464,6 +482,30 @@ class _Index:
             self.requests[r["cdp_session_id"] or ""].append(r)
         self.parsed = data["parsed"]
         self.claimed: set[int] = set()
+        # Prebid ids from parsed bid requests (bids.parse_bid_request v3), by target. Amazon
+        # APS rows are left out: its source.tid is its own, not Prebid's auctionId.
+        self.by_tid: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        self.pbs_by_tid: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        self.by_bid_id: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        self.row_tids: dict[int, set[str]] = {}
+        for r in data["requests"]:
+            req = self.parsed.get(r["id"], {}).get("bid_request")
+            if not isinstance(req, dict) or not _is_bid(r) or _is_aps(r):
+                continue
+            target = r["cdp_session_id"] or ""
+            tids = {x for x in req.get("auction_ids") or [] if isinstance(x, str)}
+            self.row_tids[r["id"]] = tids
+            for tid in tids:
+                (self.pbs_by_tid if _is_pbs(r) else self.by_tid)[(target, tid)].append(r)
+            if not _is_pbs(r):
+                for bid_id in dict.fromkeys(req.get("bid_ids") or []):
+                    if isinstance(bid_id, str):
+                        self.by_bid_id[(target, bid_id)].append(r)
+
+    def foreign(self, r: Mapping[str, Any], aid: str, known: set[str]) -> bool:
+        """The row names another hook auction's id: the time join must not take it."""
+        tids = self.row_tids.get(r["id"]) or set()
+        return aid not in tids and bool(tids & known)
 
     def gam(self, r: Mapping[str, Any]) -> dict[str, Any]:
         """The parsed GAM request (parsed now if `winad analyse` has not run on it)."""
@@ -495,6 +537,7 @@ def _bidder(a: dict[str, Any], code: str, e: Mapping[str, Any]) -> dict[str, Any
             "source": "client",
             "requested": None,
             "units": [],
+            "bid_ids": [],
             "bids": [],
             "no_bids": [],
             "timeouts": [],
@@ -552,9 +595,14 @@ def _collect(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
             if d.get("source") == "s2s" or e["source"] == "s2s":
                 b["source"] = "s2s"
             for x in d.get("bids") or []:
-                unit = x.get("adUnitCode") if isinstance(x, dict) else None
+                if not isinstance(x, dict):
+                    continue
+                unit = x.get("adUnitCode")
                 if unit and unit not in b["units"]:
                     b["units"].append(unit)
+                bid_id = x.get("bidId")
+                if isinstance(bid_id, str) and bid_id and bid_id not in b["bid_ids"]:
+                    b["bid_ids"].append(bid_id)
         elif typ == "bidResponse" and e["bidder"]:
             b = _bidder(a, e["bidder"], e)
             b["bids"].append(e)
@@ -652,14 +700,71 @@ def _finish_bidder(
         "requests": [],
         "join": None,
         "_start_t": start_t,
+        "_bid_ids": b["bid_ids"],
         "source_of_values": "hook",
     }
 
 
-def _link_client_requests(
-    bidder: dict[str, Any], rows: list[dict[str, Any]], idx: _Index, t0: float, vendor: str | None
+def _attach(
+    bidder: dict[str, Any], found: list[dict[str, Any]], idx: _Index, t0: float, join: str
 ) -> None:
+    """Give the bidder these network rows (each row is used once), joined by `join`."""
+    for r in found:
+        idx.claimed.add(r["id"])
+        ref = _req_ref(r, t0)
+        resp = idx.parsed.get(r["id"], {}).get("bid_response")
+        ref["network_bids"] = [_network_bid(b) for b in (resp or {}).get("bids") or []]
+        ref["network_no_bid"] = bool(resp and resp.get("no_bid"))
+        bidder["requests"].append(ref)
+    if found:
+        bidder["join"] = join
+
+
+def _link_by_bid_id(bidder: dict[str, Any], target: str, idx: _Index, t0: float) -> None:
+    """Rows carrying one of the bidder's bidRequested bidIds (any vendor, any time)."""
+    found: dict[int, dict[str, Any]] = {}
+    for bid_id in bidder["_bid_ids"]:
+        for r in idx.by_bid_id.get((target, bid_id), []):
+            if r["id"] not in idx.claimed:
+                found.setdefault(r["id"], r)
+    _attach(bidder, sorted(found.values(), key=lambda r: r["wall_time"]), idx, t0, "bid_id")
+
+
+def _link_by_tid(bidder: dict[str, Any], aid: str, target: str, idx: _Index, t0: float) -> None:
+    """Rows carrying the auction's id from the bidder's vendor: the first at or after its
+    bidRequested and any more within SAME_BIDDER_SPREAD_S (one request per ad unit)."""
+    vendor = bidder["vendor"]
+    if not vendor:
+        return
+    rows = [
+        r
+        for r in idx.by_tid.get((target, aid), [])
+        if r["id"] not in idx.claimed and r["vendor"] == vendor
+    ]
     start = bidder["_start_t"]
+    if start is not None:
+        rows = [r for r in rows if r["wall_time"] >= start - REQUEST_LEAD_S] or rows
+    if not rows:
+        return
+    rows.sort(key=lambda r: r["wall_time"])
+    first = rows[0]["wall_time"]
+    _attach(
+        bidder, [r for r in rows if r["wall_time"] <= first + SAME_BIDDER_SPREAD_S], idx, t0, "tid"
+    )
+
+
+def _link_client_requests(
+    bidder: dict[str, Any],
+    rows: list[dict[str, Any]],
+    idx: _Index,
+    t0: float,
+    aid: str,
+    known: set[str],
+) -> None:
+    """The time fallback: same vendor, starting within REQUEST_WINDOW_S after bidRequested,
+    nearest first, never a row an id join took or one naming another hook auction."""
+    start = bidder["_start_t"]
+    vendor = bidder["vendor"]
     if start is None or not vendor:
         return
     found: list[dict[str, Any]] = []
@@ -670,18 +775,12 @@ def _link_client_requests(
             break
         if r["id"] in idx.claimed or r["vendor"] != vendor or not _is_bid(r) or _is_pbs(r):
             continue
+        if idx.foreign(r, aid, known):
+            continue
         if found and r["wall_time"] > found[0]["wall_time"] + SAME_BIDDER_SPREAD_S:
             break
         found.append(r)
-    for r in found:
-        idx.claimed.add(r["id"])
-        ref = _req_ref(r, t0)
-        resp = idx.parsed.get(r["id"], {}).get("bid_response")
-        ref["network_bids"] = [_network_bid(b) for b in (resp or {}).get("bids") or []]
-        ref["network_no_bid"] = bool(resp and resp.get("no_bid"))
-        bidder["requests"].append(ref)
-    if found:
-        bidder["join"] = "vendor+time"
+    _attach(bidder, found, idx, t0, "vendor+time")
 
 
 def _gpt_after(
@@ -840,35 +939,76 @@ def _hook_auctions(
         for code in a["units"]:
             starts[(a["target"], code)].append(t)
     refresh_seen: dict[tuple[str, str], int] = defaultdict(int)
-    out = []
+
+    finished: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
     for a in raw:
+        t0 = (a["init"] or a["end"])["wall_time"]
+        end_t = a["end"]["wall_time"] if a["end"] else None
+        win_ids = {str(w["data"].get("adId")) for w in a["wins"] if w["data"].get("adId")}
+        bidders = [_finish_bidder(b, t0, end_t, win_ids) for b in a["bidders"].values()]
+        for b in bidders:
+            b["vendor"] = b["vendor"] or _vendor(classifier, b["code"])
+        finished.append((a, bidders))
+
+    def clients(bidders: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        live = [b for b in bidders if b["source"] == "client" and b["join"] is None]
+        return sorted(live, key=lambda b: b["_start_t"] or 0)
+
+    # Client bidder -> bid request, strongest evidence first, over every auction before the
+    # next (so an earlier auction's time join can't take a later auction's request):
+    # bidId in the body, then the auction id (TIDs) with the vendor, then vendor + time.
+    known = {a["id"] for a, _ in finished}
+    for a, bidders in finished:
+        t0 = (a["init"] or a["end"])["wall_time"]
+        for b in clients(bidders):
+            _link_by_bid_id(b, a["target"], idx, t0)
+    for a, bidders in finished:
+        t0 = (a["init"] or a["end"])["wall_time"]
+        for b in clients(bidders):
+            _link_by_tid(b, a["id"], a["target"], idx, t0)
+    pbs_by_tid: dict[str, list[dict[str, Any]]] = {}
+    for a, _ in finished:
+        calls = [
+            r for r in idx.pbs_by_tid.get((a["target"], a["id"]), []) if r["id"] not in idx.claimed
+        ]
+        idx.claimed.update(r["id"] for r in calls)
+        pbs_by_tid[a["id"]] = calls
+    for a, bidders in finished:
+        t0 = (a["init"] or a["end"])["wall_time"]
+        rows = idx.requests.get(a["target"], [])
+        for b in clients(bidders):
+            _link_client_requests(b, rows, idx, t0, a["id"], known)
+
+    out = []
+    for a, bidders in finished:
         t0 = (a["init"] or a["end"])["wall_time"]
         end_ev = a["end"]
         end_t = end_ev["wall_time"] if end_ev else None
         init_d = (a["init"] or {}).get("data") or {}
         end_d = (end_ev or {}).get("data") or {}
         timeout = init_d.get("timeout") or end_d.get("timeout")
-        win_ids = {str(w["data"].get("adId")) for w in a["wins"] if w["data"].get("adId")}
-        bidders = [_finish_bidder(b, t0, end_t, win_ids) for b in a["bidders"].values()]
-        for b in bidders:
-            b["vendor"] = b["vendor"] or _vendor(classifier, b["code"])
         rows = idx.requests.get(a["target"], [])
-        for b in sorted(bidders, key=lambda b: b["_start_t"] or 0):
-            if b["source"] == "client":
-                _link_client_requests(b, rows, idx, t0, b["vendor"])
 
-        # Prebid Server calls in the auction's window.
+        # Prebid Server calls carrying the auction id ("tid"), plus those in the auction's
+        # window ("time"): once TIDs show, only window calls with no auction id at all (no
+        # body captured), as one naming an unknown auction is some other auction's.
         window_end = end_t if end_t is not None else t0 + (timeout or 3000) / 1000
         hook_by_code = {b["code"]: b for b in bidders}
-        pbs = []
+        by_tid = pbs_by_tid[a["id"]]
+        pbs_rows = [(r, "tid") for r in by_tid]
         for r in rows:
             if r["wall_time"] < t0 - REQUEST_LEAD_S or r["wall_time"] > window_end:
                 continue
             if r["id"] in idx.claimed or not _is_pbs(r):
                 continue
+            if idx.row_tids.get(r["id"]) if by_tid else idx.foreign(r, a["id"], known):
+                continue
             idx.claimed.add(r["id"])
+            pbs_rows.append((r, "time"))
+        pbs = []
+        for r, join in sorted(pbs_rows, key=lambda x: (x[0]["wall_time"], x[0]["id"])):
             resp = idx.parsed.get(r["id"], {}).get("bid_response")
-            pbs.append(_pbs_call(r, resp, t0, hook_by_code, classifier))
+            pbs.append({**_pbs_call(r, resp, t0, hook_by_code, classifier), "join": join})
         seated = {s["hook_bidder"] for call in pbs for s in call["seats"] if s["hook_bidder"]}
         for b in bidders:
             if b["source"] == "s2s" and b["code"] not in seated:
@@ -894,6 +1034,7 @@ def _hook_auctions(
 
         for b in bidders:
             b.pop("_start_t", None)
+            b.pop("_bid_ids", None)
         bidders.sort(
             key=lambda b: (
                 _outcome_rank(b["outcome"]),

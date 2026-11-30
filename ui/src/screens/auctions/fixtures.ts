@@ -47,8 +47,8 @@ export function sampleAuction(): Auction {
     bidders: [
       bidder("ix", "no_bid", 14, 150),
       bidder("onetag", "late", 16, 1505, { late_bid: bid(2.1, 1720, true) }),
-      bidder("rubicon", "bid", 12, 400, { top: bid(1.2, 400), requests: [{ row: 22, host: "r", method: "GET", status: 200, failed: false, start_ms: 22, end_ms: 402, ms: 380, source: "network" }] }),
-      bidder("pubmatic", "won", 10, 212, { top: bid(1.84, 212), requests: [{ row: 21, host: "p", method: "POST", status: 200, failed: false, start_ms: 20, end_ms: 215, ms: 195, source: "network" }] }),
+      bidder("rubicon", "bid", 12, 400, { top: bid(1.2, 400), requests: [{ row: 22, host: "r", method: "GET", status: 200, failed: false, start_ms: 22, end_ms: 402, ms: 380, source: "network" }], join: "vendor+time" }),
+      bidder("pubmatic", "won", 10, 212, { top: bid(1.84, 212), requests: [{ row: 21, host: "p", method: "POST", status: 200, failed: false, start_ms: 20, end_ms: 215, ms: 195, source: "network" }], join: "tid" }),
       bidder("ttd_s2s", "bid", 5, 310, { source: "s2s", pbs_seat: true, top: bid(0.9, 310) }),
     ],
     pbs: [

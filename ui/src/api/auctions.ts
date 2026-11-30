@@ -123,7 +123,10 @@ export interface Bidder {
   timeout_units: string[];
   rejected: { reason: string | null; cpm: number | null; currency: string | null; unit: string | null }[];
   requests: ReqRef[];
-  join: string | null;
+  /** How the bid request(s) in `requests` were joined: the bidder's bidId in the body, the
+   * auction id (Prebid TIDs) with the vendor, or vendor + time; "inferred" for the
+   * network-only bidders of an inferred auction. Null when none was joined. */
+  join: "bid_id" | "tid" | "vendor+time" | "inferred" | null;
   pbs_seat: boolean;
   source_of_values: Source;
 }
@@ -150,6 +153,8 @@ export interface PbsCall extends ReqRef {
   seats_called: number;
   seats_bid: number;
   parsed: boolean;
+  /** "tid": the call carries the auction id; "time": inside the auction's window. */
+  join?: "tid" | "time";
 }
 
 export interface GamRef extends ReqRef {
