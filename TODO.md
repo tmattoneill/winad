@@ -3,23 +3,7 @@
 Current phase first, then backlog. Tick items off as they land; move finished phases' notes
 into their `project/phase-*.md` doc.
 
-## Phase 1: capture core ([spec](project/phase-1-capture-core.md))
-
-- [x] Extract the session manager from `probe.py` into `winad/cdp/sessions.py`; probe uses it
-  (also fixes the 30 s ad-page freeze: setup and resume are now posted back to back)
-- [x] `tools/make_fixture.py`: cut and redact a short fixture from a recording (`winad/cdp/redact.py`, leak check)
-- [x] `ReplayConnection` and reference counter (`winad/cdp/replay.py`, `winad/capture/reference.py`)
-- [x] First fixture committed after review (`tests/fixtures/medal-startup-45s.redacted.jsonl.gz`)
-- [x] Network request tracker: redirect hops, ExtraInfo pairing (both orders), timings, failures (`winad/capture/network.py`)
-- [x] WebSocket tracking: one record per socket; frames stored for classified hosts
-- [x] Body capture policy with caps; request bodies via `postData` / `getRequestPostData` (`winad/capture/bodies.py`)
-- [x] Console, exception and log records (`winad/capture/console.py`)
-- [x] SQLite store: schema v1, WAL, single writer task, migrations (`winad/storage/db.py`)
-- [x] Body compression (zstd on 3.14, zlib fallback) (`winad/storage/codec.py`)
-- [x] Capture session orchestration with relaunch on app exit or update (`winad/capture/session.py`)
-- [x] CLI: `winad capture`, `sessions`, `requests`, `replay`, `verify`
-- [x] Replay tests over redacted fixtures; all four Phase 0 recordings verify exactly
-- [x] 2-hour soak test on the VM; counts match the raw recording ([results](project/phase-1-capture-core.md))
+Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](project/phase-1-capture-core.md#build-checklist).
 
 ## Enrichment (optional) ([spec](project/enrichment.md))
 
@@ -42,11 +26,12 @@ into their `project/phase-*.md` doc.
 - [ ] Watch for a Medal auto-update during a capture and confirm the relaunch (only crash and tray quit seen so far)
 - [ ] Decide whether to trim stored data before Phase 2 retention (~440 MB per 2-hour session: initiator stacks, raw headers and cookies)
 - [ ] Capture a Prebid 9.x baseline session before Prebid 11 goes live (date TBC)
-- [x] Try the full desktop flow live: shortcut, use Medal, Ctrl+C: Medal closes and `winad ui` opens the session in the browser; also Ctrl+C on `winad ui` while a capture started from the UI is running (tested with fakes only) (desktop flow confirmed 29 Nov, session 6: session saved, Medal closed, UI opened; Ctrl+C on `winad ui` with a UI-started capture still untested live)
+- [x] Full desktop flow live: shortcut, use Medal, Ctrl+C: Medal closes and `winad ui` opens the session in the browser (confirmed session 6, 29 Nov; full lifecycle re-confirmed by Matt 30 Nov)
+- [ ] Ctrl+C on `winad ui` while a capture started from the UI is running (tested with fakes only)
 
 ## UI Phase I follow-ups ([plan](project/ui-phase-1.md))
 
-- [ ] Bug: `analysis/creatives.py` `_bids_with_markup` misreads IX / Prebid Server VAST responses (picks a non-bid node: prices 4 and 233041, size "23", seat "1"); `winad creatives` shows the same; the UI corrects it only where a hook creative id matches
+- [ ] Bug: IX client bids misread (`htlb.casalemedia.com/openrtb/pbjs`): price is integer cents and `seatbid.seat` is IX's buyer seat ("1", "4996833", "233041"), but `analysis/bids.py` and `analysis/creatives.py` `_bids_with_markup` read them as dollars and bidder code; the error reaches findings (highest bid), checks, auctions and `winad creatives`
 - [ ] SVG creatives (Criteo, Flashtalking icons) show as placeholders: `/api/blobs` serves SVG as a download; add a sanitised raster or an `<img>`-only SVG route
 - [ ] Auctions nav badge uses the hook auction count, so sessions without hooks (e.g. the soak) show none though the screen lists inferred auctions
 - [ ] Join client bidders to their request by the auction id (`tid`) many bidders put in the request, instead of vendor + time

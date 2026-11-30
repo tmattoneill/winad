@@ -164,6 +164,26 @@ Timestamps: store wall-clock (`wallTime` anchored) plus CDP monotonic `timestamp
 - **Soak test (manual, on the VM):** 2-hour session with normal Medal use; compare counts to
   the raw recording and watch memory.
 
+## Build checklist
+
+Moved from `TODO.md` when Phase 1 closed.
+
+- [x] Extract the session manager from `probe.py` into `winad/cdp/sessions.py`; probe uses it
+  (also fixes the 30 s ad-page freeze: setup and resume are now posted back to back)
+- [x] `tools/make_fixture.py`: cut and redact a short fixture from a recording (`winad/cdp/redact.py`, leak check)
+- [x] `ReplayConnection` and reference counter (`winad/cdp/replay.py`, `winad/capture/reference.py`)
+- [x] First fixture committed after review (`tests/fixtures/medal-startup-45s.redacted.jsonl.gz`)
+- [x] Network request tracker: redirect hops, ExtraInfo pairing (both orders), timings, failures (`winad/capture/network.py`)
+- [x] WebSocket tracking: one record per socket; frames stored for classified hosts
+- [x] Body capture policy with caps; request bodies via `postData` / `getRequestPostData` (`winad/capture/bodies.py`)
+- [x] Console, exception and log records (`winad/capture/console.py`)
+- [x] SQLite store: schema v1, WAL, single writer task, migrations (`winad/storage/db.py`)
+- [x] Body compression (zstd on 3.14, zlib fallback) (`winad/storage/codec.py`)
+- [x] Capture session orchestration with relaunch on app exit or update (`winad/capture/session.py`)
+- [x] CLI: `winad capture`, `sessions`, `requests`, `replay`, `verify`
+- [x] Replay tests over redacted fixtures; all four Phase 0 recordings verify exactly
+- [x] 2-hour soak test on the VM; counts match the raw recording ([results](project/phase-1-capture-core.md))
+
 ## Out of scope for Phase 1
 
 Ad protocol parsing, auction/video stitching, injected hooks beyond Phase 0's detection, the
