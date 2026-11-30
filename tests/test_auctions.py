@@ -476,3 +476,21 @@ def test_count_matches_stitch_on_the_redacted_fixture(tmp_path: Path) -> None:
     counts, auctions = _counts(db, session_id)
     assert counts["inferred"] > 0
     assert counts == _by_confidence(auctions)
+
+
+def test_win_from_a_late_bid_does_not_crash(tmp_path: Path) -> None:
+    """A bidder whose only bid came after auctionEnd but still won (session 7: a 500)."""
+    db = tmp_path / "winad.db"
+    b = Builder(db)
+    b.event("prebid", "auctionInit", T0, {"auctionId": A1, "adUnits": []})
+    b.event("prebid", "bidRequested", T0 + 0.01, {
+        "auctionId": A1, "bidder": "ix", "bids": [{"adUnitCode": "div-1", "bidId": "ix-1"}],
+    })  # fmt: skip
+    b.event("prebid", "auctionEnd", T0 + 1, {"auctionId": A1, "adUnitCodes": ["div-1"]})
+    b.bid(T0 + 1.2, A1, "ix", 0.5, "ad-ix")
+    b.bid(T0 + 1.3, A1, "ix", 0.5, "ad-ix", type="bidWon")
+    session = b.session
+    b.close()
+    _, auctions = _counts(db, session)
+    ix = next(x for a in auctions for x in a["bidders"] if x["code"] == "ix")
+    assert ix["outcome"] == "won"

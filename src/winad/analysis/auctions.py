@@ -607,7 +607,8 @@ def _finish_bidder(
     req = b["requested"]
     start_t = req["wall_time"] if req else None
     if outcome in ("won", "bid"):
-        stop = max(e["wall_time"] for e in timely_ev)
+        # A win can come from a bid that only arrived after auctionEnd (seen live, session 7).
+        stop = max(e["wall_time"] for e in timely_ev or late_ev)
     elif outcome in ("late", "timeout"):
         stop = end_t
     elif outcome == "rejected":
