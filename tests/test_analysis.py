@@ -59,6 +59,44 @@ def test_custom_request_formats() -> None:
     assert parse_bid_request("not json at all") is None
 
 
+AID = "a1a1a1a1-0000-4000-8000-000000000001"
+TID = "7c7c7c7c-0000-4000-8000-00000000007c"
+
+
+def _req_ids(body: object, url: str | None = None) -> tuple[list[str], list[str], list[str]]:
+    r = parse_bid_request(json.dumps(body), url=url)
+    assert r is not None
+    return r["auction_ids"], r["transaction_ids"], r["bid_ids"]
+
+
+def test_request_ids_openrtb_source_tid() -> None:
+    """pubmatic, ix, openx, PBS...: source.tid is the auctionId; imp ids are bidIds."""
+    body = {"id": "x", "source": {"tid": AID},
+            "imp": [{"id": "2c3f1a9b8e7d6", "ext": {"tid": TID}, "banner": {"w": 300, "h": 250}},
+                    {"id": "1", "banner": {"w": 728, "h": 90}}]}  # fmt: skip
+    assert _req_ids(body) == ([AID], [TID], ["2c3f1a9b8e7d6"])  # "1" is too short to trust
+
+
+def test_request_ids_ortb2_source_tid_and_auction_id() -> None:
+    """omni-dex, kueezrtb, onetag: ortb2.source.tid and an explicit auctionId, per bid."""
+    body = {"bids": [{"bidId": "4d5e6f7a8b9c", "auctionId": AID, "transactionId": TID,
+                      "ortb2": {"source": {"tid": AID}}, "ortb2Imp": {"ext": {"tid": TID}}}]}  # fmt: skip
+    assert _req_ids(body) == ([AID], [TID], ["4d5e6f7a8b9c"])
+
+
+def test_request_ids_ad_unit_only() -> None:
+    """smaato, 3lift: only ad-unit ids (imp ext.tid, fpd.context.tid): no auction id."""
+    body = {"imp": [{"id": "1", "ext": {"tid": TID}}], "fpd": {"context": {"tid": TID}}}
+    assert _req_ids(body) == ([], [TID], [])
+
+
+def test_request_ids_none_and_aps_excluded() -> None:
+    assert _req_ids({"slots": [{"sizes": [[300, 250]]}]}) == ([], [], [])
+    aps = {"source": {"tid": AID}, "imp": [{"id": "aps-imp-12345"}]}
+    assert _req_ids(aps, url="https://aax.amazon-adsystem.com/e/dtb/bid") == ([], [], [])
+    assert _req_ids(aps, url="https://hbopenbid.pubmatic.com/translator")[0] == [AID]
+
+
 def test_user_id_sources_from_userid_objects() -> None:
     medianet = {
         "ext": {"user_id": {"id5id": {"uid": "x"}, "idl_env": "y", "pubcid": "z", "criteoId": ""}}

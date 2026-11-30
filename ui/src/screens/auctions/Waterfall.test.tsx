@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { useScope } from "../../app/store";
 import { sampleAuction } from "./fixtures";
-import Waterfall, { barClass } from "./Waterfall";
+import Waterfall, { barClass, bidderJoinText } from "./Waterfall";
 import type { Seat } from "../../api/auctions";
 import type { WaterfallRow } from "./geometry";
 
@@ -31,6 +31,15 @@ describe("Waterfall", () => {
     expect(screen.getByText(/2 seats called, 1 bid/)).toBeTruthy();
     expect(screen.getByText(/rendered 300x250, viewable at \+4,000 ms/)).toBeTruthy();
     expect(screen.getByText(/joined by hb_adid/)).toBeTruthy();
+  });
+
+  it("says how each bidder's request was joined", () => {
+    render(<Waterfall auction={sampleAuction()} />);
+    expect(screen.getByText(/joined by auction id/)).toBeTruthy(); // pubmatic
+    expect(screen.getByText(/joined by vendor \+ time/)).toBeTruthy(); // rubicon
+    expect(bidderJoinText("bid_id")).toBe("joined by bid id");
+    expect(bidderJoinText("inferred")).toBe("");
+    expect(bidderJoinText(null)).toBe("");
   });
 
   it("opens a bar's request in the drawer", () => {

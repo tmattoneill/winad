@@ -19,6 +19,19 @@ truth for client-side bidders; this is what the network itself shows.
   "vast_url").
 - VAST bids often have no w/h; the size falls back to the matching `imp` (by `impid`) in the
   request: its video w/h, else its banner w/h or single format.
+
+`parse_bid_request` also reads the Prebid ids a request carries, which is how
+`analysis/auctions.py` joins a bidder to its network request:
+
+    auction_ids      `source.tid` and `ortb2.source.tid` (Prebid 8+ with TIDs enabled sets
+                     these to the auctionId), any `auctionId` key
+    transaction_ids  ad-unit ids: `imp[].ext.tid`, `ortb2Imp.ext.tid`, `fpd.context.tid`,
+                     any `transactionId` key
+    bid_ids          any `bidId` key, and OpenRTB `imp[].id` (Prebid's ortbConverter uses
+                     the bidId)
+
+Amazon APS (`amazon-adsystem.com`) has its own unrelated `source.tid`, so its ids are left
+empty. Ids shorter than 6 characters ("1", "2" imp ids) are ignored.
 """
 
 from __future__ import annotations
@@ -30,7 +43,7 @@ from urllib.parse import parse_qs, urlsplit
 from winad.analysis.ids import find_id_sources
 from winad.core.classifier import Classifier
 
-VERSION = 2
+VERSION = 3  # v3: bid_request auction_ids / transaction_ids / bid_ids
 
 _PRICE_KEYS = ("price", "cpm", "CPM", "bidPrice", "bid_price")
 _MEDIA_KEYS = ("banner", "video", "native", "audio")
@@ -38,6 +51,9 @@ _MARKUP_KEYS = ("adm", "ad", "markup", "creative", "vastXml")
 _VAST_URL_KEYS = ("vastUrl", "vast_url")
 # Hosts whose bid prices are integer cents and whose seats are numeric buyer seats.
 _CENTS_HOSTS = ("casalemedia.com",)
+# Hosts whose request ids are not Prebid's (Amazon APS has its own source.tid).
+_FOREIGN_ID_HOSTS = ("amazon-adsystem.com",)
+_MIN_ID_LEN = 6
 
 
 def load_json(text: str | bytes | None) -> Any:
@@ -70,8 +86,51 @@ def _size(w: Any, h: Any) -> str | None:
 # -- requests ----------------------------------------------------------------------------
 
 
-def parse_bid_request(text: str | None) -> dict[str, Any] | None:
-    """What a bid request asked for. None if the body isn't JSON or a form we understand."""
+def _request_ids(body: Any) -> dict[str, list[str]]:
+    """The Prebid auction, transaction and bid ids a request body carries (module docstring)."""
+    out: dict[str, list[str]] = {"auction_ids": [], "transaction_ids": [], "bid_ids": []}
+
+    def add(kind: str, value: Any) -> None:
+        if isinstance(value, str) and len(value) >= _MIN_ID_LEN and value not in out[kind]:
+            out[kind].append(value)
+
+    def sub(node: Any, *path: str) -> Any:
+        for p in path:
+            if not isinstance(node, dict):
+                return None
+            node = node.get(p)
+        return node
+
+    def walk(node: Any, key: str) -> None:
+        if isinstance(node, dict):
+            if key in ("", "ortb2"):  # the body itself, or Prebid's ortb2 object
+                add("auction_ids", sub(node, "source", "tid"))
+            if key in ("imp", "ortb2Imp"):
+                add("transaction_ids", sub(node, "ext", "tid"))
+            if key == "imp":
+                add("bid_ids", node.get("id"))
+            if key == "fpd":
+                add("transaction_ids", sub(node, "context", "tid"))
+            for k, v in node.items():
+                if k == "auctionId":
+                    add("auction_ids", v)
+                elif k == "transactionId":
+                    add("transaction_ids", v)
+                elif k == "bidId":
+                    add("bid_ids", v)
+                walk(v, k)
+        elif isinstance(node, list):
+            for x in node:
+                walk(x, key)
+
+    walk(body, "")
+    return out
+
+
+def parse_bid_request(text: str | None, url: str | None = None) -> dict[str, Any] | None:
+    """What a bid request asked for, and the Prebid ids it carries (`url` lets endpoints
+    whose ids are not Prebid's be skipped). None if the body isn't JSON or a form we
+    understand."""
     body = load_json(text)
     if body is None and text and "=" in text:
         body = {k: v[0] for k, v in parse_qs(text).items()}  # form-encoded (rare)
@@ -135,6 +194,11 @@ def parse_bid_request(text: str | None) -> dict[str, Any] | None:
             out["imps"] = 1
     out["media"] = sorted(media)
     out["sizes"] = sorted(sizes)
+    host = _host(url)
+    if any(host == h or host.endswith("." + h) for h in _FOREIGN_ID_HOSTS):
+        out.update({"auction_ids": [], "transaction_ids": [], "bid_ids": []})
+    else:
+        out.update(_request_ids(body))
     return out
 
 

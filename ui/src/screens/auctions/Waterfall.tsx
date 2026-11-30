@@ -3,7 +3,7 @@
 // line. Every bar with a joined network row opens it in the drawer.
 
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import type { Auction, Bid, Seat } from "../../api/auctions";
+import type { Auction, Bid, Bidder, Seat } from "../../api/auctions";
 import { fmtInt, fmtMoney } from "../../components/format";
 import { openRequest } from "../../app/store";
 import { barGeom, buildRows, domainMs, makeScale, ticks, type WaterfallRow } from "./geometry";
@@ -83,43 +83,71 @@ function seatText(s: Seat): ReactNode {
   );
 }
 
+/** How a hook bidder's bid request was found on the network ("" when none was joined, or
+ * for an inferred auction, where every row is network-only anyway). */
+export function bidderJoinText(join: Bidder["join"]): string {
+  switch (join) {
+    case "bid_id":
+      return "joined by bid id";
+    case "tid":
+      return "joined by auction id";
+    case "vendor+time":
+      return "joined by vendor + time";
+    default:
+      return "";
+  }
+}
+
 export function outcomeText(r: WaterfallRow, a: Auction): ReactNode {
   if (r.kind === "bidder" && r.bidder) {
-    const b = r.bidder;
-    switch (b.outcome) {
-      case "won":
-      case "bid":
-        return (
-          <>
-            {b.top ? bidText(b.top) : null}
-            {b.won ? <b className="wf-wonmark"> ✓ WON</b> : null}
-          </>
-        );
-      case "late":
-        return (
-          <span className="warn">
-            ▲ timeout, late bid {price(b.late_bid)} at {fmtInt(b.late_bid?.t_ms)} ms
-          </span>
-        );
-      case "timeout":
-        return <span className="warn">▲ timeout</span>;
-      case "rejected":
-        return (
-          <span className="crit">
-            ● rejected{b.rejected[0]?.reason ? `: ${b.rejected[0].reason}` : ""}
-            {b.rejected[0]?.cpm !== null && b.rejected[0]?.cpm !== undefined
-              ? ` (${fmtMoney(b.rejected[0].cpm, b.rejected[0].currency ?? "USD")} cpm)`
-              : ""}
-          </span>
-        );
-      case "error":
-        return <span className="crit">● request failed ({b.requests[0]?.status ?? "no status"})</span>;
-      case "no_response":
-        return <span className="mute">no response seen</span>;
-      default:
-        return <span className="dim">no bid</span>;
-    }
+    const note = bidderJoinText(r.bidder.join);
+    return (
+      <>
+        {bidderOutcome(r.bidder)}
+        {note ? <span className="mute"> ({note})</span> : null}
+      </>
+    );
   }
+  return otherOutcome(r, a);
+}
+
+function bidderOutcome(b: Bidder): ReactNode {
+  switch (b.outcome) {
+    case "won":
+    case "bid":
+      return (
+        <>
+          {b.top ? bidText(b.top) : null}
+          {b.won ? <b className="wf-wonmark"> ✓ WON</b> : null}
+        </>
+      );
+    case "late":
+      return (
+        <span className="warn">
+          ▲ timeout, late bid {price(b.late_bid)} at {fmtInt(b.late_bid?.t_ms)} ms
+        </span>
+      );
+    case "timeout":
+      return <span className="warn">▲ timeout</span>;
+    case "rejected":
+      return (
+        <span className="crit">
+          ● rejected{b.rejected[0]?.reason ? `: ${b.rejected[0].reason}` : ""}
+          {b.rejected[0]?.cpm !== null && b.rejected[0]?.cpm !== undefined
+            ? ` (${fmtMoney(b.rejected[0].cpm, b.rejected[0].currency ?? "USD")} cpm)`
+            : ""}
+        </span>
+      );
+    case "error":
+      return <span className="crit">● request failed ({b.requests[0]?.status ?? "no status"})</span>;
+    case "no_response":
+      return <span className="mute">no response seen</span>;
+    default:
+      return <span className="dim">no bid</span>;
+  }
+}
+
+function otherOutcome(r: WaterfallRow, a: Auction): ReactNode {
   if (r.kind === "pbs" && r.pbs) {
     const p = r.pbs;
     return (
