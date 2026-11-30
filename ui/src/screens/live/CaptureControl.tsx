@@ -3,7 +3,7 @@
 
 import { useState } from "react";
 import { ApiError } from "../../api/client";
-import { useCaptureControl, useCaptureStatus } from "../../api/live";
+import { useCaptureControl, useCaptureStatus, useProfiles } from "../../api/live";
 import { fmtDuration } from "../../components/format";
 import { useScope } from "../../app/store";
 
@@ -14,18 +14,23 @@ export default function CaptureControl() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [label, setLabel] = useState("");
+  const profiles = useProfiles();
+  const [profile, setProfile] = useState("medal");
+  const appName = profiles.data?.find((p) => p.name === profile)?.display_name ?? profile;
   const s = status.data;
   const state = s?.state ?? "idle";
 
   const start = async () => {
     const ok = window.confirm(
-      "Start a capture from the UI?\n\nWinAd closes Medal if it is running and relaunches it with DevTools on. Stop it here to save the session and close Medal.",
+      profile === "chrome"
+        ? "Start a Chrome capture?\n\nWinAd opens its own Chrome window (your normal Chrome is left alone). Browse there; stop here or close that window to save the session."
+        : `Start a capture from the UI?\n\nWinAd closes ${appName} if it is running and relaunches it with DevTools on. Stop it here to save the session and close ${appName}.`,
     );
     if (!ok) return;
     setBusy(true);
     setError(null);
     try {
-      const res = await control.start("medal", label.trim() || null);
+      const res = await control.start(profile, label.trim() || null);
       if (res.session_id !== null) setSession(res.session_id);
       if (res.error) setError(res.error);
     } catch (err) {
@@ -63,6 +68,18 @@ export default function CaptureControl() {
         <span className="dim mono">analysing #{s?.session_id}…</span>
       ) : (
         <>
+          <select
+            className="crumb-select"
+            aria-label="App to capture"
+            value={profile}
+            onChange={(e) => setProfile(e.target.value)}
+          >
+            {(profiles.data ?? [{ name: "medal", display_name: "Medal" }]).map((p) => (
+              <option key={p.name} value={p.name}>
+                {p.display_name}
+              </option>
+            ))}
+          </select>
           <input
             className="capture-label"
             type="text"

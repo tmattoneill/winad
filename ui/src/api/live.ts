@@ -277,6 +277,21 @@ export function useCaptureControl() {
   };
 }
 
+export interface AppProfile {
+  name: string;
+  display_name: string;
+}
+
+/** The apps a capture can start (built-in profiles plus the user's own). */
+export function useProfiles() {
+  return useQuery({
+    queryKey: ["capture-profiles"],
+    queryFn: ({ signal }) => apiGet<{ items: AppProfile[] }>("capture/profiles", undefined, { signal }),
+    select: (d) => d.items,
+    staleTime: 60_000,
+  });
+}
+
 /** Sessions, refreshed every 5 s: lets an ended Live screen offer a newer live session. */
 export function useLiveSessions(enabled: boolean) {
   return useQuery({

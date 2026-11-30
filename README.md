@@ -210,6 +210,33 @@ What you see while it runs:
 At the end it prints a summary per run (requests, targets, pause times) and how many records
 were stored. "0 dropped" means nothing was lost.
 
+### Capturing websites in Chrome
+
+```powershell
+uv run winad capture chrome --label "medal-web"
+```
+
+or the **Chrome - WebAds** desktop shortcut (`tools/winad_capture.py chrome`), or pick
+**Chrome** next to Start capture on the Live screen. WinAd opens its **own** Chrome window:
+browse to the sites you want to check there. Everything above applies (bids, IDs, consent,
+console, creatives); vendor rules are the same as for Medal.
+
+- **Your normal Chrome is never closed.** Chrome ignores the debug port on your everyday
+  profile, so WinAd runs Chrome with a separate profile folder,
+  `%LOCALAPPDATA%\WinAd\chrome-profile`. At the end it closes only the Chrome it started.
+- **It starts clean:** no cookies, logins or consent choices until you make them in that
+  window. They are kept for next time, so sign in to a site once (e.g. medal.tv, so its
+  RampID / hashed-email calls happen) and later captures see you signed in.
+- **Closing that Chrome window ends the capture** (Medal is relaunched instead; `--on-exit`
+  overrides either).
+- Edge works the same way: copy `chrome.yaml` (below) with Edge's `msedge.exe` path.
+
+Every session records the app captured (shown in the header; Chrome's version on hover) and
+the **sites visited**: the hosts of the pages loaded in a top-level tab or window, in order,
+including a landing page reached by clicking an ad. They show next to the session picker in
+`winad ui`, in the session summary (`/api/sessions/{id}/summary`, `sites`) and in
+`winad sessions`.
+
 ## Managing sessions and data
 
 Everything lives in `%LOCALAPPDATA%\WinAd\` (set `WINAD_HOME` to move it): `winad.db`, raw
@@ -352,10 +379,12 @@ Paste the terminal output when asking for help.
   - Escape hatch: a full copy of `src/winad/config/rules.yaml` saved as
     `%LOCALAPPDATA%\WinAd\rules.yaml` replaces the shipped rules entirely (the overlay still
     applies on top). The Admin panel shows when this is in effect.
-- **App profile:** copy `src/winad/config/profiles/medal.yaml` to
-  `%LOCALAPPDATA%\WinAd\profiles\medal.yaml`. It holds the exe location, processes to close,
-  updater processes, and `ad_pages` (the URLs whose requests count as ad traffic even from
-  unknown hosts).
+- **App profile:** copy `src/winad/config/profiles/medal.yaml` (or `chrome.yaml`) to
+  `%LOCALAPPDATA%\WinAd\profiles\`. It holds the exe location, processes to close, launch
+  arguments (`%WINAD_HOME%` is WinAd's data folder), updater processes, `on_exit` (`relaunch`
+  or `stop`), and `ad_pages` (the URLs whose requests count as ad traffic even from unknown
+  hosts). A new file there (say `discord.yaml`) adds an app to `winad capture <name>` and to
+  the Live screen's app list.
 
 ## Development
 

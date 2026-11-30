@@ -10,6 +10,8 @@ export interface Session {
   id: number;
   label: string | null;
   profile: string;
+  /** The app captured, as its profile names it ("Medal", "Chrome"). */
+  app: string;
   started_at: number;
   ended_at: number | null;
   end_reason: string | null;
@@ -20,6 +22,18 @@ export interface Session {
   ad_requests: number;
   ad_context_requests: number;
   prebid_versions: string[];
+  /** Browser version of the newest run, e.g. "Chrome/152.0.7977.167". */
+  browser: string | null;
+  /** Hosts of the pages loaded in a top-level tab or window, in the order first visited. */
+  sites: string[];
+}
+
+/** A site visited: top-level page loads on one host (redirect hops not counted). */
+export interface SiteVisit {
+  host: string;
+  visits: number;
+  first_seen: number;
+  first_url: string;
 }
 
 export interface RunInfo {
@@ -28,6 +42,7 @@ export interface RunInfo {
   ended_at: number | null;
   end_reason: string | null;
   app_version: string | null;
+  browser: string | null;
 }
 
 export interface MoneyValue {
@@ -39,7 +54,7 @@ export interface MoneyValue {
 }
 
 export interface Summary {
-  session: Omit<Session, "minutes" | "runs" | "requests" | "ad_requests" | "ad_context_requests" | "prebid_versions"> & {
+  session: Omit<Session, "minutes" | "runs" | "requests" | "ad_requests" | "ad_context_requests" | "prebid_versions" | "browser" | "sites"> & {
     runs: RunInfo[];
   };
   duration_s: number;
@@ -50,6 +65,7 @@ export interface Summary {
   failed_requests: number;
   console_errors: number;
   prebid_versions: string[];
+  sites: SiteVisit[];
   hook_events: number;
   /** As the Auctions screen counts them: hook auctions plus ones inferred from traffic in runs
    * without Prebid hooks. */

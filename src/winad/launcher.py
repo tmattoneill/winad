@@ -16,6 +16,7 @@ from glob import glob
 from pathlib import Path
 from typing import Any
 
+from winad.paths import data_dir
 from winad.profiles import Profile, expand_win_vars
 
 _VERSION_NUMBERS = re.compile(r"\d+")
@@ -164,9 +165,17 @@ async def wait_for_exit(
     return False
 
 
+def expand_launch_args(args: Iterable[str], env: dict[str, str] | None = None) -> list[str]:
+    """Expand %VAR% in profile launch args. %WINAD_HOME% is always WinAd's data folder (set or
+    not), so a browser profile can keep its own user-data-dir there."""
+    env = dict(os.environ) if env is None else dict(env)
+    env["WINAD_HOME"] = str(data_dir())
+    return [expand_win_vars(a, env) for a in args]
+
+
 def launch(exe: Path, port: int, extra_args: Iterable[str] = ()) -> subprocess.Popen:
     """Start the app with the debugging port, detached so closing our terminal leaves it running."""
-    args = [str(exe), f"--remote-debugging-port={port}", *extra_args]
+    args = [str(exe), f"--remote-debugging-port={port}", *expand_launch_args(extra_args)]
     # Windows-only flags (0 elsewhere): no console window, and Ctrl+C in our terminal
     # isn't forwarded to the app.
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(

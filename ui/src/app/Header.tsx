@@ -72,6 +72,12 @@ function QueryBar() {
   );
 }
 
+/** "medal.tv, x.com +3": the first sites visited, in order. */
+function sitesText(hosts: string[], limit = 2): string {
+  const more = hosts.length - limit;
+  return hosts.slice(0, limit).join(", ") + (more > 0 ? ` +${more}` : "");
+}
+
 function Breadcrumb() {
   const session = useScope((s) => s.session);
   const run = useScope((s) => s.run);
@@ -83,7 +89,9 @@ function Breadcrumb() {
   const runs = summary.data?.session.runs ?? [];
   return (
     <nav className="crumbs" aria-label="Scope">
-      <span>{current?.profile ?? summary.data?.session.profile ?? "…"}</span>
+      <span title={current?.browser ?? undefined}>
+        {current?.app ?? summary.data?.session.app ?? "…"}
+      </span>
       <span className="sep">/</span>
       <select
         className="crumb-select"
@@ -95,6 +103,7 @@ function Breadcrumb() {
         {sessions.data?.map((s) => (
           <option key={s.id} value={s.id}>
             #{s.id} {s.label ?? ""} {s.live ? "(live)" : ""}
+            {s.sites.length ? ` · ${sitesText(s.sites)}` : ""}
           </option>
         ))}
       </select>
@@ -121,6 +130,14 @@ function Breadcrumb() {
           <span>run 1</span>
         </>
       ) : null}
+      {current && current.sites.length > 0 && (
+        <>
+          <span className="sep">/</span>
+          <span className="dim" title={`Sites visited: ${current.sites.join(", ")}`}>
+            {sitesText(current.sites)}
+          </span>
+        </>
+      )}
     </nav>
   );
 }

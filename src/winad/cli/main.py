@@ -221,8 +221,9 @@ def capture(
         typer.Option("--record", help="Also save raw CDP messages (~7 MB/min) for `winad verify`"),
     ] = False,
     on_exit: Annotated[
-        str, typer.Option(help="When the app exits mid-capture: relaunch or stop")
-    ] = "relaunch",
+        str | None,
+        typer.Option(help="When the app exits mid-capture: relaunch or stop (default: profile's)"),
+    ] = None,
     port: Annotated[int, typer.Option(help="Remote debugging port to open")] = 9222,
     no_launch: Annotated[
         bool, typer.Option("--no-launch", help="Attach to an app already running with the port")
@@ -250,7 +251,7 @@ def capture(
     from winad.capture.session import CaptureSession, LiveApp
     from winad.storage.db import Store
 
-    if on_exit not in ("relaunch", "stop"):
+    if on_exit is not None and on_exit not in ("relaunch", "stop"):
         raise typer.BadParameter("--on-exit must be 'relaunch' or 'stop'")
     _setup_logging(debug)
     console = Console(highlight=False)
@@ -273,7 +274,7 @@ def capture(
         connect=connect,
         label=label,
         duration=duration,
-        on_exit=on_exit,
+        on_exit=on_exit or prof.on_exit,
         record_dir=data_dir() / "captures" if record else None,
         close_app=not leave_app_running,
         out=out,
@@ -373,21 +374,31 @@ def sessions(
     if ctx.invoked_subcommand is not None:
         return
 
+    from winad.analysis.sites import sites_by_session
+
     store = Store(_db_path(db))
+    sites = sites_by_session(store.db)
     table = Table(
-        "id", "started", "minutes", "profile", "label", "runs", "requests", "ad", "errors", "ended"
-    )
+        "id", "started", "minutes", "profile", "label", "sites", "runs", "requests", "ad",
+        "errors", "ended",
+    )  # fmt: skip
     for row in store.sessions(limit):
         minutes = (
             f"{(row['ended_at'] - row['started_at']) / 60:.1f}" if row["ended_at"] else "running"
         )
         table.add_row(
             str(row["id"]), _when(row["started_at"]), minutes, row["profile"], row["label"] or "",
-            str(row["runs"]), str(row["requests"]), str(row["ad_requests"]),
+            _sites_cell([v["host"] for v in sites.get(row["id"], [])]), str(row["runs"]), str(row["requests"]), str(row["ad_requests"]),
             str(row["console_errors"]), row["end_reason"] or "",
         )  # fmt: skip
     Console().print(table)
     store.close()
+
+
+def _sites_cell(hosts: list[str], limit: int = 3) -> str:
+    """ "medal.tv, x.com +2": the first sites visited, in order."""
+    more = len(hosts) - limit
+    return ", ".join(hosts[:limit]) + (f" +{more}" if more > 0 else "")
 
 
 def _delete_sessions(db_path: Path, ids: list[int], keep_recordings: bool) -> tuple[int, int]:
