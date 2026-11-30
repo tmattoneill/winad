@@ -150,13 +150,13 @@ def test_summary(client: TestClient, store_path: Path) -> None:
     db = raw(store_path)
     total = db.execute("SELECT COUNT(*) FROM requests").fetchone()[0]
     ad = db.execute("SELECT COUNT(*) FROM requests WHERE category IS NOT NULL").fetchone()[0]
-    auctions = db.execute(
-        "SELECT COUNT(DISTINCT auction_id) FROM ad_events WHERE type = 'auctionInit'"
-    ).fetchone()[0]
+    # The Auctions screen's count: the fixture has no hooks, so every auction is inferred.
+    listed = client.get("/api/sessions/latest/auctions", headers=H).json()["counts"]
     assert s["requests"] == total
     assert s["ad_requests"] == ad
     assert s["ad_share"] == round(100 * ad / total, 1)
-    assert s["auctions"] == auctions
+    assert s["auctions"] == listed["auctions"] > 0
+    assert (s["auctions_hook"], s["auctions_inferred"]) == (0, listed["inferred"])
     assert s["session"]["id"] == 1 and len(s["session"]["runs"]) == 1
     assert s["duration_s"] > 0
     ov = s["observed_value"]
@@ -410,6 +410,7 @@ def test_observed_value_counts_rendered_wins_only(tmp_path: Path, dist: Path) ->
         .json()
     )
     assert (s["auctions"], s["bids"], s["wins"], s["rendered"]) == (1, 1, 4, 3)
+    assert (s["auctions_hook"], s["auctions_inferred"]) == (1, 0)
     ov = s["observed_value"]
     assert ov["rendered_wins"] == 3
     usd, eur = ov["values"]

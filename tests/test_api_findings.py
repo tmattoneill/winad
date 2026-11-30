@@ -100,7 +100,7 @@ def test_kpis_agree_with_the_summary(synthetic_client: tuple[TestClient, int, in
     b = client.get(f"/api/sessions/{sid}/findings", headers=H).json()
     s = client.get(f"/api/sessions/{sid}/summary", headers=H).json()
     k = b["kpis"]
-    assert k["auctions"]["value"] == s["auctions"] == 2
+    assert k["auctions"]["value"] == s["auctions_hook"] == 2  # the KPI stays hook-based
     [usd] = s["observed_value"]["values"]
     assert k["observed_ecpm"]["value"] == usd["ecpm"]
     assert k["observed_value_per_hour"]["value"] == usd["per_hour"]

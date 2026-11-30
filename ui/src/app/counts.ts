@@ -3,13 +3,29 @@
 
 import { useSummary } from "../api/core";
 import { useFindings } from "../api/findings";
+import { fmtInt } from "../components/format";
 import { useScope } from "./store";
+
+export interface AuctionCounts {
+  total: number;
+  hook: number;
+  inferred: number;
+}
 
 export interface ShellCounts {
   critical: number | null;
   warn: number | null;
-  auctions: number | null;
+  /** The Auctions screen's count: hook auctions plus inferred ones (runs without hooks). */
+  auctions: AuctionCounts | null;
   consoleErrors: number | null;
+}
+
+/** Where the auction count comes from, e.g. "12 auctions (10 hook, 2 inferred)". */
+export function auctionsTitle(a: AuctionCounts): string {
+  const n = `${fmtInt(a.total)} auction${a.total === 1 ? "" : "s"}`;
+  if (a.inferred === 0) return `${n} (Prebid hooks)`;
+  if (a.hook === 0) return `${n}, inferred from traffic (no Prebid hooks)`;
+  return `${n} (${fmtInt(a.hook)} hook, ${fmtInt(a.inferred)} inferred)`;
 }
 
 export function useShellCounts(): ShellCounts {
@@ -21,7 +37,7 @@ export function useShellCounts(): ShellCounts {
   return {
     critical: counts ? counts.critical : null,
     warn: counts ? counts.warn : null,
-    auctions: s ? s.auctions : null,
+    auctions: s ? { total: s.auctions, hook: s.auctions_hook, inferred: s.auctions_inferred } : null,
     consoleErrors: s ? s.console_errors : null,
   };
 }

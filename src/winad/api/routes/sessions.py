@@ -1,8 +1,9 @@
 """Sessions: the list for the picker, and the summary numbers for the header and ticker.
 
 GET /api/sessions                    every session, newest first
-GET /api/sessions/{id}/summary       duration, request counts, Prebid auctions, bids, wins and
-                                     the observed Prebid value (spec section 3). {id} may be
+GET /api/sessions/{id}/summary       duration, request counts, auctions (hook plus inferred, as
+                                     the Auctions screen counts them), bids, wins and the
+                                     observed Prebid value (spec section 3). {id} may be
                                      "latest".
 
 Money follows spec section 3: observed Prebid value is the sum of bidWon CPM / 1000 for wins
@@ -21,6 +22,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Route
 
+from winad.analysis.auctions import count_auctions
 from winad.api.store import connect, resolve_session
 
 
@@ -167,9 +169,7 @@ def summary(request: Request) -> JSONResponse:
             (session_id,),
         ).fetchone()
         ev = db.execute(
-            """SELECT COUNT(DISTINCT CASE WHEN e.type = 'auctionInit' THEN e.auction_id END)
-                        AS auctions,
-                      SUM(e.type = 'bidResponse') AS bids,
+            """SELECT SUM(e.type = 'bidResponse') AS bids,
                       SUM(e.type = 'bidWon') AS wins,
                       SUM(e.type = 'adRenderSucceeded') AS rendered,
                       COUNT(*) AS hook_events
@@ -177,6 +177,9 @@ def summary(request: Request) -> JSONResponse:
                WHERE u.session_id = ? AND e.library = 'prebid'""",
             (session_id,),
         ).fetchone()
+        # The Auctions screen's count (hook auctions plus ones inferred from traffic in runs
+        # without hooks), without stitching: the summary is polled live.
+        auctions = count_auctions(db, session_id)
         network_bids = db.execute(
             """SELECT COALESCE(SUM(json_array_length(p.data, '$.bids')), 0)
                FROM parsed p JOIN requests q ON q.id = p.request_row
@@ -224,7 +227,9 @@ def summary(request: Request) -> JSONResponse:
             "console_errors": console_errors,
             "prebid_versions": versions,
             "hook_events": ev["hook_events"] or 0,
-            "auctions": ev["auctions"] or 0,
+            "auctions": auctions["hook"] + auctions["inferred"],
+            "auctions_hook": auctions["hook"],
+            "auctions_inferred": auctions["inferred"],
             # Hook bids when Prebid hooks ran; otherwise bids parsed from bid responses.
             "bids": hook_bids if hook_bids else network_bids,
             "bids_source": "hook" if hook_bids else ("network" if network_bids else None),
