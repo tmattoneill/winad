@@ -16,6 +16,7 @@ import {
 import { copyText } from "../../app/clipboard";
 import { useScreenKeys } from "../../app/keys";
 import { useScope } from "../../app/store";
+import ClearFilter from "../../components/ClearFilter";
 import EmptyState from "../../components/EmptyState";
 import ErrorState from "../../components/ErrorState";
 import SeverityGlyph from "../../components/SeverityGlyph";
@@ -259,7 +260,9 @@ export default function Console() {
   ) : levels.length === 0 ? (
     <EmptyState title="No levels selected">Pick Errors, Warnings, Info or Verbose above.</EmptyState>
   ) : (
-    <EmptyState title="No console messages match.">{hidden ?? "This session logged nothing at these levels."}</EmptyState>
+    <EmptyState title="No console messages match.">
+      <ClearFilter /> {hidden ?? "This session logged nothing at these levels."}
+    </EmptyState>
   );
 
   return (

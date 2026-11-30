@@ -7,6 +7,7 @@ import { blobUrl } from "../../api/client";
 import { useCreative, useCreatives, type Creative, type CreativeGroup, type CreativeKind } from "../../api/creatives";
 import { copyText } from "../../app/clipboard";
 import { useScope } from "../../app/store";
+import ClearFilter from "../../components/ClearFilter";
 import EmptyState from "../../components/EmptyState";
 import ErrorState from "../../components/ErrorState";
 import { fmtBytes, fmtClock, fmtInt, fmtMoney } from "../../components/format";
@@ -336,7 +337,11 @@ export default function Creatives() {
       {toolbar}
       <div className="cre-body">
         <div className="cre-grid-wrap" ref={gridRef} tabIndex={0} onKeyDown={onGridKey} aria-label="Creatives gallery">
-          {items.length === 0 && <EmptyState title="No creatives match this filter." />}
+          {items.length === 0 && (
+            <EmptyState title="No creatives match this filter.">
+              <ClearFilter />
+            </EmptyState>
+          )}
           {sections(items).map((s) => (
             <section key={s.key ?? "all"} className="cre-section">
               {s.key !== null && (

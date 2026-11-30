@@ -72,6 +72,8 @@ export const useScope = create<ScopeState>()((set) => ({
             screen,
             admin: null,
             auction: null,
+            // Each screen has its own filter fields: a query never follows you to another screen.
+            q: s.screen === screen ? s.q : "",
             feedback: NO_FEEDBACK,
             drawer: s.drawer.pinned ? s.drawer : { ...s.drawer, row: null },
           },

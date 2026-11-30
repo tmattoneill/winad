@@ -33,9 +33,13 @@ function QueryBar() {
         value={draft}
         spellCheck={false}
         autoComplete="off"
-        placeholder="Filter, for example cat:ssp is:failed host:*.rlcdn.com ms>800"
+        placeholder="Filter this screen (press /, Enter to apply)"
         aria-label="Filter"
-        onChange={(e) => setDraft(e.target.value)}
+        onChange={(e) => {
+          setDraft(e.target.value);
+          // Emptying the box clears the filter at once: an empty box must never hide rows.
+          if (!e.target.value.trim() && q) setQuery("");
+        }}
         onKeyDown={(e) => {
           if (e.key === "Escape") {
             setDraft(q);
@@ -43,9 +47,24 @@ function QueryBar() {
           }
         }}
       />
+      {draft.trim() !== q && <span className="feedback">Enter to apply</span>}
+      {q && (
+        <button
+          type="button"
+          className="query-clear"
+          aria-label="Clear filter"
+          title="Clear filter"
+          onClick={() => {
+            setDraft("");
+            setQuery("");
+          }}
+        >
+          ✕
+        </button>
+      )}
       {feedback.errors.map((err) => (
-        <Chip key={err.term} tone="crit" title={err.reason}>
-          ▲ {err.term}
+        <Chip key={err.term} tone="crit" title={`Ignored on this screen: ${err.reason}`}>
+          ▲ {err.term} ignored
         </Chip>
       ))}
       {feedback.text && <span className="feedback">{feedback.text}</span>}

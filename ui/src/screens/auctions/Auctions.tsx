@@ -13,6 +13,7 @@ import {
 import { useAuction, useAuctions, type Auction, type AuctionRow } from "../../api/auctions";
 import { useSummary } from "../../api/core";
 import Chip from "../../components/Chip";
+import ClearFilter from "../../components/ClearFilter";
 import EmptyState from "../../components/EmptyState";
 import ErrorState from "../../components/ErrorState";
 import Table, { type Column } from "../../components/Table";
@@ -409,6 +410,7 @@ export default function Auctions() {
                 <EmptyState title="Stitching auctions…" />
               ) : (
                 <EmptyState title="No auctions match.">
+                  <ClearFilter />{" "}
                   Sessions captured without Prebid hooks show auctions inferred from request timing.
                 </EmptyState>
               )

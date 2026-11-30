@@ -47,7 +47,8 @@ describe("useUrlSync", () => {
     act(() => useScope.getState().setQuery("is:failed host:*.rlcdn.com"));
     expect(location).toBe("/s/7/brief?q=is%3Afailed+host%3A*.rlcdn.com");
     act(() => useScope.getState().setScreen("console"));
-    expect(location).toBe("/s/7/console?q=is%3Afailed+host%3A*.rlcdn.com");
+    // A query belongs to its screen: switching screens drops it.
+    expect(location).toBe("/s/7/console");
     act(() => useScope.getState().setSession(9));
     expect(location.startsWith("/s/9/console")).toBe(true);
   });

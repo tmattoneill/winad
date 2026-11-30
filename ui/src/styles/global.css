@@ -185,6 +185,20 @@ button {
   white-space: nowrap;
 }
 
+.querybar .query-clear {
+  background: transparent;
+  border: 0;
+  padding: 0 2px;
+  color: var(--fg-2);
+  font-size: 12px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.querybar .query-clear:hover {
+  color: var(--fg-1);
+}
+
 .status-pill {
   display: flex;
   align-items: center;
