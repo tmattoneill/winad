@@ -13,7 +13,7 @@ GET /api/sessions/{id}/creatives?group=advertiser|bidder|size|none&kind=&all=
     Exchange's numeric seat), never a bidder code. A VAST bid that carried only a URL (Prebid
     Server's cache) is kind vast with mime_type text/uri-list and the URL as its markup.
 GET /api/creatives/{sha256}?session=
-    {session_id, item, markup: {kind, source: adm | vast_url, text, length, clipped} | null,
+    {session_id, item, markup: {kind, source: adm | vast_url | vast_cache, text, length, clipped} | null,
      requests: [row], bids: [hook events with the same creative id],
      images: [creatives drawn by this markup]}
     The markup is text for display only (escaped by the UI, never rendered).

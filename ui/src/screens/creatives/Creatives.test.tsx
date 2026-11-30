@@ -1,5 +1,5 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Creative, CreativeDetail, CreativesResponse } from "../../api/creatives";
 import { useScope } from "../../app/store";
@@ -83,7 +83,7 @@ describe("Creatives screen", () => {
   it("filters with the query bar and reports bad terms", async () => {
     useScope.setState({ q: "kind:html nope:1" });
     mount();
-    await screen.findAllByText("[HTML]", { selector: ".cre-ph span" }); // card and preview
+    await screen.findAllByText("[HTML]", { selector: ".cre-ph span" }); // the preview (detail.images is empty)
     expect(useScope.getState().feedback.text).toBe("1 creative");
     expect(useScope.getState().feedback.errors.map((e) => e.term)).toEqual(["nope:1"]);
   });
@@ -98,6 +98,36 @@ describe("Creatives screen", () => {
     expect(srcs.every((s) => s === `/api/blobs/${SHA}`)).toBe(true);
     expect(screen.queryByText("[SVG]")).toBeNull();
     expect(container.querySelector("iframe, object, embed")).toBeNull();
+  });
+
+  it("shows only won bids by default; the Won chip shows the rest", async () => {
+    const lostId = "ef".repeat(32);
+    const lost = creative({ id: lostId, sha256: lostId, kind: "html", mime_type: "text/html", markup_id: null, won: 0, advertiser: "lost.example" });
+    override = { ...list, total: 3, items: [...list.items, lost], counts: { image: 1, html: 2, vast: 0, icons_hidden: 0 } };
+    mount();
+    const chip = await screen.findByRole("button", { name: /^Won/ });
+    expect(chip.getAttribute("aria-pressed")).toBe("true");
+    await waitFor(() => expect(useScope.getState().feedback.text).toBe("2 creatives"));
+    expect(screen.queryByText("lost.example")).toBeNull();
+    fireEvent.click(chip);
+    expect(await screen.findByText("lost.example")).toBeTruthy();
+    expect(useScope.getState().feedback.text).toBe("3 creatives");
+  });
+
+  it("shows the image a markup's bid drew on its card, from the blob store", async () => {
+    override = { ...list, items: [list.items[1]!, list.items[0]!] }; // the HTML card first
+    const { container } = mount();
+    const alts = await screen.findAllByAltText(/creative drawn by this html/);
+    expect(alts.length).toBeGreaterThan(0);
+    expect(alts.every((i) => i.getAttribute("src") === `/api/blobs/${SHA}`)).toBe(true);
+    expect(container.querySelector("script, iframe")).toBeNull();
+  });
+
+  it("offers every creative when no win was matched", async () => {
+    override = { ...list, items: list.items.map((c) => ({ ...c, won: 0 })) };
+    mount();
+    fireEvent.click(await screen.findByRole("button", { name: /Show all 2 creatives/ }));
+    await waitFor(() => expect(useScope.getState().feedback.text).toBe("2 creatives"));
   });
 
   it("has an empty state", async () => {

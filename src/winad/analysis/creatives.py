@@ -40,7 +40,8 @@ def images(store: Store, session_id: int, *, include_icons: bool = False) -> lis
         if item["width"] is None and item["mime_type"] == "image/svg+xml":
             _svg_dims(store, item)  # blobs stored before SVG sizes were read
         w, h = item["width"], item["height"]
-        item["icon"] = bool(w and h and max(w, h) < ICON_MAX)
+        # Under ICON_MAX px, or an empty body (a zero-byte "image" is a spacer, not a creative).
+        item["icon"] = bool(w and h and max(w, h) < ICON_MAX) or not item["size"]
         item["hosts"] = (item["hosts"] or "").split(",")
         item["vendors"] = [v for v in (item["vendors"] or "").split(",") if v]
         if include_icons or not item["icon"]:
@@ -60,7 +61,7 @@ def _svg_dims(store: Store, item: dict[str, Any]) -> None:
         item["width"], item["height"] = size
 
 
-def _text(data: bytes | None) -> str | None:
+def text_of(data: bytes | None) -> str | None:
     return data.decode("utf-8", "replace") if data is not None else None
 
 
@@ -70,7 +71,8 @@ def markup(
     """HTML and VAST creatives carried inside bid responses, de-duplicated by content. Bids
     come from `bids.normalise_bids` (dollar prices, bidder seat, IX buyer seat, size from the
     request's imp). A bid with only a VAST URL (Prebid Server's cache) is kind "vast" with
-    `source` "vast_url" and the URL as its markup; otherwise `source` is "adm"."""
+    `source` "vast_url" and the URL as its markup; otherwise `source` is "adm". `bids` lists
+    each bid that carried the markup (bid id, seat, creative id, time) for matching wins."""
     classifier = classifier or Classifier.load_default()
     rows = store.db.execute(
         """SELECT q.id, q.url, q.vendor, q.wall_time, b.codec, b.data,
@@ -87,7 +89,7 @@ def markup(
     for row in rows:
         body = load_json(decompress(row["data"], row["codec"]))
         request = (
-            _text(decompress(row["req_data"], row["req_codec"]))
+            text_of(decompress(row["req_data"], row["req_codec"]))
             if row["req_data"] is not None
             else None
         )
@@ -96,8 +98,15 @@ def markup(
             if not text:
                 continue
             sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
+            ref = {
+                "bid_id": bid["bid_id"],
+                "seat": bid["seat"],
+                "crid": str(bid["crid"]) if bid["crid"] is not None else None,
+                "t": row["wall_time"],
+            }
             if sha in seen:
                 seen[sha]["seen"] += 1
+                seen[sha]["bids"].append(ref)
                 continue
             vast_url = bid["markup_source"] == "vast_url"
             seen[sha] = {
@@ -118,6 +127,7 @@ def markup(
                 "first_seen": row["wall_time"],
                 "request_row": row["id"],
                 "markup": text,
+                "bids": [ref],
             }
     return sorted(seen.values(), key=lambda m: m["first_seen"] or 0)
 

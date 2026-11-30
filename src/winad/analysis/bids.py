@@ -302,6 +302,7 @@ def _bid_from(
         "media": "video" if is_video else (obj.get("mediaType") or "banner"),
         "adomain": adomain if isinstance(adomain, list) else [adomain],
         "crid": obj.get("crid") or obj.get("creativeId") or obj.get("creative_id"),
+        "bid_id": _bid_id(obj),
         "dealid": obj.get("dealid") or obj.get("dealId"),
         "has_adm": bool(adm),
         "vast": vast,
@@ -309,6 +310,16 @@ def _bid_from(
         "markup": markup,
         "markup_source": source,
     }
+
+
+def _bid_id(obj: dict[str, Any]) -> str | None:
+    """The id a bid answers: OpenRTB `impid` (Prebid's bidId for client adapters, the ad unit
+    code from Prebid Server) or a custom adapter's `requestId` / `bidId` / `callbackId`."""
+    for k in ("impid", "requestId", "bidId", "callbackId", "callback_id"):
+        v = obj.get(k)
+        if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v):
+            return str(v)
+    return None
 
 
 def normalise_bids(
@@ -321,7 +332,7 @@ def normalise_bids(
     """Every priced bid in a decoded response body, normalised (dollar price, bidder seat,
     size, markup). `url` is the bid request's URL and `request` its body (text or decoded),
     both optional; they drive the endpoint quirks in the module docstring. Includes
-    `markup` and `markup_source`, which `parse_bid_response` drops before storing."""
+    `markup`, `markup_source` and `bid_id`, which `parse_bid_response` drops before storing."""
     cents = _in_cents(url)
     sizes = _imp_sizes(request) if request is not None else {}
     found: list[dict[str, Any]] = []
@@ -385,7 +396,7 @@ def parse_bid_response(
             }
     bids = normalise_bids(body, url=url, request=request, classifier=classifier)
     out["bids"] = [
-        {k: v for k, v in b.items() if k not in ("markup", "markup_source")} for b in bids
+        {k: v for k, v in b.items() if k not in ("markup", "markup_source", "bid_id")} for b in bids
     ]
     out["no_bid"] = not out["bids"]
     return out
