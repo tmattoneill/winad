@@ -5,7 +5,7 @@
 import { useSummary } from "../api/core";
 import Money from "../components/Money";
 import { fmtDuration, fmtInt, fmtPct } from "../components/format";
-import { useShellCounts } from "./counts";
+import { auctionsTitle, useShellCounts } from "./counts";
 import { useScope } from "./store";
 
 export default function Ticker() {
@@ -25,7 +25,7 @@ export default function Ticker() {
       <span>
         ad <b>{fmtPct(s.ad_share)}</b>
       </span>
-      <span>
+      <span title={auctionsTitle({ total: s.auctions, hook: s.auctions_hook, inferred: s.auctions_inferred })}>
         auctions <b>{fmtInt(s.auctions)}</b>
       </span>
       <span title={s.bids_source ? `from ${s.bids_source}` : undefined}>

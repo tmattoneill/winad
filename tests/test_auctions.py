@@ -10,7 +10,7 @@ from typing import Any
 
 import pytest
 
-from winad.analysis.auctions import find_auctions, list_row, stitch_session
+from winad.analysis.auctions import count_auctions, find_auctions, list_row, stitch_session
 from winad.analysis.run import analyse_session
 from winad.capture.offline import replay_recording
 from winad.core.classifier import Classifier
@@ -398,3 +398,81 @@ def test_inferred_fallback_on_the_redacted_fixture(tmp_path: Path) -> None:
             for r in b["requests"]:
                 assert r["start_ms"] >= 0
     assert sum(len(a["ad_units"]) for a in auctions) == sum(e["gam_calls"] for e in expected)
+
+
+# -- count_auctions (the session summary's badge count) ----------------------------------------
+
+
+def _traffic_run(b: Builder, t0: float) -> None:
+    """Hook-less traffic: two bursts on PAGE-1 (a page load with GAM, a refresh), one on PAGE-2,
+    and rows that never anchor a burst (a GET bid, a GAM call far from any bid)."""
+    b.request("x-pm", t0, "https://hbopenbid.pubmatic.com/translator", "PubMatic", "ssp", 150)
+    b.request("x-rb", t0 + 0.5, "https://fastlane.rubiconproject.com/a/api", "Magnite", "ssp",
+              200)  # fmt: skip
+    b.request("x-gam", t0 + 1.2, GAM_URL, "Google Ad Manager", "ad_server", 90, method="GET")
+    b.request("x-get", t0 + 1.5, "https://htlb.casalemedia.com/cygnus", "Index Exchange",
+              "ssp", 80, method="GET")  # fmt: skip
+    b.request("x-pbs", t0 + 30, "https://pbs.example/openrtb2/auction", "Prebid Server",
+              "prebid_server", 300)  # fmt: skip
+    b.request("x-p2", t0 + 31, "https://hbopenbid.pubmatic.com/translator", "PubMatic", "ssp",
+              120, target="PAGE-2")  # fmt: skip
+    b.request("x-gam2", t0 + 60, GAM_URL, "Google Ad Manager", "ad_server", 90, method="GET")
+
+
+def _counts(db: Path, session: int) -> tuple[dict[str, int], list[dict[str, Any]]]:
+    con = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
+    try:
+        return count_auctions(con, session), stitch_session(con, session)
+    finally:
+        con.close()
+
+
+def _by_confidence(auctions: list[dict[str, Any]]) -> dict[str, int]:
+    return {k: sum(a["confidence"] == k for a in auctions) for k in ("hook", "inferred")}
+
+
+def test_count_matches_stitch_for_a_hook_session(tmp_path: Path) -> None:
+    db = tmp_path / "winad.db"
+    info = build_auction_store(db)
+    counts, auctions = _counts(db, info["session"])
+    assert counts == _by_confidence(auctions) == {"hook": 2, "inferred": 0}
+
+
+def test_count_matches_stitch_for_a_session_without_hooks(tmp_path: Path) -> None:
+    db = tmp_path / "winad.db"
+    b = Builder(db)
+    _traffic_run(b, T0)
+    session = b.session
+    b.close()
+    counts, auctions = _counts(db, session)
+    assert counts == _by_confidence(auctions) == {"hook": 0, "inferred": 3}
+
+
+def test_count_matches_stitch_for_a_mixed_session(tmp_path: Path) -> None:
+    db = tmp_path / "winad.db"
+    b = Builder(db)
+    # Run 1: hooks, plus an id seen only in a bidRequested (never an auction) and a render.
+    b.event("prebid", "auctionInit", T0, {"auctionId": A1, "adUnits": []})
+    b.event("prebid", "auctionEnd", T0 + 1, {"auctionId": A1, "adUnitCodes": []})
+    b.event("prebid", "bidRequested", T0 + 2, {"auctionId": "orphan", "bidder": "ix"})
+    b.event("prebid", "adRenderSucceeded", T0 + 3, {"auctionId": "render-only"})
+    _traffic_run(b, T0)  # a hook run: its traffic belongs to A1, never inferred
+    # Run 2: no hooks.
+    b.run = b.store.begin_run(b.session)
+    _traffic_run(b, T0 + 1000)
+    session = b.session
+    b.close()
+    counts, auctions = _counts(db, session)
+    assert counts == _by_confidence(auctions) == {"hook": 1, "inferred": 3}
+
+
+@pytest.mark.skipif(not STARTUP.exists(), reason="fixture not generated")
+def test_count_matches_stitch_on_the_redacted_fixture(tmp_path: Path) -> None:
+    db = tmp_path / "winad.db"
+    session_id, _, _ = asyncio.run(replay_recording(STARTUP, db, label="startup"))
+    store = Store(db)
+    analyse_session(store, session_id)
+    store.close()
+    counts, auctions = _counts(db, session_id)
+    assert counts["inferred"] > 0
+    assert counts == _by_confidence(auctions)

@@ -51,7 +51,11 @@ export interface Summary {
   console_errors: number;
   prebid_versions: string[];
   hook_events: number;
+  /** As the Auctions screen counts them: hook auctions plus ones inferred from traffic in runs
+   * without Prebid hooks. */
   auctions: number;
+  auctions_hook: number;
+  auctions_inferred: number;
   bids: number;
   bids_source: "hook" | "network" | null;
   network_bids: number;

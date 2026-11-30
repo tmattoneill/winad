@@ -1163,6 +1163,16 @@ def _inferred_auctions(
     return out
 
 
+# -- run split -------------------------------------------------------------------------------
+
+
+def _inferred_requests[R: Mapping[str, Any]](requests: Iterable[R], hook_runs: set[int]) -> list[R]:
+    """The run split shared by `stitch_session` and `count_auctions`: a run where the Prebid
+    hooks reported at least one auction is stitched from hook events; every other run's
+    traffic is grouped by timing (`bursts`)."""
+    return [r for r in requests if r["run_id"] not in hook_runs]
+
+
 # -- entry points ----------------------------------------------------------------------------
 
 
@@ -1174,13 +1184,65 @@ def stitch_session(
     data = _load(db, session_id)
     idx = _Index(data)
     auctions = _hook_auctions(data, idx, classifier)
-    hook_runs = {a["run_id"] for a in auctions}
-    rest = [r for r in data["requests"] if r["run_id"] not in hook_runs]
+    rest = _inferred_requests(data["requests"], {a["run_id"] for a in auctions})
     auctions.extend(_inferred_auctions(rest, data["parsed"], classifier))
     auctions.sort(key=lambda a: (a["time"], a["id"]))
     for n, a in enumerate(auctions, start=1):
         a["n"] = n
     return auctions
+
+
+def count_auctions(db: sqlite3.Connection, session_id: int) -> dict[str, int]:
+    """How many auctions `stitch_session` would return, as {"hook", "inferred"}, cheaply
+    enough for the live session summary: two indexed queries, no payload parsing, no joins
+    to the network.
+
+    Hook auctions follow `_collect`: Prebid events with an auction id (render events don't
+    count), kept when the auction has an auctionInit or auctionEnd, in the run of its first
+    event. Inferred auctions are `bursts` over the other runs' anchors (the requests `bursts`
+    groups on: POST Fetch/XHR bid requests and GAM ad calls; other rows never change the
+    count). The SQL predicates mirror `_load`, `_is_bid` and `_is_gam_ad`; a test holds them
+    in step with `stitch_session`. CROSS JOIN keeps SQLite on the session's runs and the
+    (run_id, wall_time) indexes rather than scanning every session's rows by category.
+    """
+    hook = db.execute(
+        """SELECT run_id FROM (
+               SELECT e.run_id,
+                      ROW_NUMBER() OVER (PARTITION BY e.auction_id ORDER BY e.wall_time, e.id)
+                          AS rn,
+                      MAX(e.type IN ('auctionInit', 'auctionEnd'))
+                          OVER (PARTITION BY e.auction_id) AS ended
+               FROM runs u CROSS JOIN ad_events e ON e.run_id = u.id
+               WHERE u.session_id = ? AND e.library = 'prebid' AND e.wall_time IS NOT NULL
+               AND e.auction_id IS NOT NULL AND e.auction_id <> ''
+               AND e.type NOT IN ('adRenderSucceeded', 'adRenderFailed')
+           ) WHERE rn = 1 AND ended""",
+        (session_id,),
+    ).fetchall()
+    gam_ad = "q.category = 'ad_server' AND instr(q.url, '/gampad/ads') > 0"
+    anchors = [
+        {
+            "run_id": r[0],
+            "cdp_session_id": r[1],
+            "wall_time": r[2],
+            "method": r[3],
+            "resource_type": r[4],
+            "category": r[5],
+            "url": "/gampad/ads" if r[6] else "",
+        }
+        for r in db.execute(
+            f"""SELECT q.run_id, q.cdp_session_id, q.wall_time, q.method, q.resource_type,
+                       q.category, {gam_ad}
+                FROM runs u CROSS JOIN requests q ON q.run_id = u.id
+                WHERE u.session_id = ? AND q.kind = 'http' AND q.wall_time IS NOT NULL
+                AND ((q.category IN {BID_CATEGORIES!r} AND q.method = 'POST'
+                      AND q.resource_type IN {BID_RESOURCE_TYPES!r}) OR ({gam_ad}))
+                ORDER BY q.wall_time, q.id""",
+            (session_id,),
+        )
+    ]
+    rest = _inferred_requests(anchors, {r[0] for r in hook})
+    return {"hook": len(hook), "inferred": len(bursts(rest))}
 
 
 def list_row(a: Mapping[str, Any]) -> dict[str, Any]:

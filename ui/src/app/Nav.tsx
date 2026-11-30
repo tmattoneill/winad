@@ -1,5 +1,5 @@
 import { fmtCompact } from "../components/format";
-import { useShellCounts, type ShellCounts } from "./counts";
+import { auctionsTitle, useShellCounts, type ShellCounts } from "./counts";
 import { HIDDEN_SCREENS, SCREENS } from "./screens";
 import { useScope } from "./store";
 
@@ -13,7 +13,9 @@ function badgeFor(key: string, c: ShellCounts): { text: string; title: string; t
       tone: c.critical > 0 ? "crit" : "warn",
     };
   }
-  if (key === "auctions" && c.auctions) return { text: fmtCompact(c.auctions), title: `${c.auctions} Prebid auctions (hooks)` };
+  if (key === "auctions" && c.auctions && c.auctions.total > 0) {
+    return { text: fmtCompact(c.auctions.total), title: auctionsTitle(c.auctions) };
+  }
   if (key === "console" && c.consoleErrors) {
     return { text: fmtCompact(c.consoleErrors), title: `${c.consoleErrors} console errors` };
   }
