@@ -1,9 +1,10 @@
-"""Start a WinAd capture of Medal in a visible window, for the "Medal - WebAds" desktop shortcut.
+"""Start a WinAd capture in a visible window, for the desktop shortcuts.
 
-    uv run --project C:\\dev\\winad python tools\\winad_capture.py
+    uv run --project C:\\dev\\winad python tools\\winad_capture.py          (Medal - WebAds)
+    uv run --project C:\\dev\\winad python tools\\winad_capture.py chrome   (Chrome - WebAds)
 
-Asks for an optional session label and runs `winad capture medal` in this process. Ctrl+C stops
-the capture: the session is saved and analysed, Medal is closed, and `winad ui` opens the
+Asks for an optional session label and runs `winad capture <profile>` in this process. Ctrl+C
+stops the capture: the session is saved and analysed, the app is closed, and `winad ui` opens the
 session in the browser (the server runs in this window until it is closed or Ctrl+C is pressed
 again). Written in Python rather than as a .cmd file so Ctrl+C never
 triggers cmd's "Terminate batch job (Y/N)?" prompt.
@@ -14,22 +15,35 @@ from __future__ import annotations
 import contextlib
 import sys
 
-INTRO = """WinAd capture for Medal
+INTROS = {
+    "medal": """WinAd capture for Medal
 
  - Medal will close and relaunch with the debug port.
  - Use Medal as normal. Press Ctrl+C in THIS window to stop: the session is saved
    and analysed, Medal is closed, and the results open in your browser.
  - Clicking X in Medal only sends it to the tray, and quitting it from the tray makes
    WinAd relaunch it (that's for auto-updates). Use Ctrl+C here instead.
-"""
+""",
+    "chrome": """WinAd capture for Chrome
+
+ - WinAd opens its OWN Chrome window (a separate profile kept in the WinAd folder).
+   Your normal Chrome windows are not touched or closed.
+ - Browse to the sites you want to check in that window (e.g. medal.tv). Cookies,
+   logins and consent choices made there are kept for next time.
+ - To stop: press Ctrl+C in THIS window, or close that Chrome window. The session
+   is saved and analysed, and the results open in your browser.
+""",
+}
 
 
 def main() -> int:
+    profile = sys.argv[1] if len(sys.argv) > 1 else "medal"
+    name = profile.capitalize()
     if sys.platform == "win32":
         import ctypes
 
-        ctypes.windll.kernel32.SetConsoleTitleW("WinAd capture: Medal (press Ctrl+C here to stop)")
-    print(INTRO)
+        ctypes.windll.kernel32.SetConsoleTitleW(f"WinAd capture: {name} (press Ctrl+C to stop)")
+    print(INTROS.get(profile, f"WinAd capture for {name}\n\n - Press Ctrl+C here to stop.\n"))
     try:
         label = input(
             "Session label (Enter for none; unlabelled sessions are pruned after 14 days): "
@@ -41,7 +55,7 @@ def main() -> int:
 
     from winad.cli.main import app
 
-    args = ["capture", "medal", *(["--label", label] if label else [])]
+    args = ["capture", profile, *(["--label", label] if label else [])]
     code = 0
     try:
         app(args, standalone_mode=False)

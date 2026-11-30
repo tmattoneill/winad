@@ -302,3 +302,39 @@ def test_live_app_close_only_closes_an_app_it_launched(monkeypatch) -> None:
     assert closed == []
     asyncio.run(LiveApp(profile, 9222, launch_app=True).close())
     assert closed == [("Medal*.exe",)]
+
+
+class _FakeProc:
+    def __init__(self) -> None:
+        self.terminated = False
+
+    def poll(self) -> int | None:
+        return 0 if self.terminated else None
+
+    def terminate(self) -> None:
+        self.terminated = True
+
+    def wait(self, timeout: float | None = None) -> int:
+        return 0
+
+    def kill(self) -> None:  # pragma: no cover - only if terminate hangs
+        self.terminated = True
+
+
+def test_close_without_close_first_ends_only_own_process(monkeypatch) -> None:
+    """A browser profile never closes processes by name, only the one WinAd launched."""
+    from winad import launcher
+
+    by_name: list[tuple[str, ...]] = []
+    monkeypatch.setattr(launcher, "find_processes", lambda patterns: ["chrome.exe"])
+    monkeypatch.setattr(
+        launcher, "close_processes", lambda patterns: by_name.append(tuple(patterns))
+    )
+    profile = Profile(name="chrome", display_name="Chrome", exe=ExeSpec(root="x", name="c.exe"))
+    app = LiveApp(profile, 9222, launch_app=True)
+    asyncio.run(app.close())  # nothing launched yet: nothing to close
+    proc = _FakeProc()
+    app.proc = proc  # type: ignore[assignment]
+    asyncio.run(app.close())
+    assert proc.terminated
+    assert by_name == []

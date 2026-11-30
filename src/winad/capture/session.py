@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import subprocess
 import time
 from collections import deque
 from collections.abc import Awaitable, Callable
@@ -62,6 +63,7 @@ class LiveApp:
         self.exe_override = exe_override
         self.out = out
         self.exe: Path | None = None
+        self.proc: subprocess.Popen | None = None
 
     @property
     def can_relaunch(self) -> bool:
@@ -77,7 +79,7 @@ class LiveApp:
                 self._say(f"Closing running processes: {names}")
                 await asyncio.to_thread(launcher.close_processes, self.profile.close_first)
             self._say(f"Launching {self.exe} with --remote-debugging-port={self.port}")
-            proc = launcher.launch(self.exe, self.port, self.profile.launch_args)
+            proc = self.proc = launcher.launch(self.exe, self.port, self.profile.launch_args)
         # Without launching, wait longer after an exit: someone has to restart it by hand.
         timeout = 60.0 if (self.launch_app or first) else 300.0
         return await launcher.wait_for_devtools(self.port, timeout, proc)
@@ -93,6 +95,13 @@ class LiveApp:
         """Quit the app at the end of the session, if WinAd launched it. An app WinAd only
         attached to (--no-launch) is left alone."""
         if not self.launch_app:
+            return
+        if not self.profile.close_first:
+            # A browser profile closes nothing by name (that would close your own windows):
+            # only the process WinAd started, if it is still the one running.
+            if self.proc is not None and self.proc.poll() is None:
+                self._say(f"Closing {self.profile.display_name} ...")
+                await asyncio.to_thread(_end_process, self.proc)
             return
         if await asyncio.to_thread(launcher.find_processes, self.profile.close_first):
             self._say(f"Closing {self.profile.display_name} ...")
@@ -335,6 +344,16 @@ class CaptureSession:
     def _say(self, message: str, style: str = "") -> None:
         if self.out is not None:
             self.out.text(message, style)
+
+
+def _end_process(proc: subprocess.Popen, timeout: float = 8.0) -> None:
+    """Terminate a process WinAd launched, killing it if it doesn't exit in time."""
+    proc.terminate()
+    try:
+        proc.wait(timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        proc.wait(3)
 
 
 def _rss_mb() -> float | None:

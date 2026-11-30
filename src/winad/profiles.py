@@ -9,7 +9,7 @@ from pathlib import Path
 
 import yaml
 
-from winad.paths import data_dir, read_packaged_text
+from winad.paths import data_dir, packaged_names, read_packaged_text
 
 _WIN_VAR = re.compile(r"%([^%]+)%")
 
@@ -52,6 +52,9 @@ class Profile:
     # Domains whose ads.txt `winad enrich` fetches when a session's bid requests declare none.
     # Normally unnecessary: the domain comes from what the app's own bid requests say.
     ads_txt_domains: tuple[str, ...] = ()
+    # What a capture does when the app exits mid-session: "relaunch" (an app that restarts
+    # itself for updates) or "stop" (a browser: closing its window means you're done).
+    on_exit: str = "relaunch"
 
     @classmethod
     def from_dict(cls, raw: dict) -> Profile:
@@ -70,7 +73,15 @@ class Profile:
             updaters=tuple(str(u) for u in (raw.get("updaters") or ())),
             ad_pages=tuple(str(a) for a in (raw.get("ad_pages") or ())),
             ads_txt_domains=tuple(str(d).lower() for d in (raw.get("ads_txt_domains") or ())),
+            on_exit=_on_exit(raw.get("on_exit")),
         )
+
+
+def _on_exit(value: object) -> str:
+    value = str(value or "relaunch")
+    if value not in ("relaunch", "stop"):
+        raise ValueError(f"on_exit must be 'relaunch' or 'stop', not {value!r}")
+    return value
 
 
 def load_profile(name_or_path: str) -> Profile:
@@ -98,3 +109,19 @@ def load_profile(name_or_path: str) -> Profile:
                 ) from None
     raw = yaml.safe_load(text) or {}
     return Profile.from_dict(raw)
+
+
+def list_profiles() -> list[Profile]:
+    """Every loadable profile: the built-in ones plus the user's overrides and additions.
+    A profile that fails to load is skipped (`load_profile` reports why when it is used)."""
+    names = {Path(n).stem for n in packaged_names("config", "profiles") if n.endswith(".yaml")}
+    override_dir = data_dir() / "profiles"
+    if override_dir.is_dir():
+        names |= {p.stem for p in override_dir.glob("*.yaml")}
+    profiles = []
+    for name in sorted(names):
+        try:
+            profiles.append(load_profile(name))
+        except (OSError, ValueError, KeyError, yaml.YAMLError):
+            continue
+    return profiles

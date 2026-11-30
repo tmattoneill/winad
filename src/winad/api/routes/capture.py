@@ -3,6 +3,7 @@
     POST /api/capture/start   {profile, label?, duration?}   -> status (409 if one is running)
     POST /api/capture/stop                                   -> status once saved and analysed
     GET  /api/capture/status                                 -> status
+    GET  /api/capture/profiles                               -> apps a capture can start
 
 The capture runs as a task in the server's event loop, exactly like `winad capture`: a
 `CaptureSession` with `LiveApp` (launch the app with the debug port, relaunch after updates)
@@ -37,7 +38,7 @@ from winad.capture.bus import BidderBoard, LiveBus, Subscription, is_console_err
 from winad.capture.session import AppControl, CaptureSession, ConnectFn, LiveApp, SessionResult
 from winad.core.classifier import Classifier
 from winad.launcher import LaunchError
-from winad.profiles import Profile, load_profile
+from winad.profiles import Profile, list_profiles, load_profile
 
 log = logging.getLogger(__name__)
 
@@ -204,6 +205,7 @@ class CaptureController:
                 label=label,
                 duration=duration,
                 close_app=True,
+                on_exit=prof.on_exit,
                 out=self.messages,
                 bus=self.bus,
                 **self.session_options,
@@ -315,6 +317,13 @@ async def stop(request: Request) -> JSONResponse:
     return JSONResponse(ctl.status())
 
 
+def profiles(request: Request) -> JSONResponse:
+    """The apps a capture can be started for: [{name, display_name}]."""
+    return JSONResponse(
+        {"items": [{"name": p.name, "display_name": p.display_name} for p in list_profiles()]}
+    )
+
+
 def status(request: Request) -> JSONResponse:
     ctl = get_controller(request.app, create=False)
     if ctl is None:
@@ -326,4 +335,5 @@ routes: list[BaseRoute] = [
     Route("/api/capture/start", start, methods=["POST"]),
     Route("/api/capture/stop", stop, methods=["POST"]),
     Route("/api/capture/status", status),
+    Route("/api/capture/profiles", profiles),
 ]

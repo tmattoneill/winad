@@ -141,6 +141,10 @@ def test_sessions_list(client: TestClient) -> None:
     assert s["live"] is False
     assert isinstance(s["prebid_versions"], list)
     assert s["minutes"] is not None
+    assert s["app"] == "replay"  # no such profile: falls back to the name
+    assert "browser" in s  # replays record none
+    # Medal's ad page loads in its own top-level target: the only site "visited".
+    assert s["sites"] == ["medal.tv"]
 
 
 def test_summary(client: TestClient, store_path: Path) -> None:
@@ -159,6 +163,10 @@ def test_summary(client: TestClient, store_path: Path) -> None:
     assert (s["auctions_hook"], s["auctions_inferred"]) == (0, listed["inferred"])
     assert s["session"]["id"] == 1 and len(s["session"]["runs"]) == 1
     assert s["duration_s"] > 0
+    assert [v["host"] for v in s["sites"]] == ["medal.tv"]
+    assert s["sites"][0]["visits"] >= 1 and s["sites"][0]["first_url"].startswith(
+        "https://medal.tv/"
+    )
     ov = s["observed_value"]
     assert "Not revenue" in ov["note"]
     for v in ov["values"]:

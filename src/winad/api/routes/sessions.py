@@ -1,6 +1,7 @@
 """Sessions: the list for the picker, and the summary numbers for the header and ticker.
 
-GET /api/sessions                    every session, newest first
+GET /api/sessions                    every session, newest first, with the app captured (profile
+                                     display name, browser) and the sites visited (hosts)
 GET /api/sessions/{id}/summary       duration, request counts, auctions (hook plus inferred, as
                                      the Auctions screen counts them), bids, wins and the
                                      observed Prebid value (spec section 3). {id} may be
@@ -23,7 +24,17 @@ from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Route
 
 from winad.analysis.auctions import count_auctions
+from winad.analysis.sites import sites_by_session
 from winad.api.store import connect, resolve_session
+from winad.profiles import load_profile
+
+
+def _app_name(profile: str) -> str:
+    """The profile's display name ("Medal", "Chrome"), or its name if it no longer loads."""
+    try:
+        return load_profile(profile).display_name
+    except (OSError, ValueError, KeyError):
+        return profile
 
 
 def _session_row(row: sqlite3.Row) -> dict[str, Any]:
@@ -31,6 +42,7 @@ def _session_row(row: sqlite3.Row) -> dict[str, Any]:
         "id": row["id"],
         "label": row["label"],
         "profile": row["profile"],
+        "app": _app_name(row["profile"]),
         "started_at": row["started_at"],
         "ended_at": row["ended_at"],
         "end_reason": row["end_reason"],
@@ -64,9 +76,12 @@ def list_sessions(request: Request) -> JSONResponse:
                 (SELECT COUNT(*) FROM requests q JOIN runs r ON q.run_id = r.id
                   WHERE r.session_id = s.id AND q.category IS NOT NULL) AS ad_requests,
                 (SELECT COUNT(*) FROM requests q JOIN runs r ON q.run_id = r.id
-                  WHERE r.session_id = s.id AND q.ad_context = 1) AS ad_context_requests
+                  WHERE r.session_id = s.id AND q.ad_context = 1) AS ad_context_requests,
+                (SELECT r.browser FROM runs r WHERE r.session_id = s.id
+                  ORDER BY r.id DESC LIMIT 1) AS browser
                FROM sessions s ORDER BY s.id DESC"""
         ).fetchall()
+        sites = sites_by_session(db)
         items = []
         for row in rows:
             end = row["ended_at"] or row["last_seen"]
@@ -79,6 +94,8 @@ def list_sessions(request: Request) -> JSONResponse:
                     "ad_requests": row["ad_requests"],
                     "ad_context_requests": row["ad_context_requests"],
                     "prebid_versions": versions.get(row["id"], []),
+                    "browser": row["browser"],
+                    "sites": [s["host"] for s in sites.get(row["id"], [])],
                 }
             )
     return JSONResponse({"items": items})
@@ -154,6 +171,7 @@ def summary(request: Request) -> JSONResponse:
                 "ended_at": r["ended_at"],
                 "end_reason": r["end_reason"],
                 "app_version": r["app_version"],
+                "browser": r["browser"],
             }
             for r in db.execute(
                 "SELECT * FROM runs WHERE session_id = ? ORDER BY id", (session_id,)
@@ -203,6 +221,7 @@ def summary(request: Request) -> JSONResponse:
             (session_id,),
         ).fetchone()[0]
         money = _observed_value(db, session_id)
+        sites = sites_by_session(db, session_id).get(session_id, [])
 
     started = srow["started_at"]
     # No end yet: live, or a capture that died. Use the last request seen, not the clock, so
@@ -226,6 +245,7 @@ def summary(request: Request) -> JSONResponse:
             "failed_requests": req["failed"] or 0,
             "console_errors": console_errors,
             "prebid_versions": versions,
+            "sites": sites,
             "hook_events": ev["hook_events"] or 0,
             "auctions": auctions["hook"] + auctions["inferred"],
             "auctions_hook": auctions["hook"],

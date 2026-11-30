@@ -19,6 +19,10 @@ Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](pr
 
 ## Next
 
+- [x] **Chrome capture** (`winad capture chrome`, Chrome - WebAds shortcut, Live screen app picker); sessions record the app and the sites visited. Smoke-tested: 45 s on medal.tv logged out, consent not given: page traffic only, no Prebid/GAM
+- [ ] Capture medal.tv in Chrome signed in with consent given, and compare with a Medal app session (bidders, IDs, the LiveRamp pid 13310 call)
+- [ ] Try Discord and Twitch as profiles (Discord is Electron like Medal; Twitch on the web via Chrome)
+- [ ] Chrome's own UI targets (`chrome://omnibox-popup`) and built-in extension workers are attached: harmless (no network) but could be skipped
 - [x] **Bug: bidder rates over 100% in `winad check`** (live sessions 4 and 5, 29 Nov): "CPMStar timed out on 8 of 6 bid requests (133.3%)", and "no bid" above "asked" (OpenX 40 of 16). Fixed in U1: `bidRequested` fires once per bidder per auction but outcomes fire per bid, so hook counts are now per bid ID (timeouts out of no-bids, late bids counted); `winad check` shows one source per row (`src` hook/net) plus the HTTP count
 - [ ] Find out why sessions 4 and 5 ran slow: WinAd's attach pause median went from 282 ms (session 3) to 2.8 s and 1.6 s (p95 up to 6.4 s, max 10.8 s), bid request p95 from 0.9 s to 2-2.8 s, and Prebid timeouts from 0 to 245 and 37, while medal.tv API calls stayed at about 100-140 ms (so not the network). Add CPU (WinAd and Medal) to the capture health line, then rerun to tell VM CPU pressure from WinAd's own attach setup
 

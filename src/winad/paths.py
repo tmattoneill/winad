@@ -36,6 +36,14 @@ def read_packaged_text(*parts: str) -> str:
     return node.read_text(encoding="utf-8")
 
 
+def packaged_names(*parts: str) -> list[str]:
+    """File names in a folder shipped inside the winad package, e.g. ("config", "profiles")."""
+    node = resources.files("winad")
+    for part in parts:
+        node = node.joinpath(part)
+    return sorted(child.name for child in node.iterdir() if child.is_file())
+
+
 def ui_dist_dir() -> Path:
     """The built front end (`ui/` builds into src/winad/ui_dist), shipped as package data.
     May not exist in a source checkout until `cd ui && npm ci && npm run build`."""

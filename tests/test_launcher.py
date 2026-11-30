@@ -196,3 +196,13 @@ def test_wait_for_exit() -> None:
 
     assert asyncio.run(scenario()) is True
     assert asyncio.run(wait_for_exit([], timeout=0.1)) is True
+
+
+def test_launch_args_expand_winad_home(monkeypatch, tmp_path: Path) -> None:
+    from winad.launcher import expand_launch_args
+
+    monkeypatch.setenv("WINAD_HOME", str(tmp_path))
+    assert expand_launch_args(
+        [r"--user-data-dir=%WINAD_HOME%\p", r"%LOCALAPPDATA%\x", "--plain"],
+        {"LOCALAPPDATA": r"C:\L"},
+    ) == [rf"--user-data-dir={tmp_path}\p", r"C:\L\x", "--plain"]
