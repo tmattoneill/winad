@@ -158,3 +158,8 @@ images): the UI cannot load remote resources even by mistake.
   `blobUrl(sha)` from `api/client`.
 - Tests: `ui/src/**/*.test.ts(x)` (vitest + jsdom + Testing Library); reset the store with
   `useScope.setState(initial, true)` as `app/urlSync.test.tsx` does.
+- Session-independent pages: `#/admin/<tab>` (Admin panel, 30 Nov 2026) is parsed into
+  `Route.admin` and the store's `admin`; `setRoute` keeps the session scope while it is set,
+  `setScreen` leaves it, `useResolveLatest` skips it, and `App` renders it before the "no
+  sessions" gate. Writes go through `apiPut` / `apiDelete` (client.ts); routes that take a
+  body use `winad.api.body.json_body`, and local-only writes `require_loopback`.

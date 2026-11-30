@@ -112,8 +112,11 @@ sources:
     mapping: mappings/aditude.yaml
 ```
 
-Keys are read from environment variables (`.env.local` in development, git-ignored). They never
-go in this file, in code or in the store.
+Keys are looked up by `winad.secrets` under the `key_env` name: the environment first, then
+`<data dir>/secrets.env` (set from the Admin panel's API keys tab), then the repo's
+`.env.local` only in a source checkout (git-ignored). They never go in this file, in code or in
+the store; the Admin panel refuses a source setting that looks like a key. Rule 1 has one more
+lazy importer: `api/routes/admin.py`, inside its enrichment handlers only (30 Nov 2026).
 
 ## ads.txt (table stakes)
 

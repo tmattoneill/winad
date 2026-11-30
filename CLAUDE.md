@@ -62,8 +62,10 @@ Code map: `src/winad/cli/` (commands), `probe.py` (Phase 0), `cdp/` (DevTools cl
 session manager, replay, fixture redaction), `capture/` (network tracker, bodies, console,
 pipeline, capture session), `storage/` (SQLite store, codec), `launcher.py`
 (find/close/launch the app), `core/classifier.py` + `config/rules.yaml` (vendor rules),
-`config/profiles/` (app profiles), `api/` (`winad ui` server: Starlette app, token auth,
-read-only store access, query language, `routes/`), `ui/` (React front end, builds to
+`config/profiles/` (app profiles), `core/rules_overlay.py` (`rules.local.yaml` over the
+shipped rules), `secrets.py` (API keys: env > `secrets.env` > dev `.env.local`), `api/`
+(`winad ui` server: Starlette app, token auth, read-only store access, query language,
+`routes/`, Admin panel `routes/admin.py`), `ui/` (React front end, builds to
 `src/winad/ui_dist/`), `tools/make_fixture.py` (redacted test fixtures),
 `tools/dashboard_export.py` (summary CSVs for the WinAd Run Review dashboard).
 

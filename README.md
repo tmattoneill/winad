@@ -258,6 +258,44 @@ started from the Live screen, Ctrl+C first stops it the same way as `winad captu
 Developing the front end (Vite dev server, hot reload, building `ui_dist`): see
 [project/ui-phase-1.md](project/ui-phase-1.md), "Running it".
 
+### Admin panel
+
+The **Admin** link at the bottom of the left-hand list (or `#/admin/keys`) opens WinAd's
+settings. It works before any session exists and never changes a capture in progress.
+
+- **API keys:** set, replace or clear `ADITUDE_API_KEY`, `ADITUDE_API_ENDPOINT`,
+  `SINCERA_API_KEY` or any other `UPPER_SNAKE` name. Values are never shown again (only the
+  last four characters of long ones). Keys can only be changed from this machine, even with
+  `--listen`.
+- **Bidder codes:** every Prebid code and the vendor it maps to, shipped or local. Codes
+  seen in the session that map to nothing are listed with a one-click map; the Live bidder
+  table marks them `unmapped` with a link here.
+- **Rules & hosts:** add vendor rules (checked before the shipped ones; try them on test URLs
+  first), turn off the shipped rules of a vendor, ignore first-party hosts. Hosts the session
+  sent bid requests or ad-page POSTs to without a rule are listed with "Add a rule".
+- **Buyers:** DSP host lists; replace or hide a shipped buyer.
+- **Enrichment & mappings:** sources in `enrichment.yaml` and each wrapper source's mapping
+  file, with mapping coverage from the last `winad enrich` snapshot.
+
+Every change is checked before it is written (a bad regex or a missing vendor is refused with
+the reason), written atomically, and the previous file is kept as `<name>.bak`. Rules apply to
+the UI at once; a running capture keeps the rules it started with (the panel says "restart
+the capture"), and a stored session keeps its vendor labels until you press **Re-analyse
+session** (or run `winad analyse`).
+
+Where it writes (all in `%LOCALAPPDATA%\WinAd\`):
+
+| File | Holds |
+| --- | --- |
+| `rules.local.yaml` | Your rule changes, layered over the shipped rules |
+| `secrets.env` | API keys: plain `NAME=value` lines, readable by your user only (mode 600 on macOS/Linux) |
+| `enrichment.yaml`, `mappings\<source>.yaml` | Enrichment sources and name mappings |
+
+Key lookup order: an environment variable of the same name wins, then `secrets.env`, then,
+only when running from a source checkout, the repo's `.env.local` (git-ignored; the old
+developer setup keeps working). `secrets.env` is plain text protected by file permissions,
+not encrypted: don't copy it off the machine.
+
 ## Review sessions in the dashboard
 
 The **WinAd Run Review** dashboard (an artifact in the claude.ai WinAd project) charts
@@ -303,11 +341,17 @@ Paste the terminal output when asking for help.
 
 ## Customising without editing the code
 
-- **Vendors and bidders:** copy `src/winad/config/rules.yaml` to
-  `%LOCALAPPDATA%\WinAd\rules.yaml` and edit it.
+- **Vendors and bidders:** use the Admin panel in `winad ui` (above), which writes
+  `%LOCALAPPDATA%\WinAd\rules.local.yaml`: only your changes, layered over the shipped rules
+  so WinAd updates still reach you. You can edit that file by hand too (sections
+  `bidder_codes`, `ignore_hosts`, `buyers`, `disable`, `rules`; see
+  `src/winad/core/rules_overlay.py`).
   - `rules` map hosts and paths to a vendor and category.
-  - `bidder_codes` map Prebid codes to vendors (`ttd: The Trade Desk`).
+  - `bidder_codes` map Prebid codes to vendors (`ttd: The Trade Desk`; `null` removes one).
   - `buyers` map hosts seen inside bids to a DSP.
+  - Escape hatch: a full copy of `src/winad/config/rules.yaml` saved as
+    `%LOCALAPPDATA%\WinAd\rules.yaml` replaces the shipped rules entirely (the overlay still
+    applies on top). The Admin panel shows when this is in effect.
 - **App profile:** copy `src/winad/config/profiles/medal.yaml` to
   `%LOCALAPPDATA%\WinAd\profiles\medal.yaml`. It holds the exe location, processes to close,
   updater processes, and `ad_pages` (the URLs whose requests count as ad traffic even from
