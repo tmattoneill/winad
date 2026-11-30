@@ -41,6 +41,13 @@ Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](pr
 - [ ] Live: running-auction progress bars, `t` tree and `m` markers; start capture with profile/duration choice; bus-sourced tail lines can't open the drawer (no row id yet)
 - [ ] Console findings card and Creatives "open winning auction" / export; VAST as a parsed tree
 
+## Admin panel ([spec](project/ui-ux-spec.md))
+
+- [x] Admin panel at `#/admin` (30 Nov): API keys in `<data dir>/secrets.env`, bidder codes with "unmapped codes seen" and one-click map, local rules and ignore hosts (`rules.local.yaml` overlay), buyers, enrichment sources and mappings; reload without restart; re-analyse a session (also re-resolves `ad_events.vendor`). Checked in a real browser and end to end on a copy of the data
+- [ ] Map `verve` and `dexerto` in the panel once their companies are confirmed (79 and 52 events in session 7); promote stable local codes into the shipped `rules.yaml`
+- [ ] Edit local rules in place (today: add and remove only); allow removing shipped ignore hosts
+- [ ] Mapping coverage needs a prior `winad enrich` snapshot; offer to take one from the panel
+
 ## Backlog
 
 - [ ] Library detection in all frames, not just each target's main frame (video players in creative iframes)
