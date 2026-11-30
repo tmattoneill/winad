@@ -9,9 +9,9 @@
 # Your everyday Chrome is never closed: close_first is empty on purpose. At the end of a
 # capture WinAd closes only the Chrome process it started.
 #
-# To override without editing the package, copy this file to
-#   %LOCALAPPDATA%\WinAd\profiles\chrome.yaml
-# and change it there.
+# To override without editing the package, copy this file to profiles/chrome.yaml in WinAd's
+# data folder (%LOCALAPPDATA%\WinAd on Windows, ~/.local/share/winad on a Mac) and change it
+# there.
 
 name: chrome
 display_name: Chrome
@@ -22,12 +22,19 @@ exe:
   # Per-user installs live in %LOCALAPPDATA%\Google\Chrome\Application instead:
   # path: '%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe'
 
+# On a Mac this replaces exe above. A path may name the .app bundle; WinAd runs its binary.
+macos:
+  exe:
+    path: /Applications/Google Chrome.app
+    # Installed just for you? Use '~/Applications/Google Chrome.app' instead.
+
 # Never list chrome.exe here: it would close every Chrome window you have open.
 close_first: []
 
-# %WINAD_HOME% is WinAd's data folder (%LOCALAPPDATA%\WinAd unless WINAD_HOME is set).
+# %WINAD_HOME% is WinAd's data folder (see above; WINAD_HOME overrides it). Forward slashes
+# work on Windows and macOS alike.
 launch_args:
-  - '--user-data-dir=%WINAD_HOME%\chrome-profile'
+  - "--user-data-dir=%WINAD_HOME%/chrome-profile"
   - "--no-first-run"
   - "--no-default-browser-check"
   - "--hide-crash-restore-bubble"

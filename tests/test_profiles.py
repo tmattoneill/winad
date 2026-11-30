@@ -45,14 +45,51 @@ def test_builtin_chrome_profile_never_closes_chrome(monkeypatch, tmp_path: Path)
     from winad.launcher import expand_launch_args
 
     monkeypatch.setenv("WINAD_HOME", str(tmp_path))
-    prof = load_profile("chrome")
+    prof = load_profile("chrome", os_name="windows")
     assert prof.exe.name == "chrome.exe"
     # Closing by name would take the user's own Chrome windows with it.
     assert not any(fnmatch.fnmatch("chrome.exe", p.lower()) for p in prof.close_first)
     assert prof.on_exit == "stop"
     assert prof.ad_pages == ()
     args = expand_launch_args(prof.launch_args)
-    assert rf"--user-data-dir={tmp_path}\chrome-profile" in args
+    assert f"--user-data-dir={tmp_path}/chrome-profile" in args
+
+
+def test_builtin_chrome_profile_on_macos(monkeypatch, tmp_path: Path) -> None:
+    monkeypatch.setenv("WINAD_HOME", str(tmp_path))
+    prof = load_profile("chrome", os_name="macos")
+    assert prof.exe.path == "/Applications/Google Chrome.app"
+    assert prof.exe.root == ""  # the Windows exe block is replaced, not merged
+    assert prof.close_first == ()
+    assert prof.on_exit == "stop"
+
+
+def test_os_section_replaces_keys_only_on_that_os(tmp_path: Path) -> None:
+    path = tmp_path / "app.yaml"
+    path.write_text(
+        "name: app\n"
+        "exe: {root: 'C:/App', name: App.exe}\n"
+        "close_first: ['App*.exe']\n"
+        "macos:\n"
+        "  exe: {path: /Applications/App.app}\n"
+        "  close_first: ['App', 'App Helper*']\n",
+        encoding="utf-8",
+    )
+    windows = load_profile(str(path), os_name="windows")
+    assert windows.exe.name == "App.exe"
+    assert windows.close_first == ("App*.exe",)
+    mac = load_profile(str(path), os_name="macos")
+    assert mac.exe.path == "/Applications/App.app"
+    assert mac.exe.name == ""
+    assert mac.close_first == ("App", "App Helper*")
+    assert load_profile(str(path), os_name="linux").exe.name == "App.exe"
+
+
+def test_os_section_must_be_a_mapping(tmp_path: Path) -> None:
+    path = tmp_path / "app.yaml"
+    path.write_text("name: app\nmacos: [oops]\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="macos section"):
+        load_profile(str(path), os_name="macos")
 
 
 def test_medal_profile_relaunches_by_default(monkeypatch, tmp_path: Path) -> None:

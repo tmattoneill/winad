@@ -206,3 +206,66 @@ def test_launch_args_expand_winad_home(monkeypatch, tmp_path: Path) -> None:
         [r"--user-data-dir=%WINAD_HOME%\p", r"%LOCALAPPDATA%\x", "--plain"],
         {"LOCALAPPDATA": r"C:\L"},
     ) == [rf"--user-data-dir={tmp_path}\p", r"C:\L\x", "--plain"]
+
+
+def make_bundle(parent: Path, name: str, version: str | None = "1.2.3") -> Path:
+    """A minimal macOS .app bundle: Info.plist plus the binary it names."""
+    import plistlib
+
+    app = parent / f"{name}.app"
+    info: dict[str, str] = {"CFBundleExecutable": name}
+    if version:
+        info["CFBundleShortVersionString"] = version
+    (app / "Contents").mkdir(parents=True)
+    (app / "Contents" / "Info.plist").write_bytes(plistlib.dumps(info))
+    touch(app / "Contents" / "MacOS" / name)
+    return app
+
+
+def test_explicit_path_may_name_a_mac_bundle(tmp_path: Path) -> None:
+    app = make_bundle(tmp_path, "Google Chrome")
+    profile = make_profile(tmp_path / "unused", path=str(app))
+    assert resolve_exe(profile) == app / "Contents" / "MacOS" / "Google Chrome"
+
+
+def test_root_and_name_may_name_a_mac_bundle(tmp_path: Path) -> None:
+    app = make_bundle(tmp_path, "Discord")
+    profile = make_profile(tmp_path, name="Discord.app")
+    assert resolve_exe(profile) == app / "Contents" / "MacOS" / "Discord"
+
+
+def test_bundle_without_its_binary_is_not_found(tmp_path: Path) -> None:
+    app = make_bundle(tmp_path, "Broken")
+    (app / "Contents" / "MacOS" / "Broken").unlink()
+    with pytest.raises(LaunchError, match="does not exist"):
+        resolve_exe(make_profile(tmp_path, path=str(app)))
+
+
+def test_app_version_from_mac_bundle(tmp_path: Path) -> None:
+    from winad.launcher import app_version
+
+    app = make_bundle(tmp_path, "Google Chrome", version="131.0.6778.86")
+    assert app_version(app / "Contents" / "MacOS" / "Google Chrome") == "131.0.6778.86"
+    bare = make_bundle(tmp_path / "bare", "Bare", version=None)
+    assert app_version(bare / "Contents" / "MacOS" / "Bare") is None
+
+
+def test_launch_detaches_from_our_terminal(monkeypatch, tmp_path: Path) -> None:
+    import os
+    import subprocess
+
+    from winad import launcher
+
+    seen: dict = {}
+
+    def fake_popen(args, **kwargs):
+        seen["args"], seen["kwargs"] = args, kwargs
+        return "proc"
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("WINAD_HOME", str(tmp_path))
+    exe = touch(tmp_path / "App")
+    assert launcher.launch(exe, 9222, ["--x"]) == "proc"
+    assert seen["args"] == [str(exe), "--remote-debugging-port=9222", "--x"]
+    # Ctrl+C in our terminal must not reach the app: a new session on POSIX.
+    assert seen["kwargs"]["start_new_session"] is (os.name != "nt")
