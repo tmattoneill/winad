@@ -336,6 +336,7 @@ def _describe_counts(counts: dict[str, int]) -> str:
         "gam_request": "GAM requests",
         "vast": "VAST responses",
         "reclassified": "re-labelled by current rules",
+        "ad_event_vendors": "hook events re-mapped to a vendor",
         "ad_context_marked": "marked as ad page traffic",
     }
     parts = [f"{counts[k]} {label}" for k, label in labels.items() if counts.get(k)]

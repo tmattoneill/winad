@@ -4,12 +4,11 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from urllib.parse import urlsplit
 
 import yaml
 
-from winad.paths import data_dir, read_packaged_text
+from winad.core.rules_overlay import load_base, load_overlay, merge_rules
 
 _MATCH_KEYS = {"host_suffix", "host_contains", "path_contains", "path_regex"}
 
@@ -207,7 +206,10 @@ class Classifier:
 
     @classmethod
     def from_yaml(cls, text: str) -> Classifier:
-        raw = yaml.safe_load(text) or {}
+        return cls.from_dict(yaml.safe_load(text) or {})
+
+    @classmethod
+    def from_dict(cls, raw: dict) -> Classifier:
         buyers = {
             str(entry["buyer"]): tuple(str(h) for h in entry.get("hosts") or ())
             for entry in raw.get("buyers") or []
@@ -220,9 +222,19 @@ class Classifier:
         )
 
     @classmethod
+    def validated(cls, raw: dict) -> Classifier:
+        """`from_dict` with every problem raised as a ValueError naming the rule."""
+        try:
+            return cls.from_dict(raw)
+        except KeyError as e:
+            raise ValueError(f"a rule is missing {e}") from None
+        except re.error as e:
+            raise ValueError(f"bad path_regex: {e}") from None
+        except (TypeError, AttributeError) as e:
+            raise ValueError(f"malformed rules: {e}") from None
+
+    @classmethod
     def load_default(cls) -> Classifier:
-        """Use %LOCALAPPDATA%\\WinAd\\rules.yaml if present, else the rules shipped with WinAd."""
-        override: Path = data_dir() / "rules.yaml"
-        if override.is_file():
-            return cls.from_yaml(override.read_text(encoding="utf-8"))
-        return cls.from_yaml(read_packaged_text("config", "rules.yaml"))
+        """The rules shipped with WinAd (or a full %LOCALAPPDATA%\\WinAd\\rules.yaml override,
+        if present), with the local overlay rules.local.yaml applied on top."""
+        return cls.from_dict(merge_rules(load_base(), load_overlay()))
