@@ -4,11 +4,22 @@ import type { QueryError } from "../../api/core";
 import type { Creative, CreativeKind } from "../../api/creatives";
 import { fmtMoney } from "../../components/format";
 
-/** Raster types the blob endpoint serves inline (SVG and the rest come as downloads). */
-const RASTER = new Set(["image/png", "image/jpeg", "image/jpg", "image/gif", "image/webp", "image/avif", "image/bmp"]);
+/** Image types shown as an <img> from the blob store. SVG is among them: the blob endpoint
+ * serves it as an image only to <img> loads (sandboxed, no script, no fetches) and never
+ * renders it as a page. Never put SVG in an iframe or inline it as markup. */
+const INLINE_IMAGE = new Set([
+  "image/png",
+  "image/jpeg",
+  "image/jpg",
+  "image/gif",
+  "image/webp",
+  "image/avif",
+  "image/bmp",
+  "image/svg+xml",
+]);
 
-export function isRaster(c: Pick<Creative, "kind" | "mime_type">): boolean {
-  return c.kind === "image" && !!c.mime_type && RASTER.has(c.mime_type.toLowerCase());
+export function isInlineImage(c: Pick<Creative, "kind" | "mime_type">): boolean {
+  return c.kind === "image" && !!c.mime_type && INLINE_IMAGE.has(c.mime_type.toLowerCase());
 }
 
 export const KIND_LABEL: Record<CreativeKind, string> = { image: "Images", html: "HTML", vast: "VAST" };

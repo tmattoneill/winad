@@ -15,7 +15,7 @@ import {
   bidderLine,
   compileCreativeFilter,
   creativeAsNote,
-  isRaster,
+  isInlineImage,
   joinLabel,
   placeholder,
   priceText,
@@ -35,7 +35,7 @@ type Tab = "preview" | "markup" | "bids" | "requests";
 
 function Thumb({ c, large = false }: { c: Creative; large?: boolean }) {
   const [broken, setBroken] = useState(false);
-  if (isRaster(c) && !broken) {
+  if (isInlineImage(c) && !broken) {
     return (
       <img
         className="cre-img"

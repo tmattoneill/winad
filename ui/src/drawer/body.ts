@@ -1,5 +1,5 @@
 // How a captured body is shown: pretty JSON, XML/HTML/JS as plain text, images from the
-// blob store, everything else as a size line. Nothing captured is ever rendered as markup
+// blob store as <img> (SVG too, with its markup as text below; never inlined), everything else as a size line. Nothing captured is ever rendered as markup
 // or allowed to load remote resources (principle 1: observe, never modify).
 
 import type { Body } from "../api/core";
@@ -8,7 +8,7 @@ export type BodyView =
   | { kind: "empty"; note: string }
   | { kind: "json"; text: string }
   | { kind: "text"; text: string; language: "xml" | "html" | "js" | "css" | "form" | "text" }
-  | { kind: "image"; sha256: string; mime: string }
+  | { kind: "image"; sha256: string; mime: string; text?: string }
   | { kind: "binary"; note: string };
 
 const PRETTY_LIMIT = 2_000_000; // characters; larger JSON is shown as-is
@@ -37,8 +37,11 @@ export function prettyJson(text: string): string | null {
 
 export function bodyView(body: Body | null | undefined): BodyView {
   if (!body) return { kind: "empty", note: "No body was captured." };
-  if (body.is_image && body.blob_sha256 && body.mime_type && body.mime_type !== "image/svg+xml") {
-    return { kind: "image", sha256: body.blob_sha256, mime: body.mime_type };
+  if (body.is_image && body.blob_sha256 && body.mime_type) {
+    const view: BodyView = { kind: "image", sha256: body.blob_sha256, mime: body.mime_type };
+    // SVG is markup as well as an image: keep its source readable (as text, never rendered)
+    if (body.mime_type === "image/svg+xml" && body.encoding === "text" && body.text !== null) view.text = body.text;
+    return view;
   }
   if (body.encoding === "text" && body.text !== null) {
     const json = prettyJson(body.text);

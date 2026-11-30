@@ -1,7 +1,8 @@
-"""Image dimensions from the first bytes of PNG, GIF, JPEG and WebP files (no dependencies)."""
+"""Image dimensions from the first bytes of PNG, GIF, JPEG, WebP and SVG files (no dependencies)."""
 
 from __future__ import annotations
 
+import re
 import struct
 
 EXTENSIONS = {
@@ -40,7 +41,49 @@ def image_size(data: bytes) -> tuple[int, int] | None:
             return _jpeg_size(data)
     except (struct.error, IndexError):
         return None
-    return None
+    return _svg_size(data)
+
+
+# SVG is read with bounded regexes over the first few KB, never an XML parser: no entity
+# expansion, no external references, no cost beyond the window.
+_SVG_WINDOW = 4096
+_SVG_ROOT = re.compile(r"<(?:[A-Za-z_][\w.-]{0,32}:)?svg\b([^>]{0,2048})>")
+_SVG_LENGTH = r"""\s*=\s*["']\s*([0-9]{1,6}(?:\.[0-9]{1,6})?)\s*(?:px)?\s*["']"""
+_SVG_WIDTH = re.compile(r"(?:^|\s)width" + _SVG_LENGTH)
+_SVG_HEIGHT = re.compile(r"(?:^|\s)height" + _SVG_LENGTH)
+_SVG_NUM = r"(-?[0-9]{1,6}(?:\.[0-9]{1,6})?)"
+_SVG_VIEWBOX = re.compile(
+    r"""(?:^|\s)viewBox\s*=\s*["']\s*""" + r"[\s,]+".join([_SVG_NUM] * 4) + r"""\s*["']"""
+)
+
+
+def _svg_size(data: bytes) -> tuple[int, int] | None:
+    """Root `width`/`height` (px or unitless), else the `viewBox` size; one of them with a
+    viewBox scales the other. Percentages, ems and the like count as absent."""
+    head = data[:_SVG_WINDOW].lstrip(b"\xef\xbb\xbf \t\r\n")
+    if not head.startswith(b"<"):
+        return None
+    root = _SVG_ROOT.search(head.decode("utf-8", "ignore"))
+    if root is None:
+        return None
+    attrs = root.group(1)
+    w = _SVG_WIDTH.search(attrs)
+    h = _SVG_HEIGHT.search(attrs)
+    width = float(w.group(1)) if w else None
+    height = float(h.group(1)) if h else None
+    vb = _SVG_VIEWBOX.search(attrs)
+    vw, vh = (float(vb.group(3)), float(vb.group(4))) if vb else (0.0, 0.0)
+    if vw > 0 and vh > 0:
+        if width and not height:
+            height = width * vh / vw
+        elif height and not width:
+            width = height * vw / vh
+        elif not width and not height:
+            width, height = vw, vh
+    if not width or not height:
+        return None
+    size = round(width), round(height)
+    return size if size[0] > 0 and size[1] > 0 else None
 
 
 def _jpeg_size(data: bytes) -> tuple[int, int] | None:

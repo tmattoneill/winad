@@ -57,6 +57,28 @@ def test_image_size(data: bytes, size: tuple[int, int] | None) -> None:
     assert image_size(data) == size
 
 
+@pytest.mark.parametrize(
+    ("data", "size"),
+    [
+        (b'<svg xmlns="http://www.w3.org/2000/svg" width="300" height="250"></svg>', (300, 250)),
+        (b"<svg width='19px' height='15px'/>", (19, 15)),
+        (b'\xef\xbb\xbf<?xml version="1.0"?>\n<!-- AdChoices -->\n<svg viewBox="0 0 15 15">', (15, 15)),
+        (b'<svg width="100%" height="100%" viewBox="0,0,77.5,15">', (78, 15)),
+        (b'<svg width="30" viewBox="0 0 15 10">', (30, 20)),
+        (b'<svg height="20" viewBox="0 0 15 10">', (30, 20)),
+        (b'<svg:svg xmlns:svg="http://www.w3.org/2000/svg"\n  width="728" height="90">', (728, 90)),
+        (b'<svg stroke-width="2" line-height="3">', None),  # no root size at all
+        (b'<svg width="2em" height="1em">', None),  # relative units are unknown
+        (b'<svg viewBox="0 0 0 0">', None),
+        (b'<!DOCTYPE svg [<!ENTITY x SYSTEM "file:///c:/windows/win.ini">]><svg width="&x;">', None),
+        (b"<html><body>no svg</body></html>", None),
+        (b" " * 5000 + b'<svg width="1" height="1">', None),  # past the read window
+    ],
+)  # fmt: skip
+def test_image_size_svg(data: bytes, size: tuple[int, int] | None) -> None:
+    assert image_size(data) == size
+
+
 def test_extension() -> None:
     assert extension("image/png; charset=binary") == "png"
     assert extension(None, gif(1, 1)) == "gif"
@@ -127,6 +149,37 @@ def test_images_listed_once_with_sightings(store) -> None:
     assert creative["hosts"] == ["tpc.googlesyndication.com"]
     with_icons = cr.images(s, sid, include_icons=True)
     assert len(with_icons) == 2 and with_icons[1]["icon"]
+
+
+def test_svg_images_get_sizes_and_icon_flags(tmp_path: Path) -> None:
+    s = Store(tmp_path / "svg.db")
+    sid = s.begin_session("medal", None)
+    run = s.begin_run(sid)
+    banner = b'<svg xmlns="http://www.w3.org/2000/svg" width="300" height="250"></svg>'
+    mark = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 15 15"><path d="M0 0"/></svg>'
+    old = b'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 19 15"><path d="M1 1"/></svg>'
+    items = []
+    for rid, data in (("s1", banner), ("s2", mark), ("s3", old)):
+        r = request(rid, f"https://static.criteo.net/{rid}.svg", mime_type="image/svg+xml")
+        r.bodies = [
+            BodyRecord("response", "image/svg+xml", len(data), f"sha-{rid}", data, to_blob=True)
+        ]
+        items.append(r)
+    s.write_batch([Item("request", run, r) for r in items])
+    # a blob stored before SVG sizes were read: no width/height in its row
+    s.db.execute("UPDATE blobs SET width = NULL, height = NULL WHERE sha256 = 'sha-s3'")
+    s.db.commit()
+    dims = {
+        i["sha256"]: (i["width"], i["height"], i["icon"])
+        for i in cr.images(s, sid, include_icons=True)
+    }
+    assert dims == {
+        "sha-s1": (300, 250, False),
+        "sha-s2": (15, 15, True),
+        "sha-s3": (19, 15, True),
+    }
+    assert [i["sha256"] for i in cr.images(s, sid)] == ["sha-s1"]
+    s.close()
 
 
 def test_markup_from_bids(store) -> None:

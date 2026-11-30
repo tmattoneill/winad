@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Creative } from "../../api/creatives";
-import { bidderLine, compileCreativeFilter, creativeAsNote, isRaster, placeholder, priceText, sections } from "./creativesView";
+import { bidderLine, compileCreativeFilter, creativeAsNote, isInlineImage, placeholder, priceText, sections } from "./creativesView";
 
 function creative(over: Partial<Creative> = {}): Creative {
   return {
@@ -38,10 +38,14 @@ function creative(over: Partial<Creative> = {}): Creative {
 }
 
 describe("creatives display logic", () => {
-  it("shows only raster images from the blob store", () => {
-    expect(isRaster(creative())).toBe(true);
-    expect(isRaster(creative({ mime_type: "image/svg+xml" }))).toBe(false);
-    expect(isRaster(creative({ kind: "html", mime_type: "text/html" }))).toBe(false);
+  it("shows raster and SVG images from the blob store, never markup", () => {
+    expect(isInlineImage(creative())).toBe(true);
+    expect(isInlineImage(creative({ mime_type: "image/svg+xml" }))).toBe(true);
+    expect(isInlineImage(creative({ mime_type: "IMAGE/SVG+XML" }))).toBe(true);
+    expect(isInlineImage(creative({ mime_type: "image/x-icon" }))).toBe(false);
+    expect(isInlineImage(creative({ mime_type: null }))).toBe(false);
+    expect(isInlineImage(creative({ kind: "html", mime_type: "text/html" }))).toBe(false);
+    expect(isInlineImage(creative({ kind: "html", mime_type: "image/svg+xml" }))).toBe(false);
     expect(placeholder(creative({ kind: "html", mime_type: "text/html" }))).toEqual(["[HTML]", "300x250"]);
     expect(placeholder(creative({ mime_type: "image/svg+xml", size: null }))).toEqual(["[SVG]", "size unknown"]);
   });

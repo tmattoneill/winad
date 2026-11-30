@@ -33,13 +33,20 @@ describe("bodyView", () => {
     expect(bodyView(body({ mime_type: "application/xml", text: "<VAST/>" }))).toMatchObject({ kind: "text", language: "xml" });
   });
 
-  it("shows images from the blob store only, never SVG", () => {
+  it("shows images from the blob store, SVG with its source as text", () => {
     expect(bodyView(body({ is_image: true, mime_type: "image/png", blob_sha256: "ab", encoding: "base64" }))).toEqual({
       kind: "image",
       sha256: "ab",
       mime: "image/png",
     });
-    expect(bodyView(body({ is_image: true, mime_type: "image/svg+xml", blob_sha256: "ab", encoding: "text", text: "<svg/>" })).kind).toBe("text");
+    expect(bodyView(body({ is_image: true, mime_type: "image/svg+xml", blob_sha256: "ab", encoding: "text", text: "<svg/>" }))).toEqual({
+      kind: "image",
+      sha256: "ab",
+      mime: "image/svg+xml",
+      text: "<svg/>",
+    });
+    // no blob, no image: an SVG body that was not stored stays text
+    expect(bodyView(body({ is_image: true, mime_type: "image/svg+xml", blob_sha256: null, encoding: "text", text: "<svg/>" })).kind).toBe("text");
   });
 
   it("describes missing and binary bodies", () => {
@@ -64,6 +71,18 @@ describe("BodyBlock", () => {
       <BodyBlock label="Response body" body={body({ is_image: true, mime_type: "image/png", blob_sha256: "abc", encoding: "base64" })} />,
     );
     expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/blobs/abc");
+  });
+
+  it("renders SVG bodies only as an <img>, with the markup as text", () => {
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg" onload="window.fired=1"><script>window.fired=2</script></svg>';
+    const { container } = render(
+      <BodyBlock label="Response body" body={body({ is_image: true, mime_type: "image/svg+xml", blob_sha256: "abc", encoding: "text", text: svg })} />,
+    );
+    expect(container.querySelector("img")?.getAttribute("src")).toBe("/api/blobs/abc");
+    expect(container.querySelector("svg")).toBeNull();
+    expect(container.querySelector("script")).toBeNull();
+    expect(container.querySelector("iframe, object, embed")).toBeNull();
+    expect(container.querySelector("pre")?.textContent).toBe(svg);
   });
 });
 

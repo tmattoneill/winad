@@ -10,6 +10,8 @@ GET /api/requests/{row}
     request id, and the redirect chain it belongs to.
 GET /api/blobs/{sha256}
     A stored blob. Images are served with their type; anything else as an inert download.
+    SVG is an image only for `<img>` loads (Sec-Fetch-Dest: image), sandboxed; any other
+    destination (a navigation, a frame) gets the inert download.
 """
 
 from __future__ import annotations
@@ -235,6 +237,20 @@ def blob(request: Request) -> Response:
         # Stored content is evidence, never a page: no scripts, no sub-resources.
         "Content-Security-Policy": "default-src 'none'; img-src 'self' data:; sandbox",
     }
+    if mime == "image/svg+xml":
+        # SVG is served as an image only for <img> loads, where browsers run no script and
+        # fetch nothing. Anything else (a navigation, a frame, an object) gets an inert
+        # download, so stored SVG never renders as a document. The CSP sandbox is a second
+        # wall should a browser render it anyway.
+        headers["Vary"] = "Sec-Fetch-Dest"
+        dest = request.headers.get("sec-fetch-dest", "").lower()
+        if dest in ("image", ""):
+            headers["Content-Security-Policy"] = (
+                "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
+            )
+            headers["Content-Disposition"] = f'inline; filename="{sha}.svg"'
+            headers["Cross-Origin-Resource-Policy"] = "same-origin"
+            return Response(data, media_type=mime, headers=headers)
     if not mime.startswith("image/") or mime == "image/svg+xml":
         headers["Content-Disposition"] = f'attachment; filename="{sha[:12]}.bin"'
         headers["X-WinAd-Mime"] = mime

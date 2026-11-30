@@ -125,7 +125,9 @@ async function apiRequest<T>(
   return data as T;
 }
 
-/** URL of a stored blob. Only ever used as an <img> src for image blobs. */
+/** URL of a stored blob. Only ever used as an <img> src for image blobs (SVG included: the
+ * server serves SVG as an image only to <img> loads; a navigation or frame gets a download).
+ * Never use it as an iframe, object or embed src, or fetch it to inline the markup. */
 export function blobUrl(sha256: string): string {
   return `/api/blobs/${encodeURIComponent(sha256)}`;
 }

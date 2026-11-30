@@ -353,12 +353,40 @@ def test_blob(synthetic: tuple[TestClient, dict]) -> None:
     assert "sandbox" in r.headers["content-security-policy"]
 
 
-def test_svg_blob_is_an_inert_download(synthetic: tuple[TestClient, dict]) -> None:
+def test_svg_blob_is_a_sandboxed_image_for_img(synthetic: tuple[TestClient, dict]) -> None:
     c, ids = synthetic
-    r = c.get(f"/api/blobs/{ids['svg_sha']}", headers=H)
+    r = c.get(f"/api/blobs/{ids['svg_sha']}", headers={**H, "Sec-Fetch-Dest": "image"})
+    assert r.status_code == 200
+    assert r.content == b"<svg onload=alert(1)>"
+    assert r.headers["content-type"] == "image/svg+xml"
+    assert r.headers["content-disposition"] == f'inline; filename="{ids["svg_sha"]}.svg"'
+    assert r.headers["content-security-policy"] == (
+        "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox"
+    )
+    assert r.headers["cross-origin-resource-policy"] == "same-origin"
+    assert r.headers["x-content-type-options"] == "nosniff"
+    assert r.headers["cache-control"] == "private, max-age=86400, immutable"
+    assert r.headers["vary"] == "Sec-Fetch-Dest"
+    assert "x-winad-mime" not in r.headers
+
+
+@pytest.mark.parametrize("dest", ["document", "iframe", "embed", "object", "empty"])
+def test_svg_blob_is_an_inert_download_otherwise(
+    synthetic: tuple[TestClient, dict], dest: str
+) -> None:
+    c, ids = synthetic
+    r = c.get(f"/api/blobs/{ids['svg_sha']}", headers={**H, "Sec-Fetch-Dest": dest})
     assert r.headers["content-type"] == "application/octet-stream"
     assert r.headers["content-disposition"].startswith("attachment")
     assert r.headers["x-winad-mime"] == "image/svg+xml"
+    assert "sandbox" in r.headers["content-security-policy"]
+    assert r.headers["vary"] == "Sec-Fetch-Dest"
+
+
+def test_svg_blob_needs_the_token(synthetic: tuple[TestClient, dict]) -> None:
+    c, ids = synthetic
+    r = c.get(f"/api/blobs/{ids['svg_sha']}", headers={"Sec-Fetch-Dest": "image"})
+    assert r.status_code == 401
 
 
 def test_blob_errors(client: TestClient) -> None:

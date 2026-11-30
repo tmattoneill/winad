@@ -32,15 +32,17 @@ const detail: CreativeDetail = {
   markup: { id: HTML_ID, kind: "html", text: MARKUP, length: MARKUP.length, clipped: false }, bids: [], images: [],
 };
 let empty = false;
+let override: CreativesResponse | null = null;
 
 beforeEach(() => {
   empty = false;
+  override = null;
   useScope.setState({ ...initial, session: 3, screen: "creatives" }, true);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
       if (url.startsWith("/api/creatives/")) return new Response(JSON.stringify(detail), { status: 200 });
-      const body = empty ? { ...list, total: 0, items: [], groups: [], counts: { image: 0, html: 0, vast: 0, icons_hidden: 0 } } : list;
+      const body = empty ? { ...list, total: 0, items: [], groups: [], counts: { image: 0, html: 0, vast: 0, icons_hidden: 0 } } : (override ?? list);
       return new Response(JSON.stringify(body), { status: 200 });
     }),
   );
@@ -84,6 +86,18 @@ describe("Creatives screen", () => {
     await screen.findAllByText("[HTML]", { selector: ".cre-ph span" }); // card and preview
     expect(useScope.getState().feedback.text).toBe("1 creative");
     expect(useScope.getState().feedback.errors.map((e) => e.term)).toEqual(["nope:1"]);
+  });
+
+  it("shows SVG creatives as an <img> from the blob store, never as markup", async () => {
+    const svg = creative({ mime_type: "image/svg+xml", width: 15, height: 15, size: "15x15" });
+    override = { ...list, total: 1, items: [svg], counts: { image: 1, html: 0, vast: 0, icons_hidden: 0 } };
+    const { container } = mount();
+    await screen.findAllByAltText(/image\/svg\+xml creative/);
+    const srcs = Array.from(container.querySelectorAll("img")).map((i) => i.getAttribute("src"));
+    expect(srcs.length).toBeGreaterThan(0);
+    expect(srcs.every((s) => s === `/api/blobs/${SHA}`)).toBe(true);
+    expect(screen.queryByText("[SVG]")).toBeNull();
+    expect(container.querySelector("iframe, object, embed")).toBeNull();
   });
 
   it("has an empty state", async () => {

@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 
 from winad.analysis.bids import load_json
 from winad.core.classifier import Classifier
-from winad.core.images import extension
+from winad.core.images import extension, image_size
 from winad.storage.codec import decompress
 from winad.storage.db import Store
 
@@ -39,6 +39,8 @@ def images(store: Store, session_id: int, *, include_icons: bool = False) -> lis
     out = []
     for row in rows:
         item = dict(row)
+        if item["width"] is None and item["mime_type"] == "image/svg+xml":
+            _svg_dims(store, item)  # blobs stored before SVG sizes were read
         w, h = item["width"], item["height"]
         item["icon"] = bool(w and h and max(w, h) < ICON_MAX)
         item["hosts"] = (item["hosts"] or "").split(",")
@@ -46,6 +48,18 @@ def images(store: Store, session_id: int, *, include_icons: bool = False) -> lis
         if include_icons or not item["icon"]:
             out.append(item)
     return out
+
+
+def _svg_dims(store: Store, item: dict[str, Any]) -> None:
+    """Read an SVG's size from its stored data (read-only; the blob row is not updated)."""
+    row = store.db.execute(
+        "SELECT codec, data FROM blobs WHERE sha256 = ?", (item["sha256"],)
+    ).fetchone()
+    if row is None or row["data"] is None:
+        return
+    size = image_size(decompress(row["data"], row["codec"]))
+    if size:
+        item["width"], item["height"] = size
 
 
 def _bids_with_markup(body: Any) -> list[dict[str, Any]]:

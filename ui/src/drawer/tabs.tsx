@@ -113,7 +113,10 @@ export function BodyBlock({ body, label }: { body: Body | null; label: string })
         </>
       )}
       {view.kind === "image" && (
-        <img className="body-image" src={blobUrl(view.sha256)} alt={`${view.mime} body`} referrerPolicy="no-referrer" />
+        <>
+          <img className="body-image" src={blobUrl(view.sha256)} alt={`${view.mime} body`} referrerPolicy="no-referrer" />
+          {view.text !== undefined && <pre className="code">{view.text}</pre>}
+        </>
       )}
       {(view.kind === "binary" || view.kind === "empty") && <div className="mute">{view.note}</div>}
     </section>
