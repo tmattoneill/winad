@@ -57,6 +57,7 @@ export interface RuleMatch {
   host_contains?: string | string[];
   path_contains?: string | string[];
   path_regex?: string;
+  query_contains?: string | string[];
 }
 
 export interface RuleDef {

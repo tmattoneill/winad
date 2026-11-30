@@ -29,6 +29,19 @@ EID_SOURCES = {
     "permutive.com": "Permutive",
 }
 
+# ID provider vendor (as the rules name it) -> the eids source its ID shows up as in bid
+# requests, so a failing provider can be checked against what actually reached bidders.
+VENDOR_SOURCES = {
+    "LiveRamp": "liveramp.com",
+    "Amazon (LiveRamp RTIS)": "liveramp.com",
+    "ID5": "id5-sync.com",
+    "UID2": "uidapi.com",
+    "EUID": "euid.eu",
+    "SharedID": "pubcid.org",
+    "Lotame": "crwdcntrl.net",
+    "Yahoo ConnectID": "yahoo.com",
+}
+
 # Prebid userId object keys (and adapter-specific variants) -> eids source
 USER_ID_KEYS = {
     "id5id": "id5-sync.com",

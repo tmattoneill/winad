@@ -31,6 +31,7 @@ from typing import Any
 from urllib.parse import urlsplit
 
 from winad.analysis import checks
+from winad.analysis import ids as ids_mod
 from winad.analysis.checks import SessionData
 from winad.analysis.ids import provider
 from winad.core.classifier import Classifier
@@ -617,10 +618,24 @@ def console_errors_by_vendor(ctx: Context) -> dict[str, Counter[str]]:
     return out
 
 
+# Who to ask when a provider's calls belong to someone else's integration.
+_PROVIDER_OWNER = {
+    "Amazon (LiveRamp RTIS)": (
+        "These calls are Amazon's own LiveRamp integration (RTIS, PID 13310), made by apstag; "
+        "LiveRamp only answers them on domains Amazon has approved.",
+        "Ask Amazon APS to have this site approved on its LiveRamp RTIS PID, so APS bid "
+        "requests get RampID too. The site's own ATS setup is not affected.",
+    ),
+}
+
+
 def _provider_failing(ctx: Context, console: dict[str, Counter[str]]) -> list[Finding]:
-    """An ID provider whose own calls fail (CORS blocks on the envelope call, for example):
-    the ID it provides is unlikely to reach any bidder."""
+    """An ID provider whose own calls fail (CORS blocks on the envelope call, for example).
+    Whether its ID still reaches bidders is checked against the bid requests: another
+    integration or a stored envelope can supply it, which makes the failure far less severe."""
     out = []
+    id_share = checks.ids(ctx.data)["overall"]
+    bid_requests = len(ctx.data.p("bid_request"))
     for v, row in ctx.rows.items():
         if row.get("category") != "identity" or row["failed"] < 3:
             continue
@@ -643,19 +658,49 @@ def _provider_failing(ctx: Context, console: dict[str, Counter[str]]) -> list[Fi
         if cors:
             detail += f" {_plural(cors, 'request')} blocked by CORS"
             detail += f"; {_plural(errors, 'console error')} from {v}." if errors else "."
-        detail += f" IDs from {v} are unlikely to reach bidders in this session."
+        source = ids_mod.VENDOR_SOURCES.get(v)
+        share = id_share.get(source) if source else None
+        id_name = ids_mod.provider(source) if source else f"IDs from {v}"
+        reaching = bool(bid_requests and share and share >= 50)
+        if not source or not bid_requests:
+            detail += f" {id_name} may not reach bidders in this session."
+        elif reaching:
+            detail += (
+                f" {id_name} still reaches bidders: it is in {share:.0f}% of "
+                f"{bid_requests:,} bid requests, so another integration or a stored ID supplies it."
+            )
+        else:
+            detail += (
+                f" {id_name} is in only {share or 0:.0f}% of {bid_requests:,} bid requests: "
+                "it is unlikely to reach most bidders."
+            )
+        owner = _PROVIDER_OWNER.get(v)
+        if owner:
+            detail += " " + owner[0]
+        # The ID still reaching bidders makes the failure informational, however many failed.
+        severity = "info" if reaching else ("critical" if pct >= 50 else "warn")
+        if owner:
+            action = owner[1]
+        elif reaching:
+            action = (
+                f"Low impact while {id_name} reaches bidders: check who makes these calls "
+                "(the initiator in the evidence) before raising it."
+            )
+        elif cors:
+            action = f"Ask {v} whether the app origin is allowed on its envelope API (CORS)."
+        else:
+            action = f"Check {v}'s failing requests in the evidence and raise them with {v}."
         out.append(
             Finding(
-                "ids.provider_failing", "critical" if pct >= 50 else "warn", v,
+                "ids.provider_failing", severity, v,
                 f"{v} ID calls blocked by CORS" if cors else f"{v} ID calls failing",
                 detail,
                 ctx.evidence(f"{ctx.vendor_terms([v])} is:failed", row["failed"],
                              f"{row['failed']:,} of {row['requests']:,} failed",
                              "network + console" if errors else "network",
                              console={"errors": errors, "cors": cors_console}),
-                {"wasted_requests": row["failed"]}, "network",
-                f"Ask {v} whether the app origin is allowed on its envelope API (CORS)."
-                if cors else f"Check {v}'s failing requests in the evidence and raise them with {v}.",
+                {"wasted_requests": row["failed"], "id_share": share}, "network",
+                action,
                 flags=[f"{flag['topic']}: {flag['message']}"] if flag else [],
                 items=[{"kinds": row.get("failed_kinds") or {}, "host": host}],
             )

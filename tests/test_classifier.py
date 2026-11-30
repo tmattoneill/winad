@@ -173,3 +173,18 @@ def test_s2s_codes_fold_into_their_vendor() -> None:
     assert c.vendor_for_code("league-m") == "LeagueM"
     assert c.vendor_for_code("_s2s") is None
     assert c.vendor_for_code("nothing_s2s") is None
+
+
+def test_query_contains() -> None:
+    clf = Classifier.load_default()
+    rtis = "https://api.rlcdn.com/api/identity/envelope?pid=13310&gdpr=1"
+    assert clf.classify(rtis) == Match("Amazon (LiveRamp RTIS)", "identity")
+    own = "https://api.rlcdn.com/api/identity/v2/envelope?pid=14471&it=4"
+    assert clf.classify(own) == Match("LiveRamp", "identity")
+    # the query, not the path
+    assert (
+        Rule.from_dict(
+            {"vendor": "x", "category": "ssp", "match": {"query_contains": "a=1"}}
+        ).matches("h.example", "/a=1", "b=2")
+        is False
+    )

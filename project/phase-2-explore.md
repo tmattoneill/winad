@@ -94,6 +94,10 @@ Run against a copy of the soak database after the fact (no hooks then):
   creatives); 67 sync requests, all OK.
 - **LiveRamp:** 309 of 329 requests failed; the console shows 304 CORS blocks on
   `api.rlcdn.com/api/identity/envelope`, so the RampID envelope may never be fetched.
+  **Corrected 30 Nov 2026:** those calls are Amazon's LiveRamp RTIS integration (PID 13310,
+  from apstag), which LiveRamp rejects with 401 "origin not allowed" because medal.tv is not
+  on Amazon's approved domains. Medal's own ATS (PID 14471, `/v2/`) returns 200 every time,
+  and RampID is in 90-96% of bid requests (sessions 2-7); APS requests are the ones without it.
 - **Video:** about 5,100 bid requests offered video (mostly outstream, placement 5); 11
   video bids came back; no GAM video (VAST) request was made. 17 VAST responses (DBM,
   StackAdapt, RhythmOne): all 56 impression pixels fired, but only 11 of 21 ads with

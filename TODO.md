@@ -19,6 +19,9 @@ Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](pr
 
 ## Next
 
+- [x] LiveRamp 401s explained (LiveRamp, 30 Nov): PID 13310 is Amazon's RTIS, not Medal's ATS; WinAd now labels it "Amazon (LiveRamp RTIS)" and checks RampID coverage before calling an ID provider failure serious
+- [ ] Ask Amazon APS to approve medal.tv on its LiveRamp RTIS PID (APS bid requests carry no RampID)
+- [ ] Medal bid requests lose ~1.4 s client side (median 1,641 ms vs 205 ms for the same SSPs in Chrome; server wait equal at ~170 ms): rerun on the native box to tell x64 emulation from Medal's ad view (likely cause of the 60-87% timeouts)
 - [x] **Chrome capture** (`winad capture chrome`, Chrome - WebAds shortcut, Live screen app picker); sessions record the app and the sites visited. Smoke-tested: 45 s on medal.tv logged out, consent not given: page traffic only, no Prebid/GAM
 - [ ] Capture medal.tv in Chrome signed in with consent given, and compare with a Medal app session (bidders, IDs, the LiveRamp pid 13310 call)
 - [ ] Try Discord and Twitch as profiles (Discord is Electron like Medal; Twitch on the web via Chrome)

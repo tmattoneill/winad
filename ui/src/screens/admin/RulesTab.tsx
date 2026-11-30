@@ -25,6 +25,7 @@ const MATCH_FIELDS: { key: keyof RuleMatch; label: string; hint: string }[] = [
   { key: "host_contains", label: "Host contains", hint: "substring of the host" },
   { key: "path_contains", label: "Path contains", hint: "substring of the URL path" },
   { key: "path_regex", label: "Path regex", hint: "regular expression searched in the path" },
+  { key: "query_contains", label: "Query contains", hint: "substring of the query string, e.g. pid=13310" },
 ];
 
 export function matchText(m: RuleMatch): string {
