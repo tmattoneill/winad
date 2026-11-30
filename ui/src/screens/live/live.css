@@ -124,6 +124,13 @@
 .bidder-name {
   color: var(--fg-1);
 }
+/* A bidder code no rule maps: links to Admin > Bidder codes. */
+.unmapped-mark {
+  margin-left: 6px;
+  color: var(--state-warn);
+  font-size: 11px;
+  text-decoration: underline dotted;
+}
 .table tbody tr.followed td:first-child {
   box-shadow: inset 3px 0 0 var(--accent);
 }

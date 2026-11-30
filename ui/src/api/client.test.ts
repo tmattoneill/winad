@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, apiGet, apiUrl, blobUrl, bootstrapToken, getToken, setToken } from "./client";
+import { ApiError, apiDelete, apiGet, apiPut, apiUrl, blobUrl, bootstrapToken, getToken, setToken } from "./client";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -60,6 +60,27 @@ describe("apiGet", () => {
     vi.stubGlobal("fetch", vi.fn(async () => Promise.reject(new TypeError("Failed to fetch"))));
     const net = (await apiGet("x").catch((e: unknown) => e)) as ApiError;
     expect([net.status, net.code]).toEqual([0, "network"]);
+  });
+});
+
+describe("apiPut / apiDelete", () => {
+  it("sends a JSON body with PUT", async () => {
+    const fetch = stubFetch(200, { ok: true });
+    await expect(apiPut("admin/bidders", { code: "rise", vendor: "Rise" })).resolves.toEqual({ ok: true });
+    const [url, init] = fetch.mock.calls[0] as unknown as [string, RequestInit];
+    expect(url).toBe("/api/admin/bidders");
+    expect(init.method).toBe("PUT");
+    expect(init.body).toBe(JSON.stringify({ code: "rise", vendor: "Rise" }));
+    expect((init.headers as Record<string, string>)["Content-Type"]).toBe("application/json");
+  });
+
+  it("sends DELETE without a body and surfaces errors", async () => {
+    const fetch = stubFetch(403, { error: "forbidden", message: "only from this machine" });
+    const err = (await apiDelete("admin/secrets/X").catch((e: unknown) => e)) as ApiError;
+    const init = (fetch.mock.calls[0] as unknown as [string, RequestInit])[1];
+    expect(init.method).toBe("DELETE");
+    expect(init.body).toBeUndefined();
+    expect([err.status, err.code, err.message]).toEqual([403, "forbidden", "only from this machine"]);
   });
 });
 

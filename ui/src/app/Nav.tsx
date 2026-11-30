@@ -21,8 +21,11 @@ function badgeFor(key: string, c: ShellCounts): { text: string; title: string; t
 }
 
 export default function Nav() {
-  const screen = useScope((s) => s.screen);
+  const admin = useScope((s) => s.admin);
+  const current = useScope((s) => s.screen);
+  const screen = admin ? null : current;
   const setScreen = useScope((s) => s.setScreen);
+  const setAdmin = useScope((s) => s.setAdmin);
   const counts = useShellCounts();
   return (
     <nav className="shell-nav" aria-label="Screens">
@@ -69,7 +72,32 @@ export default function Nav() {
         <div title="UI Phase II">g s Sessions</div>
         <div title="UI Phase II">g c Compare</div>
         <div title="UI Phase II">g h Capture health</div>
-        <div title="UI Phase II">g r Rules</div>
+        <div>
+          <a
+            href="#/admin/keys"
+            className={admin ? "ok" : undefined}
+            title="API keys, bidder codes, vendor rules, enrichment"
+            onClick={(e) => {
+              e.preventDefault();
+              setAdmin(admin && admin !== "rules" ? admin : "keys");
+            }}
+          >
+            Admin
+          </a>
+        </div>
+        <div>
+          <a
+            href="#/admin/rules"
+            className={admin === "rules" ? "ok" : undefined}
+            title="Vendor rules and ignored hosts (Admin)"
+            onClick={(e) => {
+              e.preventDefault();
+              setAdmin("rules");
+            }}
+          >
+            Rules
+          </a>
+        </div>
       </div>
     </nav>
   );

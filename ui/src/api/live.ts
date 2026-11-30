@@ -43,6 +43,8 @@ export interface BidderRow {
   state: BidderState;
   last_row: number | null;
   last_t: number | null;
+  /** Named by a raw bidder code no rule maps to a vendor (map it in Admin). */
+  unmapped?: boolean;
 }
 
 export interface Meters {
