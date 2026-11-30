@@ -63,6 +63,7 @@ from urllib.parse import urlsplit
 
 from winad.analysis import gam
 from winad.core.classifier import Classifier
+from winad.core.outcome import row_failed
 
 # -- timing-based grouping (sessions without hooks; also tools/dashboard_export.py) ---------
 
@@ -263,9 +264,7 @@ def _end(r: Mapping[str, Any]) -> float:
 
 
 def _failed(r: Mapping[str, Any]) -> bool:
-    if r.get("canceled"):
-        return False
-    return r["outcome"] == "failed" or (r["status"] or 0) >= 400
+    return row_failed(r)
 
 
 def _host(url: str | None) -> str | None:

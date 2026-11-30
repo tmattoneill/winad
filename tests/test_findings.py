@@ -428,9 +428,8 @@ def test_failing_id_provider_whose_id_still_reaches_bidders(tmp_path: Path) -> N
     assert f.subject == "Amazon (LiveRamp RTIS)"
     assert f.severity == "info"
     assert "RampID still reaches bidders: it is in 90% of 10 bid requests" in f.detail
-    assert "Amazon's own LiveRamp integration" in f.detail
     assert "unlikely" not in f.detail
-    assert f.next_action.startswith("Ask Amazon APS")
+    assert f.next_action.startswith("Low impact while RampID reaches bidders")
     assert f.impact["id_share"] == 90
 
 

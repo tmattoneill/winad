@@ -359,7 +359,7 @@ sessions, `@` for vendors).
 ```
 bidder:ttd                    vendor or bidder code (ttd, "The Trade Desk")
 cat:ssp,prebid_server         category
-is:bid is:nobid is:timeout is:won is:failed is:late is:video is:adctx
+is:bid is:nobid is:timeout is:won is:failed is:declined is:late is:video is:adctx
 cpm>0.50  ms>800  size:300x250  status:4xx  method:POST
 unit:*sidebar*  host:*.rlcdn.com  path:/openrtb2/auction
 buyer:"Google DV360"  adomain:ticketmaster.com  deal:*

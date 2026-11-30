@@ -33,6 +33,7 @@ from winad.api.store import (
     page_params,
     resolve_session,
 )
+from winad.core import outcome
 from winad.core.query import PATH_SQL, compile_query
 from winad.storage.codec import decompress
 
@@ -55,9 +56,7 @@ LIST_COLUMNS = f"""q.id, q.run_id, q.request_id, q.hop, q.kind, q.wall_time, q.m
 
 
 def _failed(row: sqlite3.Row | dict[str, Any]) -> bool:
-    if row["canceled"]:
-        return False
-    return row["outcome"] == "failed" or (row["status"] or 0) >= 400
+    return outcome.row_failed(row)
 
 
 def _list_row(row: sqlite3.Row) -> dict[str, Any]:

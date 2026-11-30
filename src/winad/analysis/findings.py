@@ -606,27 +606,24 @@ def console_errors_by_vendor(ctx: Context) -> dict[str, Counter[str]]:
     by_request = {
         r["request_id"]: r["vendor"] for r in ctx.data.requests if r["vendor"] and r["request_id"]
     }
+    # Chromium logs "Failed to load resource: ... status of N" for every 4xx/5xx response.
+    # Such a line is the request itself seen again, so it follows the request's result: when
+    # the request did not fail (a 451 legal decline, say), the line is not an error either.
+    failed_ids = {r["request_id"] for r in ctx.data.requests if checks.failure_kind(r)}
+    seen_ids = {r["request_id"] for r in ctx.data.requests}
     out: dict[str, Counter[str]] = defaultdict(Counter)
     for c in ctx.db.execute(
-        """SELECT c.text, c.url, c.network_request_id FROM console c JOIN runs u ON u.id = c.run_id
-           WHERE u.session_id = ? AND c.level = 'error'""",
+        """SELECT c.text, c.url, c.network_request_id, c.source FROM console c
+           JOIN runs u ON u.id = c.run_id WHERE u.session_id = ? AND c.level = 'error'""",
         (ctx.session_id,),
     ):
+        rid = c["network_request_id"]
+        if c["source"] == "network" and rid in seen_ids and rid not in failed_ids:
+            continue
         v = _console_vendor(ctx, c, by_request)
         if v:
             out[v][_normalise(c["text"])] += 1
     return out
-
-
-# Who to ask when a provider's calls belong to someone else's integration.
-_PROVIDER_OWNER = {
-    "Amazon (LiveRamp RTIS)": (
-        "These calls are Amazon's own LiveRamp integration (RTIS, PID 13310), made by apstag; "
-        "LiveRamp only answers them on domains Amazon has approved.",
-        "Ask Amazon APS to have this site approved on its LiveRamp RTIS PID, so APS bid "
-        "requests get RampID too. The site's own ATS setup is not affected.",
-    ),
-}
 
 
 def _provider_failing(ctx: Context, console: dict[str, Counter[str]]) -> list[Finding]:
@@ -674,14 +671,9 @@ def _provider_failing(ctx: Context, console: dict[str, Counter[str]]) -> list[Fi
                 f" {id_name} is in only {share or 0:.0f}% of {bid_requests:,} bid requests: "
                 "it is unlikely to reach most bidders."
             )
-        owner = _PROVIDER_OWNER.get(v)
-        if owner:
-            detail += " " + owner[0]
         # The ID still reaching bidders makes the failure informational, however many failed.
         severity = "info" if reaching else ("critical" if pct >= 50 else "warn")
-        if owner:
-            action = owner[1]
-        elif reaching:
+        if reaching:
             action = (
                 f"Low impact while {id_name} reaches bidders: check who makes these calls "
                 "(the initiator in the evidence) before raising it."

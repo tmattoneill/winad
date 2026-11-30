@@ -51,6 +51,7 @@ from urllib.parse import urlsplit
 
 from winad.capture.records import AdEventRecord, ConsoleRecord, RequestRecord
 from winad.cdp.sessions import TargetListener, TargetState
+from winad.core import outcome as _outcome
 from winad.core.classifier import Classifier
 
 log = logging.getLogger(__name__)
@@ -253,10 +254,8 @@ def ad_relevant(category: str | None, ad_context: bool | int | None) -> bool:
 
 
 def is_failed(outcome: str | None, status: int | None, canceled: bool | int | None) -> bool:
-    """A real failure: HTTP error or network error, not a request the page cancelled."""
-    if canceled:
-        return False
-    return outcome == "failed" or (status or 0) >= 400
+    """A real failure (see winad.core.outcome): not cancelled, not a legal decline."""
+    return _outcome.is_failed(outcome, status, canceled)
 
 
 def _host(url: str) -> str | None:

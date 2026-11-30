@@ -32,7 +32,7 @@ which files while several agents work in parallel.
   re-exports it, so `analysis/` does not depend on `api/`) compiling to a SQL
   WHERE clause plus parameters (never string-interpolated values). Phase I fields: free text,
   `vendor:`/`bidder:`, `cat:`, `host:`, `path:`, `method:`, `status:` (incl. `4xx`), `type:`,
-  `ms>`/`ms<`, `is:failed`, `is:adctx`, `is:bid` (bid requests), `-` negation, commas for OR.
+  `ms>`/`ms<`, `is:failed`, `is:declined` (HTTP 451), `is:adctx`, `is:bid` (bid requests), `-` negation, commas for OR.
   Unknown fields are reported back, not silently ignored.
 - **Findings** (U1) are computed from `analysis/checks.py` at request time for Phase I (no new
   table yet); mutes live in the browser's localStorage. The over-100% rate bug in `checks.py`
