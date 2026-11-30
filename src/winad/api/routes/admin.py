@@ -282,7 +282,13 @@ def rules(request: Request) -> JSONResponse:
             "packaged": packaged,
             "vendors": _vendors(classifier),
             "categories": categories,
-            "match_keys": ["host_suffix", "host_contains", "path_contains", "path_regex"],
+            "match_keys": [
+                "host_suffix",
+                "host_contains",
+                "path_contains",
+                "path_regex",
+                "query_contains",
+            ],
         }
     )
 

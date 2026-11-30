@@ -396,3 +396,45 @@ def test_redacted_fixture(tmp_path: Path) -> None:
     b = findings.brief(db, sid, Classifier.load_default())
     assert b["verdict"]["trust"]["reasons"][0] == "no Prebid hook events"
     assert b["kpis"]["auctions"]["value"] is None and b["kpis"]["bid_rate"]["source"] == "network"
+
+
+def _id_session(tmp_path: Path, *, rampid_share: float) -> findings.Result:
+    """Amazon's RTIS calls all fail (401, CORS); 10 bid requests, a share carrying RampID."""
+    store = Store(tmp_path / "ids.db")
+    sid = store.begin_session("medal", "ids")
+    run = store.begin_run(sid)
+    with_ramp = {"user": {"ext": {"eids": [{"source": "liveramp.com"}]}}}
+    banner = {"imp": [{"id": "1", "banner": {"format": [{"w": 300, "h": 250}]}}]}
+    n_ramp = round(10 * rampid_share)
+    records = [
+        *[req(f"o{i}", "https://rtb.openx.net/openrtbb/prebidjs",
+              request={**banner, **(with_ramp if i < n_ramp else {})}, response="")
+          for i in range(10)],
+        *[req(f"r{i}", "https://api.rlcdn.com/api/identity/envelope?pid=13310&gdpr=1",
+              method="GET", status=401, outcome="failed", error_text="net::ERR_FAILED",
+              cors_error={"corsError": "MissingAllowOriginHeader"}) for i in range(5)],
+    ]  # fmt: skip
+    store.write_batch([Item("request", run, r) for r in records])
+    store.end_session(sid, "test")
+    analyse_session(store, sid)
+    store.close()
+    db = sqlite3.connect(tmp_path / "ids.db")
+    db.row_factory = sqlite3.Row
+    return findings.session_findings(db, sid, Classifier.load_default())
+
+
+def test_failing_id_provider_whose_id_still_reaches_bidders(tmp_path: Path) -> None:
+    [f] = by_rule(_id_session(tmp_path, rampid_share=0.9))["ids.provider_failing"]
+    assert f.subject == "Amazon (LiveRamp RTIS)"
+    assert f.severity == "info"
+    assert "RampID still reaches bidders: it is in 90% of 10 bid requests" in f.detail
+    assert "Amazon's own LiveRamp integration" in f.detail
+    assert "unlikely" not in f.detail
+    assert f.next_action.startswith("Ask Amazon APS")
+    assert f.impact["id_share"] == 90
+
+
+def test_failing_id_provider_whose_id_is_missing(tmp_path: Path) -> None:
+    [f] = by_rule(_id_session(tmp_path, rampid_share=0.0))["ids.provider_failing"]
+    assert f.severity == "critical"
+    assert "RampID is in only 0% of 10 bid requests" in f.detail

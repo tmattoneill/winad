@@ -6,6 +6,7 @@
 #   host_contains: substring of the host
 #   path_contains: substring of the URL path (no query string)
 #   path_regex:    regular expression searched in the URL path
+#   query_contains: substring of the query string (e.g. "pid=13310")
 #
 # Optional ads_txt: the seller domains this vendor uses in ads.txt files, which often differ
 # from its traffic hosts (indexexchange.com vs casalemedia.com). Used only by `winad enrich`
@@ -205,6 +206,13 @@ rules:
 
   # --- Identity -------------------------------------------------------------------
   - { vendor: ID5, category: identity, match: { host_suffix: [id5-sync.com] } }
+  # Amazon's own LiveRamp integration (RTIS: identity from cookies, no hashed email), called by
+  # apstag with Amazon's PID 13310. It only answers on the domains Amazon has approved, so on
+  # other sites it fails with 401 "origin not allowed": that is Amazon's setup, not the
+  # publisher's ATS (LiveRamp, 30 Nov 2026).
+  - vendor: Amazon (LiveRamp RTIS)
+    category: identity
+    match: { host_suffix: [api.rlcdn.com], query_contains: ["pid=13310"] }
   - { vendor: LiveRamp, category: identity, match: { host_suffix: [rlcdn.com] } }
   - { vendor: LiveRamp (Launchpad / Privacy Manager), category: identity, match: { host_suffix: [privacymanager.io] } }
   - { vendor: UID2, category: identity, match: { host_suffix: [uidapi.com] } }

@@ -10,7 +10,7 @@ import yaml
 
 from winad.core.rules_overlay import load_base, load_overlay, merge_rules
 
-_MATCH_KEYS = {"host_suffix", "host_contains", "path_contains", "path_regex"}
+_MATCH_KEYS = {"host_suffix", "host_contains", "path_contains", "path_regex", "query_contains"}
 
 
 @dataclass(frozen=True)
@@ -27,11 +27,12 @@ class Rule:
     host_contains: tuple[str, ...] = ()
     path_contains: tuple[str, ...] = ()
     path_regex: re.Pattern[str] | None = None
+    query_contains: tuple[str, ...] = ()
     # Seller domains this vendor uses in ads.txt / sellers.json, which often differ from its
     # traffic hosts (indexexchange.com vs casalemedia.com). Not used for classification.
     ads_txt: tuple[str, ...] = ()
 
-    def matches(self, host: str, path: str) -> bool:
+    def matches(self, host: str, path: str, query: str = "") -> bool:
         """All specified fields must match; any value within a field may match."""
         if self.host_suffix and not any(
             host == s or host.endswith("." + s) for s in self.host_suffix
@@ -40,6 +41,8 @@ class Rule:
         if self.host_contains and not any(s in host for s in self.host_contains):
             return False
         if self.path_contains and not any(s in path for s in self.path_contains):
+            return False
+        if self.query_contains and not any(s in query for s in self.query_contains):
             return False
         return not (self.path_regex and not self.path_regex.search(path))
 
@@ -69,6 +72,7 @@ class Rule:
             host_contains=as_tuple("host_contains", lower=True),
             path_contains=as_tuple("path_contains", lower=False),
             path_regex=re.compile(regex, re.IGNORECASE) if regex else None,
+            query_contains=as_tuple("query_contains", lower=False),
             ads_txt=tuple(
                 str(d).lower() for d in ([ads_txt] if isinstance(ads_txt, str) else ads_txt)
             ),
@@ -200,7 +204,7 @@ class Classifier:
             return None
         path = parts.path or "/"
         for rule in self.rules:
-            if rule.matches(host, path):
+            if rule.matches(host, path, parts.query):
                 return Match(rule.vendor, rule.category)
         return None
 
