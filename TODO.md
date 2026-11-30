@@ -31,7 +31,7 @@ Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](pr
 
 ## UI Phase I follow-ups ([plan](project/ui-phase-1.md))
 
-- [ ] Bug: IX client bids misread (`htlb.casalemedia.com/openrtb/pbjs`): price is integer cents and `seatbid.seat` is IX's buyer seat ("1", "4996833", "233041"), but `analysis/bids.py` and `analysis/creatives.py` `_bids_with_markup` read them as dollars and bidder code; the error reaches findings (highest bid), checks, auctions and `winad creatives`
+- [x] Bug: IX client bids misread (`htlb.casalemedia.com/openrtb/pbjs`): price is integer cents and `seatbid.seat` is IX's buyer seat ("1", "4996833", "233041"), but `analysis/bids.py` and `analysis/creatives.py` `_bids_with_markup` read them as dollars and bidder code; the error reaches findings (highest bid), checks, auctions and `winad creatives` (done 30 Nov: one normaliser, `bids.normalise_bids`, for both; IX price / 100, seat to `buyer_seat`; also PBS cached-VAST URLs, string prices and imp-size fallback; re-run `winad analyse` on old sessions)
 - [ ] SVG creatives (Criteo, Flashtalking icons) show as placeholders: `/api/blobs` serves SVG as a download; add a sanitised raster or an `<img>`-only SVG route
 - [ ] Auctions nav badge uses the hook auction count, so sessions without hooks (e.g. the soak) show none though the screen lists inferred auctions
 - [ ] Join client bidders to their request by the auction id (`tid`) many bidders put in the request, instead of vendor + time

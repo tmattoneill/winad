@@ -6,7 +6,7 @@ from pathlib import Path
 
 import pytest
 
-from winad.analysis.bids import parse_bid_request, parse_bid_response
+from winad.analysis.bids import normalise_bids, parse_bid_request, parse_bid_response
 from winad.analysis.gam import is_gam_request, parse_gam_request, parse_ldjh
 from winad.analysis.ids import find_id_sources, provider
 from winad.analysis.run import analyse_session
@@ -117,6 +117,80 @@ def test_custom_response_formats(body: dict, bids: int) -> None:
     assert r is not None and len(r["bids"]) == bids and r["no_bid"] is (bids == 0)
     if bids and "vastXml" in json.dumps(body):
         assert r["bids"][0]["media"] == "video" and r["bids"][0]["vast"]
+
+
+# Invented Index Exchange client response (htlb.casalemedia.com/openrtb/pbjs): price is an
+# integer in cents, seat is IX's numeric buyer seat, and the VAST bid has no w/h.
+IX_URL = "https://htlb.casalemedia.com/openrtb/pbjs?s=1000001"
+IX_REQUEST = {
+    "id": "q1",
+    "imp": [
+        {"id": "imp-banner", "banner": {"format": [{"w": 300, "h": 250}]}},
+        {"id": "imp-video", "video": {"w": 640, "h": 480, "mimes": ["video/mp4"]}},
+    ],
+}
+IX_RESPONSE = {
+    "id": "q1", "cur": "USD",
+    "seatbid": [
+        {"seat": "1234567", "bid": [{
+            "id": "b1", "impid": "imp-video", "price": 9, "mtype": 2, "crid": "900001",
+            "adomain": ["brand.example"], "adm": '<VAST version="4.0"><Ad id="x"/></VAST>'}]},
+        {"seat": "42", "bid": [{
+            "id": "b2", "impid": "imp-banner", "price": 23, "w": 300, "h": 250, "mtype": 1,
+            "crid": "900002", "adm": "<div>ad</div>"}]},
+    ],
+}  # fmt: skip
+
+
+def test_ix_client_bids_are_cents_with_buyer_seats() -> None:
+    r = parse_bid_response(json.dumps(IX_RESPONSE), 200, url=IX_URL, request=json.dumps(IX_REQUEST))
+    assert r is not None
+    video, banner = r["bids"]
+    assert (video["price"], video["seat"], video["buyer_seat"]) == (0.09, None, "1234567")
+    assert (video["size"], video["media"], video["vast"], video["currency"]) == (
+        "640x480",
+        "video",
+        True,
+        "USD",
+    )
+    assert (banner["price"], banner["buyer_seat"], banner["size"]) == (0.23, "42", "300x250")
+    assert "markup" not in video  # markup stays out of the stored parse
+
+
+def test_same_body_elsewhere_is_not_rescaled() -> None:
+    """Only IX's client endpoint is in cents; Prebid Server's ix_s2s seat is in dollars."""
+    pbs = {
+        "seatbid": [{"seat": "ix_s2s", "bid": [{"impid": "1", "price": 0.04, "adm": "<VAST/>"}]}]
+    }
+    r = parse_bid_response(json.dumps(pbs), 200, url="https://pbs.example/openrtb2/auction")
+    assert r is not None
+    [bid] = r["bids"]
+    assert (bid["price"], bid["seat"], bid["buyer_seat"], bid["size"]) == (
+        0.04,
+        "ix_s2s",
+        None,
+        None,
+    )
+
+
+def test_pbs_cached_vast_url_and_string_price() -> None:
+    body = {"cur": "USD", "seatbid": [{"seat": "rubicon", "bid": [{
+        "impid": "v", "price": "0.14", "crid": "c", "ext": {"prebid": {"type": "video", "cache": {
+            "vastXml": {"url": "https://pbs.example/cache?uuid=abc", "cacheId": "abc"}}}}}]}]}  # fmt: skip
+    request = {"imp": [{"id": "v", "video": {"w": 640, "h": 360}}]}
+    [bid] = normalise_bids(body, url="https://pbs.example/openrtb2/auction", request=request)
+    assert (bid["price"], bid["seat"], bid["media"], bid["vast"]) == (
+        0.14,
+        "rubicon",
+        "video",
+        True,
+    )
+    assert (bid["markup"], bid["markup_source"], bid["size"]) == (
+        "https://pbs.example/cache?uuid=abc",
+        "vast_url",
+        "640x360",
+    )
+    assert bid["has_adm"] is False
 
 
 # -- VAST --------------------------------------------------------------------------------

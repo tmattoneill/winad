@@ -145,7 +145,9 @@ def _parse_one(
         if request is not None:
             out.append((row_id, "bid_request", bids.VERSION, request))
             if r["status"] is not None:
-                parsed = bids.parse_bid_response(response, r["status"], classifier)
+                parsed = bids.parse_bid_response(
+                    response, r["status"], classifier, url=url, request=r["request"]
+                )
                 if parsed is not None:
                     out.append((row_id, "bid_response", bids.VERSION, parsed))
     if vast.looks_like_vast(response):

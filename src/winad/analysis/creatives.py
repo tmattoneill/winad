@@ -10,15 +10,13 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
 
-from winad.analysis.bids import load_json
+from winad.analysis.bids import load_json, normalise_bids
 from winad.core.classifier import Classifier
 from winad.core.images import extension
 from winad.storage.codec import decompress
 from winad.storage.db import Store
 
 ICON_MAX = 50  # px: AdChoices marks, logos and spacers, listed only with --all
-_PRICE_KEYS = ("price", "cpm", "CPM")
-_MARKUP_KEYS = ("adm", "ad", "markup", "vastXml")
 
 
 def images(store: Store, session_id: int, *, include_icons: bool = False) -> list[dict[str, Any]]:
@@ -48,41 +46,25 @@ def images(store: Store, session_id: int, *, include_icons: bool = False) -> lis
     return out
 
 
-def _bids_with_markup(body: Any) -> list[dict[str, Any]]:
-    found: list[dict[str, Any]] = []
-
-    def walk(node: Any, seat: str | None) -> None:
-        if isinstance(node, dict):
-            price = next(
-                (node[k] for k in _PRICE_KEYS if isinstance(node.get(k), int | float)), None
-            )
-            markup = next(
-                (node[k] for k in _MARKUP_KEYS if isinstance(node.get(k), str) and node[k].strip()),
-                None,
-            )
-            if price and markup:
-                found.append({"bid": node, "price": price, "markup": markup, "seat": seat})
-                return
-            for v in node.values():
-                walk(v, node.get("seat") if isinstance(node.get("seat"), str) else seat)
-        elif isinstance(node, list):
-            for v in node:
-                walk(v, seat)
-
-    walk(body, None)
-    return found
+def _text(data: bytes | None) -> str | None:
+    return data.decode("utf-8", "replace") if data is not None else None
 
 
 def markup(
     store: Store, session_id: int, classifier: Classifier | None = None
 ) -> list[dict[str, Any]]:
-    """HTML and VAST creatives carried inside bid responses, de-duplicated by content."""
+    """HTML and VAST creatives carried inside bid responses, de-duplicated by content. Bids
+    come from `bids.normalise_bids` (dollar prices, bidder seat, IX buyer seat, size from the
+    request's imp). A bid with only a VAST URL (Prebid Server's cache) is kind "vast" with
+    `source` "vast_url" and the URL as its markup; otherwise `source` is "adm"."""
     classifier = classifier or Classifier.load_default()
     rows = store.db.execute(
-        """SELECT q.id, q.vendor, q.wall_time, b.codec, b.data FROM parsed p
+        """SELECT q.id, q.url, q.vendor, q.wall_time, b.codec, b.data,
+                  rb.codec AS req_codec, rb.data AS req_data FROM parsed p
            JOIN requests q ON q.id = p.request_row
            JOIN runs r ON r.id = q.run_id
            JOIN bodies b ON b.request_row = q.id AND b.direction = 'response' AND b.data IS NOT NULL
+           LEFT JOIN bodies rb ON rb.request_row = q.id AND rb.direction = 'request'
            WHERE r.session_id = ? AND p.parser = 'bid_response'
              AND json_array_length(json_extract(p.data, '$.bids')) > 0""",
         (session_id,),
@@ -90,26 +72,33 @@ def markup(
     seen: dict[str, dict[str, Any]] = {}
     for row in rows:
         body = load_json(decompress(row["data"], row["codec"]))
-        for found in _bids_with_markup(body):
-            text = found["markup"]
+        request = (
+            _text(decompress(row["req_data"], row["req_codec"]))
+            if row["req_data"] is not None
+            else None
+        )
+        for bid in normalise_bids(body, url=row["url"], request=request, classifier=None):
+            text = bid["markup"]
+            if not text:
+                continue
             sha = hashlib.sha256(text.encode("utf-8")).hexdigest()
             if sha in seen:
                 seen[sha]["seen"] += 1
                 continue
-            bid = found["bid"]
-            adomain = bid.get("adomain") or (bid.get("meta") or {}).get("advertiserDomains") or []
+            vast_url = bid["markup_source"] == "vast_url"
             seen[sha] = {
                 "sha256": sha,
-                "kind": "vast" if "<VAST" in text[:2000] else "html",
+                "kind": "vast" if vast_url or "<VAST" in text[:2000] else "html",
+                "source": bid["markup_source"],
                 "vendor": row["vendor"],
-                "seat": found["seat"],
-                "price": found["price"],
-                "size": f"{bid.get('w') or bid.get('width')}x{bid.get('h') or bid.get('height')}"
-                if (bid.get("w") or bid.get("width"))
-                else None,
-                "adomain": adomain if isinstance(adomain, list) else [adomain],
+                "seat": bid["seat"],
+                "buyer_seat": bid["buyer_seat"],
+                "price": bid["price"],
+                "currency": bid["currency"],
+                "size": bid["size"],
+                "adomain": bid["adomain"],
                 "buyers": classifier.buyers_in(text),
-                "crid": bid.get("crid") or bid.get("creativeId"),
+                "crid": bid["crid"],
                 "length": len(text),
                 "seen": 1,
                 "first_seen": row["wall_time"],
@@ -181,7 +170,13 @@ def export(
             }
         )
     for i, m in enumerate(markup(store, session_id), 1):
-        suffix = "xml.txt" if m["kind"] == "vast" else "html.txt"
+        suffix = (
+            "url.txt"
+            if m["source"] == "vast_url"
+            else "xml.txt"
+            if m["kind"] == "vast"
+            else "html.txt"
+        )
         name = f"{m['kind']}_{i:03d}_{_safe(m['vendor'])}_{m['sha256'][:8]}.{suffix}"
         (folder / name).write_text(m["markup"], encoding="utf-8")
         index["markup"].append({"file": name, **{k: v for k, v in m.items() if k != "markup"}})

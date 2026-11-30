@@ -299,6 +299,7 @@ def _network_bid(b: Mapping[str, Any]) -> dict[str, Any]:
         "size": b.get("size"),
         "media": b.get("media"),
         "seat": b.get("seat"),
+        "buyer_seat": b.get("buyer_seat"),
         "adomain": b.get("adomain") or [],
         "buyers": b.get("buyers") or [],
         "dsp": (b.get("buyers") or [None])[0],

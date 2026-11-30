@@ -165,10 +165,11 @@ def _apply_bid(item: dict[str, Any], m: dict[str, Any] | None, hooks: dict[str, 
     """Fill bidder, advertiser, price and buyer fields from a markup bid and hook events."""
     if m is not None:
         item["bidder"] = m["seat"] or None
+        item["buyer_seat"] = m["buyer_seat"]
         item["bid_vendor"] = m["vendor"]
         item["adomain"] = [d for d in m["adomain"] if isinstance(d, str)]
         item["crid"] = str(m["crid"]) if m["crid"] is not None else None
-        item["price"] = m["price"]
+        item["price"], item["currency"] = m["price"], m["currency"]
         item["price_source"] = "bid response"
         item["buyers"] = sorted(set(item["buyers"]) | set(m["buyers"]))
         item["markup_id"] = m["sha256"]
@@ -202,6 +203,7 @@ def _blank(kind: str) -> dict[str, Any]:
         "bidder": None,
         "bid_vendor": None,
         "bidder_vendor": None,
+        "buyer_seat": None,
         "buyers": [],
         "adomain": [],
         "advertiser": None,
@@ -282,7 +284,11 @@ def build(
         item.update(
             id=m["sha256"],
             sha256=m["sha256"],
-            mime_type="text/xml" if m["kind"] == "vast" else "text/html",
+            mime_type="text/uri-list"
+            if m["source"] == "vast_url"
+            else "text/xml"
+            if m["kind"] == "vast"
+            else "text/html",
             size=m["size"],
             bytes=m["length"],
             served=m["seen"],
@@ -300,7 +306,11 @@ def build(
         items.append(item)
         texts[m["sha256"]] = m
     for item in items:
-        item["bidder_vendor"] = _bidder_vendor(classifier, item["bidder"])
+        # No bidder code (a client bid: the bidder is the response's own vendor, e.g. Index
+        # Exchange, whose seat is a buyer seat): the bid's vendor is the bidder.
+        item["bidder_vendor"] = _bidder_vendor(classifier, item["bidder"]) or (
+            item["bid_vendor"] if not item["bidder"] else None
+        )
     return {
         "items": items,
         "texts": texts,
