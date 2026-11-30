@@ -75,7 +75,7 @@ def syn(tmp_path_factory: pytest.TempPathFactory, dist: Path) -> tuple[TestClien
                 {
                     "seat": "pubmatic",
                     "bid": [
-                        {"price": 1.5, "adm": MARKUP, "w": 300, "h": 250, "crid": "c-1",
+                        {"price": 1.5, "adm": MARKUP, "w": 300, "h": 250, "crid": "c-1", "impid": "bid-1",
                          "adomain": ["ticketmaster.com"]},
                         {"price": 0.8, "adm": VAST, "crid": "c-2", "adomain": ["chase.com"]},
                     ],
@@ -111,7 +111,12 @@ def syn(tmp_path_factory: pytest.TempPathFactory, dist: Path) -> tuple[TestClien
         db.execute(
             "INSERT INTO ad_events (run_id, library, type, bidder, cpm, currency, payload,"
             " wall_time) VALUES (?, 'prebid', ?, 'pubmatic', ?, 'USD', ?, 10.5)",
-            (run, type_, cpm, json.dumps({"data": {"creativeId": "c-1", "adId": "a"}})),
+            (
+                run,
+                type_,
+                cpm,
+                json.dumps({"data": {"creativeId": "c-1", "adId": "a", "requestId": "bid-1"}}),
+            ),
         )
     db.commit()
     store.end_session(sid, "test")
@@ -148,7 +153,8 @@ def test_image_joined_by_its_url_in_markup(syn: tuple[TestClient, int, int]) -> 
     assert img["join"] == "markup"
     assert img["bidder"] == "pubmatic" and img["bidder_vendor"] == "PubMatic"
     assert img["advertiser"] == "ticketmaster.com" and img["crid"] == "c-1"
-    # The hook bidWon has the same creative id: its CPM wins over the parsed price.
+    # The hook bidWon has the same creative id: its CPM wins over the parsed price. The win
+    # itself is matched by bid id (requestId = impid).
     assert (img["price"], img["currency"], img["price_source"]) == (1.4, "USD", "hook")
     assert img["won"] == 1
     assert img["buyers"] == ["The Trade Desk"]  # adsrvr.org in the markup
@@ -257,3 +263,71 @@ def test_ix_client_bid_is_index_exchange_with_buyer_seat(tmp_path: Path, dist: P
         None, "1234567", "Index Exchange",
     )  # fmt: skip
     assert [g["key"] for g in get(c, sid, group="bidder")["groups"]] == ["Index Exchange"]
+
+
+def test_won_is_matched_to_the_exact_bid(tmp_path: Path, dist: Path) -> None:
+    """Invented session: a client win by bid id beside a losing bid with the same creative id,
+    a Prebid Server win by (seat, ad unit, creative id), and a video win whose only markup is
+    the VAST its Prebid cache URL returned."""
+    path = tmp_path / "winad.db"
+    store = Store(path)
+    sid = store.begin_session("test", "wins")
+    run = store.begin_run(sid)
+    won_html, lost_html, pbs_html = "<div>won</div>", "<div>lost</div>", "<div>pbs</div>"
+    client = json.dumps({"seatbid": [{"seat": "pubmatic", "bid": [
+        {"impid": "b-1", "price": 1.0, "adm": won_html, "crid": "c-1", "w": 300, "h": 250},
+        {"impid": "b-2", "price": 0.9, "adm": lost_html, "crid": "c-1", "w": 300, "h": 250},
+    ]}]}).encode()  # fmt: skip
+    pbs = json.dumps({"seatbid": [{"seat": "ix_s2s", "bid": [
+        {"impid": "ad-1", "price": 0.5, "adm": pbs_html, "crid": "c-9", "w": 728, "h": 90},
+    ]}]}).encode()  # fmt: skip
+    cache_url = "https://pbs.example/cache?uuid=v1"
+    cached = VAST.encode()
+    store.write_batch(
+        [
+            Item("request", run, _req("c", "https://ssp.example/openrtb2/auction", 10.0, "main", [
+                BodyRecord("response", "application/json", len(client), None, client)])),
+            Item("request", run, _req("p", "https://pbs.example/openrtb2/auction", 11.0, "main", [
+                BodyRecord("response", "application/json", len(pbs), None, pbs)])),
+            Item("request", run, _req("v", cache_url, 13.0, "main", [
+                BodyRecord("response", "text/xml", len(cached), None, cached)])),
+        ]
+    )  # fmt: skip
+    db = store.db
+    for rid in ("c", "p"):
+        row = db.execute("SELECT id FROM requests WHERE request_id = ?", (rid,)).fetchone()[0]
+        db.execute(
+            "INSERT INTO parsed (request_row, parser, version, data)"
+            " VALUES (?, 'bid_response', 1, '{\"bids\": [{\"price\": 1}]}')",
+            (row,),
+        )
+    wins = [
+        ("pubmatic", {"requestId": "b-1", "adId": "x1", "creativeId": "c-1", "adUnitCode": "u"}),
+        ("ix_s2s", {"requestId": "r-9", "adId": "x2", "creativeId": "c-9", "adUnitCode": "ad-1",
+                    "bidder": "ix_s2s", "source": "s2s"}),
+        ("rubicon", {"requestId": "r-7", "adId": "x3", "creativeId": "v-1", "adUnitCode": "ad-2",
+                     "bidder": "rubicon", "cpm": 2.5, "currency": "USD", "vastUrl": cache_url,
+                     "meta": {"advertiserDomains": ["video.example"]}}),
+    ]  # fmt: skip
+    for bidder, data in wins:
+        db.execute(
+            "INSERT INTO ad_events (run_id, library, type, bidder, payload, wall_time)"
+            " VALUES (?, 'prebid', 'bidWon', ?, ?, 14.0)",
+            (run, bidder, json.dumps({"data": data})),
+        )
+    db.commit()
+    store.end_session(sid, "test")
+    store.close()
+    c = TestClient(create_app(path, TOKEN, ui_dist=dist))
+    items = {i["id"]: i for i in get(c, sid)["items"]}
+
+    def item(text: str) -> dict:
+        return items[hashlib.sha256(text.encode()).hexdigest()]
+
+    assert item(won_html)["won"] == 1
+    assert item(lost_html)["won"] == 0  # same creative id, but not the bid that won
+    assert item(pbs_html)["won"] == 1
+    video = item(VAST)
+    assert (video["kind"], video["mime_type"], video["won"]) == ("vast", "text/xml", 1)
+    assert (video["price"], video["advertiser"]) == (2.5, "video.example")
+    assert sum(i["won"] for i in items.values()) == 3

@@ -34,14 +34,17 @@ const KINDS: CreativeKind[] = ["image", "html", "vast"];
 const HEAVY_BYTES = 300 * 1024; // flagged on the card (IAB's display guideline is far lower)
 type Tab = "preview" | "markup" | "bids" | "requests";
 
-function Thumb({ c, large = false }: { c: Creative; large?: boolean }) {
+/** An image from the local store; for markup, the image its bid drew (`drawn`) when one is
+ * joined, else a placeholder. */
+function Thumb({ c, drawn, large = false }: { c: Creative; drawn?: Creative | undefined; large?: boolean }) {
   const [broken, setBroken] = useState(false);
-  if (isInlineImage(c) && !broken) {
+  const shown = c.kind !== "image" && drawn && isInlineImage(drawn) ? drawn : c;
+  if (isInlineImage(shown) && !broken) {
     return (
       <img
         className="cre-img"
-        src={blobUrl(c.sha256)}
-        alt={`${c.size ?? ""} ${c.mime_type ?? ""} creative`}
+        src={blobUrl(shown.sha256)}
+        alt={`${shown.size ?? ""} ${shown.mime_type ?? ""} creative${shown === c ? "" : ` drawn by this ${c.kind}`}`}
         loading="lazy"
         onError={() => setBroken(true)}
       />
@@ -77,7 +80,7 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
       "bid CPM",
       c.price === null ? "unpriced (no bid joined)" : `${fmtMoney(c.price, c.currency ?? "USD")} cpm (${c.price_source})`,
     ],
-    ["outcome", c.won ? `${c.won} Prebid win${c.won === 1 ? "" : "s"} (hook)` : "no Prebid win seen for this creative id"],
+    ["outcome", c.won ? `won ${c.won} Prebid auction${c.won === 1 ? "" : "s"} (bidWon matched to this bid)` : "no Prebid win matched to this bid"],
     ["crid", c.crid ?? "–"],
     ["joined", joinLabel(c.join)],
     ["file", `${c.mime_type ?? "?"}, ${fmtBytes(c.bytes)}, sha256 ${c.sha256.slice(0, 6)}…${c.sha256.slice(-2)}`],
@@ -111,7 +114,7 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
         {tab === "preview" && (
           <>
             <div className="cre-preview">
-              <Thumb c={c} large />
+              <Thumb c={c} drawn={d?.images[0]} large />
             </div>
             <dl className="cre-kv">
               {rows.map(([k, v]) => (
@@ -225,6 +228,7 @@ export default function Creatives() {
   const [group, setGroup] = useState<CreativeGroup>("advertiser");
   const [kinds, setKinds] = useState<CreativeKind[]>(KINDS);
   const [icons, setIcons] = useState(false);
+  const [wonOnly, setWonOnly] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
@@ -232,9 +236,16 @@ export default function Creatives() {
   const data = query.data;
   const filter = useMemo(() => compileCreativeFilter(q), [q]);
   const items = useMemo(
-    () => (data?.items ?? []).filter((c) => kinds.includes(c.kind) && filter.test(c)),
-    [data, kinds, filter],
+    () => (data?.items ?? []).filter((c) => kinds.includes(c.kind) && (!wonOnly || c.won > 0) && filter.test(c)),
+    [data, kinds, wonOnly, filter],
   );
+  const wonCount = useMemo(() => (data?.items ?? []).filter((c) => c.won > 0).length, [data]);
+  // markup id -> the first image its bid drew, for markup thumbnails
+  const drawnBy = useMemo(() => {
+    const m = new Map<string, Creative>();
+    for (const c of data?.items ?? []) if (c.kind === "image" && c.markup_id && !m.has(c.markup_id)) m.set(c.markup_id, c);
+    return m;
+  }, [data]);
   const selected = items.find((c) => c.id === selectedId) ?? items[0] ?? null;
 
   useEffect(() => {
@@ -267,6 +278,16 @@ export default function Creatives() {
 
   const toolbar = (
     <div className="panel cre-toolbar">
+      <button
+        type="button"
+        className={`cre-chip${wonOnly ? " on" : ""}`}
+        aria-pressed={wonOnly}
+        onClick={() => setWonOnly(!wonOnly)}
+        title="Only creatives whose bid won a Prebid auction (bidWon matched to the exact bid). Off: every bid's markup and every stored image."
+      >
+        Won <span className="mono">{fmtInt(data ? wonCount : null)}</span>
+      </button>
+      <span className="cre-sep" />
       <span className="dim">Group by</span>
       {GROUPS.map((g) => (
         <button key={g.key} type="button" className={`cre-seg${group === g.key ? " on" : ""}`} aria-pressed={group === g.key} onClick={() => setGroup(g.key)}>
@@ -337,11 +358,18 @@ export default function Creatives() {
       {toolbar}
       <div className="cre-body">
         <div className="cre-grid-wrap" ref={gridRef} tabIndex={0} onKeyDown={onGridKey} aria-label="Creatives gallery">
-          {items.length === 0 && (
-            <EmptyState title="No creatives match this filter.">
-              <ClearFilter />
-            </EmptyState>
-          )}
+          {items.length === 0 &&
+            (wonOnly && wonCount === 0 ? (
+              <EmptyState title="No Prebid wins matched in this session.">
+                <button type="button" className="cre-chip" onClick={() => setWonOnly(false)}>
+                  Show all {fmtInt(data.total)} creatives
+                </button>
+              </EmptyState>
+            ) : (
+              <EmptyState title="No creatives match this filter.">
+                <ClearFilter />
+              </EmptyState>
+            ))}
           {sections(items).map((s) => (
             <section key={s.key ?? "all"} className="cre-section">
               {s.key !== null && (
@@ -364,7 +392,7 @@ export default function Creatives() {
                     tabIndex={-1}
                   >
                     <div className="cre-thumb">
-                      <Thumb c={c} />
+                      <Thumb c={c} drawn={drawnBy.get(c.id)} />
                     </div>
                     <div className="cre-meta">
                       <div className="cre-line1">
