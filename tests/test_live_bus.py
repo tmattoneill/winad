@@ -357,3 +357,17 @@ def test_board_sparkline_and_network_only_bidders() -> None:
     assert (
         next(r for r in board.rows(100.0) if r["bidder"] == "Amazon DSP")["state"] == "buyer_only"
     )
+
+
+def test_board_flags_bidder_codes_no_rule_maps() -> None:
+    board = BidderBoard(CLASSIFIER)
+    for e in [
+        _ad("auctionInit", t=100.0),
+        _ad("bidRequested", bidder="zzunknownco", slots=1),
+        _ad("bidRequested", bidder="pubmatic", slots=1),
+        _ad("bidResponse", bidder="zzunknownco", cpm=0.5, currency="USD", ttr=100),
+    ]:
+        board.add(e)
+    rows = {r["bidder"]: r for r in board.rows(101.0, live=False)}
+    assert rows["zzunknownco"]["unmapped"] is True
+    assert rows["PubMatic"]["unmapped"] is False

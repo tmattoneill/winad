@@ -373,6 +373,7 @@ def test_placeholder_route_modules_are_mounted() -> None:
     names = [m.__name__.rsplit(".", 1)[-1] for m in app_module.ROUTE_MODULES]
     assert names == [
         "sessions", "requests", "findings", "live", "capture", "console", "creatives", "auctions",
+        "admin",
     ]  # fmt: skip
 
 

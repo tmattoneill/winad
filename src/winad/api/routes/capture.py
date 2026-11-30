@@ -31,6 +31,7 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Route
 
+from winad.api.body import json_body
 from winad.api.store import ApiError, BadRequest
 from winad.capture.bus import BidderBoard, LiveBus, Subscription, is_console_error
 from winad.capture.session import AppControl, CaptureSession, ConnectFn, LiveApp, SessionResult
@@ -289,21 +290,8 @@ def get_controller(app: Any, *, create: bool = True) -> CaptureController | None
 # -- routes --------------------------------------------------------------------------------
 
 
-async def _body(request: Request) -> dict[str, Any]:
-    raw = await request.body()
-    if not raw.strip():
-        return {}
-    try:
-        data = await request.json()
-    except ValueError:
-        raise BadRequest("Body must be JSON.") from None
-    if not isinstance(data, dict):
-        raise BadRequest("Body must be a JSON object.")
-    return data
-
-
 async def start(request: Request) -> JSONResponse:
-    body = await _body(request)
+    body = await json_body(request)
     profile = body.get("profile") or "medal"
     label = body.get("label")
     duration = body.get("duration") or 0
