@@ -1,0 +1,198 @@
+/* Admin panel (#/admin/<tab>). Uses the shared panel / btn / table / chip styles. */
+
+.admin {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  height: 100%;
+  min-height: 0;
+  padding: 12px 16px;
+  overflow: auto;
+}
+
+.admin-head {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.admin-head h1 {
+  margin: 0;
+  font: 700 15px/20px var(--font-sans);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.admin-tabs {
+  display: flex;
+  gap: 2px;
+  flex-wrap: wrap;
+}
+
+.admin-tab {
+  height: 26px;
+  padding: 0 10px;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  color: var(--fg-2);
+  font-size: 12px;
+}
+
+.admin-tab:hover {
+  color: var(--fg-1);
+}
+
+.admin-tab.active {
+  color: var(--fg-1);
+  border-bottom-color: var(--accent);
+}
+
+.admin-meta {
+  font-size: 12px;
+}
+
+.admin-notice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border: var(--border-hair);
+  border-left: 3px solid var(--state-ok);
+  border-radius: var(--radius-xs);
+  background: var(--surface-1);
+}
+
+.admin-notice.warn {
+  border-left-color: var(--state-warn);
+}
+
+.admin-notice.crit {
+  border-left-color: var(--state-crit);
+}
+
+.admin-notice > span {
+  flex: 1;
+}
+
+.admin-body,
+.admin-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+}
+
+.admin-help {
+  font-size: 12px;
+}
+
+.admin-inline {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.admin-form {
+  display: grid;
+  grid-template-columns: 120px minmax(0, 560px);
+  gap: 6px 10px;
+  align-items: center;
+}
+
+.admin-form label {
+  display: contents;
+}
+
+.admin-form label > span {
+  color: var(--fg-2);
+  font-size: 12px;
+}
+
+.admin-form > .admin-inline,
+.admin-form > .admin-tests {
+  grid-column: 2;
+}
+
+.admin-input {
+  height: 26px;
+  min-width: 140px;
+  padding: 0 8px;
+  background: var(--surface-0);
+  border: var(--border-edge);
+  border-radius: var(--radius-xs);
+  font-size: 12px;
+}
+
+textarea.admin-input {
+  height: auto;
+  padding: 6px 8px;
+  resize: vertical;
+}
+
+.admin-input.wide {
+  min-width: 280px;
+  flex: 1 1 280px;
+}
+
+.admin-input:disabled {
+  color: var(--fg-disabled);
+}
+
+.admin-table td .btn + .btn {
+  margin-left: 4px;
+}
+
+.admin-table td input {
+  max-width: 100%;
+}
+
+.admin-table tr.selected td {
+  background: var(--surface-2);
+}
+
+.admin-table tr.admin-disabled td {
+  color: var(--fg-3);
+  text-decoration: line-through;
+}
+
+.admin-table tr.admin-disabled td:last-child {
+  text-decoration: none;
+}
+
+.admin-short {
+  max-height: 220px;
+}
+
+.admin-link {
+  background: none;
+  border: 0;
+  padding: 0 4px 0 0;
+  color: inherit;
+  text-decoration: underline dotted;
+}
+
+.admin-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.admin-tests {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 12px;
+}
+
+.admin-sections {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(320px, 1fr));
+  gap: 10px;
+  padding: 0 14px 10px;
+}
+
+.small {
+  font-size: 11px;
+}

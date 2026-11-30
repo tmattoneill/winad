@@ -488,6 +488,7 @@ class _Bidder:
     last_row: int | None = None  # newest stored bid request row (for "open the latest")
     last_t: float | None = None
     bought: int = 0  # times seen as the buyer of another bidder's bid (parsed responses)
+    unmapped: bool = False  # named by a raw bidder code that no rule maps to a vendor
 
 
 @dataclass
@@ -556,6 +557,17 @@ class BidderBoard:
             if found:
                 return found
         return vendor or base
+
+    def is_unmapped(self, bidder: str | None, vendor: str | None) -> bool:
+        """A bidder code that resolves to no vendor (shown under its raw code)."""
+        if not bidder or vendor:
+            return False
+        if self.classifier is None:
+            return True
+        base = strip_s2s(bidder)
+        return not (
+            self.classifier.vendor_for_code(base) or self.classifier.vendor_for_code(bidder)
+        )
 
     def add(self, event: dict[str, Any]) -> None:
         kind = event.get("kind")
@@ -631,6 +643,8 @@ class BidderBoard:
         if not name:
             return
         b = self._bidder(name)
+        if self.is_unmapped(bidder, event.get("vendor")):
+            b.unmapped = True
         b.hook_events += 1
         b.last_t = t or b.last_t
         s2s = event.get("source") == "s2s" or (bidder or "").endswith("_s2s")
@@ -783,6 +797,7 @@ class BidderBoard:
             "state": state,
             "last_row": b.last_row,
             "last_t": b.last_t,
+            "unmapped": b.unmapped,
         }
 
     def rows(self, now: float | None = None, *, live: bool = True) -> list[dict[str, Any]]:

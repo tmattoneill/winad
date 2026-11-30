@@ -7,6 +7,7 @@ import { useSessions } from "../api/core";
 import EmptyState from "../components/EmptyState";
 import ErrorState from "../components/ErrorState";
 import Drawer from "../drawer/Drawer";
+import Admin from "../screens/admin/Admin";
 import Header from "./Header";
 import Nav from "./Nav";
 import Ticker from "./Ticker";
@@ -21,19 +22,24 @@ import { useUrlSync } from "./urlSync";
 function useResolveLatest(): void {
   const navigate = useNavigate();
   const session = useScope((s) => s.session);
+  const admin = useScope((s) => s.admin);
   const sessions = useSessions();
   const newest = sessions.data?.[0]?.id;
   useEffect(() => {
+    if (admin) return; // the Admin panel's URL carries no session; keep it
     if ((session === null || session === "latest") && newest !== undefined) {
       navigate(buildLocation({ ...routeOf(useScope.getState()), session: newest }), { replace: true });
     }
-  }, [session, newest, navigate]);
+  }, [session, newest, navigate, admin]);
 }
 
 function Screen() {
   const screen = useScope((s) => s.screen);
   const session = useScope((s) => s.session);
+  const admin = useScope((s) => s.admin);
   const sessions = useSessions();
+  // The Admin panel edits config files: it works before any session exists.
+  if (admin) return <Admin />;
   if (sessions.isError) return <ErrorState error={sessions.error} onRetry={() => void sessions.refetch()} />;
   if (sessions.data && sessions.data.length === 0) {
     return (

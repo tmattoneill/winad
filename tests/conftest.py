@@ -30,3 +30,16 @@ def no_network(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(socket.socket, "connect", connect)
     monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_config(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Never read the real data folder or the repo's .env.local: a rules overlay, secrets or
+    enrichment config there would change results. Tests that need a particular home set
+    WINAD_HOME themselves (monkeypatch overrides this)."""
+    import winad.secrets
+
+    monkeypatch.setenv("WINAD_HOME", str(tmp_path_factory.mktemp("home")))
+    monkeypatch.setattr(winad.secrets, "dev_env_path", lambda: None)

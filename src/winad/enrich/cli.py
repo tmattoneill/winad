@@ -179,6 +179,80 @@ def _find_source(console: Console, cfg: EnrichConfig, name: str) -> SourceConfig
     return src
 
 
+class MapError(Exception):
+    """`map_report` could not run: bad config or mapping, unknown source (exit code 2), or
+    no snapshot yet (exit code 1)."""
+
+    def __init__(self, message: str, code: int = 2):
+        super().__init__(message)
+        self.code = code
+
+
+def map_report(
+    source: str,
+    *,
+    session: int | None = None,
+    store_path: Path | None = None,
+    home: Path | None = None,
+    classifier: Classifier | None = None,
+) -> dict[str, Any]:
+    """How a wrapper source's bidder values resolve to WinAd vendors, as data (used by
+    `winad enrich map` and the Admin panel). ads.txt sources have their own report."""
+    try:
+        cfg = load_config(home)
+    except ConfigError as e:
+        raise MapError(str(e)) from None
+    src = next((s for s in effective_sources(cfg) if s.name == source), None)
+    if src is None:
+        names = ", ".join(s.name for s in effective_sources(cfg))
+        raise MapError(f"No source named {source!r} ({names}).")
+    classifier = classifier or Classifier.load_default()
+    if src.type == "ads_txt":
+        raise MapError(f"{source!r} is an ads.txt source; `winad enrich map {source}` shows it.")
+    view = load_session(_store_path(cfg, store_path), session, classifier)
+    path = mapping_path(cfg, src)
+    try:
+        mapping = load_mapping(path)
+    except MappingError as e:
+        raise MapError(str(e)) from None
+    snap = _latest(cfg, src.name)
+    if snap is None:
+        raise MapError(
+            f"No snapshot for {src.name!r} yet. Run `winad enrich -s {src.name}` first.", 1
+        )
+    weights = bidder_weights(snap.rows)
+    total = sum(weights.values()) or 1.0
+    resolved: list[tuple[Resolution, float]] = sorted(
+        ((mapping.resolve_bidder(v, classifier), w) for v, w in weights.items()),
+        key=lambda rw: (-rw[1], rw[0].value),
+    )
+    cov = coverage(resolved)
+    missing: list[str] | None = None
+    if view is not None:
+        counterparts = {r.vendor for r, _ in resolved if r.resolved}
+        missing = sorted(set(view.bidders) - counterparts)
+    return {
+        "source": src.name,
+        "mapping_path": str(path),
+        "mapping_exists": path.is_file(),
+        "rows": [
+            {"value": r.value, "how": r.how, "vendor": r.vendor, "path": r.path, "share": w / total}
+            for r, w in resolved
+        ],  # fmt: skip
+        "coverage": {
+            "share": cov.share,
+            "resolved": cov.resolved,
+            "unmapped": cov.unmapped,
+            "channel": cov.channel,
+            "ignored": cov.ignored,
+            "text": cov.describe(),
+        },
+        "session_id": view.id if view is not None else None,
+        "session_vendors_missing": missing,
+        "unmapped": [r.value for r, _ in resolved if r.how == UNMAPPED],
+    }
+
+
 def run_map(
     console: Console,
     source: str,
@@ -198,48 +272,41 @@ def run_map(
     if src is None:
         return 2
     classifier = Classifier.load_default()
-    view = load_session(_store_path(cfg, store_path), session, classifier)
     if src.type == "ads_txt":
+        view = load_session(_store_path(cfg, store_path), session, classifier)
         return _map_ads_txt(console, cfg, src, view, classifier)
-
-    path = mapping_path(cfg, src)
     try:
-        mapping = load_mapping(path)
-    except MappingError as e:
-        console.print(Text(str(e), "red"))
-        return 2
-    snap = _latest(cfg, src.name)
-    if snap is None:
-        console.print(f"No snapshot for {src.name!r} yet. Run `winad enrich -s {src.name}` first.")
-        return 1
+        report = map_report(
+            source, session=session, store_path=store_path, home=home, classifier=classifier
+        )
+    except MapError as e:
+        if e.code == 1:
+            console.print(str(e))
+        else:
+            console.print(Text(str(e), "red"))
+        return e.code
 
-    weights = bidder_weights(snap.rows)
-    total = sum(weights.values()) or 1.0
-    resolved: list[tuple[Resolution, float]] = sorted(
-        ((mapping.resolve_bidder(v, classifier), w) for v, w in weights.items()),
-        key=lambda rw: (-rw[1], rw[0].value),
-    )
     table = Table("external value", "resolved via", "WinAd vendor", "path", "share")
-    for res, w in resolved:
-        style = "yellow" if res.how == UNMAPPED else ""
+    for row in report["rows"]:
+        style = "yellow" if row["how"] == UNMAPPED else ""
         table.add_row(
-            Text(res.value, style), Text(res.how, style), res.vendor or "", res.path or "",
-            f"{w / total:.1%}",
+            Text(row["value"], style), Text(row["how"], style), row["vendor"] or "",
+            row["path"] or "", f"{row['share']:.1%}",
         )  # fmt: skip
     console.print(table)
-    console.print(coverage(resolved).describe())
-    exists = "" if path.is_file() else " (not created yet)"
+    console.print(report["coverage"]["text"])
+    path = Path(report["mapping_path"])
+    exists = "" if report["mapping_exists"] else " (not created yet)"
     console.print(Text(f"mapping file: {path}{exists}", "dim"))
 
-    if view is not None:
-        counterparts = {r.vendor for r, _ in resolved if r.resolved}
-        missing = sorted(set(view.bidders) - counterparts)
+    missing = report["session_vendors_missing"]
+    if missing is not None:
         console.print(
-            f"WinAd vendors seen in session {view.id} with no counterpart in {src.name}: "
-            + (", ".join(missing) if missing else "none")
+            f"WinAd vendors seen in session {report['session_id']} with no counterpart in "
+            f"{src.name}: " + (", ".join(missing) if missing else "none")
         )
 
-    unmapped = [r.value for r, _ in resolved if r.how == UNMAPPED]
+    unmapped = report["unmapped"]
     if stub:
         added = add_stubs(path, unmapped)
         console.print(

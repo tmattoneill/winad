@@ -72,7 +72,8 @@ ad stack and its network traffic. It has two jobs, in this order:
 | `g s` | **Sessions** | List, label, delete, pick, compare |
 | `g c` | **Compare** | Session A vs session B (Prebid 9 vs 11, build vs build) |
 | `g h` | **Capture health** | Can I trust this capture? Late attaches, partial rows, hook status |
-| `g r` | **Rules** | Unknown hosts and bidder codes to classify; ads.txt gaps |
+| `g r` | **Rules** | Unknown hosts and bidder codes to classify; ads.txt gaps (now in Admin) |
+| — | **Admin** | API keys, bidder codes, vendor rules, buyers, enrichment mappings (`#/admin/<tab>`) |
 
 The top bar is the session scope (profile, session, run) plus the query bar. The bottom bar is
 a ticker of session totals that updates live. The right drawer shows the selected row in full
@@ -328,7 +329,27 @@ Stored media files may be played from the blob store, since that fires nothing.
 - **Capture health**: runs, relaunches, targets tree with attach latency, late attaches,
   partial rows, write failures, hook status per target, verify result.
 - **Rules**: unknown hosts and bidder codes ranked by traffic, each with example requests and
-  a proposed `rules.yaml` entry to copy. The UI proposes; the file is edited by hand.
+  an "add a rule" / "map" action. Since 30 Nov 2026 this lives in the Admin panel (5.11): the
+  UI may write the user's config files, never the packaged ones.
+
+### 5.11 Admin (`#/admin/<tab>`, built 30 Nov 2026)
+
+WinAd's config files behind a UI, reachable with no session (it is routed before the "no
+sessions" gate and keeps the session scope meanwhile). Nav footer links: Admin, Rules.
+
+- **API keys**: masked status (set, where from: env / secrets.env / dev .env.local, last four
+  characters); set, replace, clear. Writes refused (403) unless the client is loopback.
+- **Bidder codes**: merged table (code, vendor, origin shipped / local / removed); edit,
+  remove, revert; "unmapped codes seen" in the current or newest session with a vendor picker.
+  Linked from the Live table's `unmapped` marker as `#/admin/bidders?code=<code>`.
+- **Rules & hosts**: local rule form with a server-side dry run over test URLs; local rule
+  order; disable a vendor's shipped rules; ignored hosts; hosts without a rule from the
+  session (unknown bidder, unclassified ad-page POST).
+- **Buyers**, **Enrichment & mappings** (sources, mapping entries, coverage).
+
+Rules: edits go to `rules.local.yaml` (overlay); every write is validated, atomic, with a
+`.bak`; the server reloads its classifier after a rules save, a running capture keeps its
+rules ("restart the capture"), and stored sessions change only on "Re-analyse session".
 
 ## 6. Search and filter
 

@@ -85,6 +85,14 @@ export async function apiPost<T>(path: string, body?: unknown, init?: { signal?:
   return apiRequest<T>("POST", path, undefined, body, init);
 }
 
+export async function apiPut<T>(path: string, body?: unknown, init?: { signal?: AbortSignal }): Promise<T> {
+  return apiRequest<T>("PUT", path, undefined, body, init);
+}
+
+export async function apiDelete<T>(path: string, init?: { signal?: AbortSignal }): Promise<T> {
+  return apiRequest<T>("DELETE", path, undefined, undefined, init);
+}
+
 async function apiRequest<T>(
   method: string,
   path: string,

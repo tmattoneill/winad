@@ -23,6 +23,25 @@ function obsCell(row: BidderRow) {
   return `${fmtMoney(row.obs_value, null)}${row.obs_currency && row.obs_currency !== "USD" ? ` ${row.obs_currency}` : ""}${extra}`;
 }
 
+/** The bidder's name, with a marker linking to Admin when its code maps to no vendor. */
+function BidderName({ row }: { row: BidderRow }) {
+  return (
+    <>
+      <span className="bidder-name">{row.bidder}</span>
+      {row.unmapped && (
+        <a
+          className="unmapped-mark"
+          href={`#/admin/bidders?code=${encodeURIComponent(row.bidder)}`}
+          title="No rule maps this bidder code to a vendor: map it in Admin"
+          onClick={(e) => e.stopPropagation()}
+        >
+          unmapped
+        </a>
+      )}
+    </>
+  );
+}
+
 export interface BidderTableProps {
   rows: BidderRow[];
   sort: string;
@@ -48,7 +67,7 @@ export default function BidderTable({
 }: BidderTableProps) {
   const spanLabel = sparkSpan <= 61 ? "60 s" : `${Math.round(sparkSpan / 60)} min`;
   const columns: Column<BidderRow>[] = [
-    { key: "bidder", header: "Bidder", sortKey: "bidder", render: (r) => <span className="bidder-name">{r.bidder}</span>, title: (r) => r.category ?? undefined },
+    { key: "bidder", header: "Bidder", sortKey: "bidder", render: (r) => <BidderName row={r} />, title: (r) => r.category ?? undefined },
     { key: "path", header: "Path", width: "64px", sortKey: "path", mono: true, render: (r) => <span className="dim">{r.path ?? "–"}</span> },
     { key: "req", header: "Req", width: "56px", align: "right", mono: true, sortKey: "req", render: (r) => num(r.req), title: (r) => (r.bids === null ? `${r.net_req} network bid requests` : `${r.req} Prebid requests, ${r.slots} bid slots, ${r.net_req} on the network`) },
     { key: "open", header: "Open", width: "52px", align: "right", mono: true, sortKey: "open", render: (r) => (live ? <span className={r.open ? "info" : "dim"}>{r.open}</span> : "–") },

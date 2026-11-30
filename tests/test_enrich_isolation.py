@@ -1,7 +1,8 @@
 """Enrichment stays optional: nothing else imports it, and it changes no other output (E1).
 
 Rule 1 of project/enrichment.md: capture, analysis, checks, HAR and the report never load
-`winad.enrich`. The only exception is `winad.cli.main`, lazily, inside the enrich command.
+`winad.enrich`. The exceptions are `winad.cli.main`, lazily, inside the enrich command, and the
+Admin panel's API routes (`winad.api.routes.admin`), lazily, inside the enrichment handlers.
 """
 
 from __future__ import annotations
@@ -50,6 +51,9 @@ def _module_level_enrich_imports(tree: ast.AST) -> list[ast.AST]:
     return found
 
 
+LAZY_IMPORTERS = {"cli/main.py", "api/routes/admin.py"}
+
+
 def test_only_the_cli_imports_enrich_and_only_inside_a_function() -> None:
     importers = {}
     for path in SRC.rglob("*.py"):
@@ -59,11 +63,24 @@ def test_only_the_cli_imports_enrich_and_only_inside_a_function() -> None:
         tree = ast.parse(path.read_text(encoding="utf-8"))
         if _enrich_imports(tree):
             importers[rel] = tree
-    assert set(importers) <= {"cli/main.py"}, f"unexpected importers: {sorted(importers)}"
-    for tree in importers.values():
+    assert set(importers) <= LAZY_IMPORTERS, f"unexpected importers: {sorted(importers)}"
+    for rel, tree in importers.items():
         assert not _module_level_enrich_imports(tree), (
-            "cli/main.py must import winad.enrich lazily, inside the command"
+            f"{rel} must import winad.enrich lazily, inside the function that needs it"
         )
+
+
+def test_loading_the_api_does_not_load_enrich() -> None:
+    code = (
+        "import sys\n"
+        "import winad.api.app\n"
+        "print(sorted(m for m in sys.modules if m.startswith('winad.enrich')))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code], capture_output=True, text=True, env=_env(), timeout=120
+    )
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.strip() == "[]"
 
 
 def test_loading_the_cli_and_running_a_command_does_not_load_enrich(tmp_path: Path) -> None:

@@ -43,6 +43,25 @@ def reclassify_session(store: Store, session_id: int, classifier: Classifier) ->
     return len(changed)
 
 
+def resolve_ad_event_vendors(store: Store, session_id: int, classifier: Classifier) -> int:
+    """Re-resolve `ad_events.vendor` from each event's bidder code with the current bidder
+    code map (set at capture time, so a code mapped later stayed unresolved). Returns the
+    number of rows that changed."""
+    changed = []
+    for row in store.db.execute(
+        """SELECT e.id, e.bidder, e.vendor FROM ad_events e JOIN runs r ON r.id = e.run_id
+           WHERE r.session_id = ? AND e.bidder IS NOT NULL""",
+        (session_id,),
+    ):
+        vendor = classifier.vendor_for_code(row["bidder"])
+        if vendor != row["vendor"]:
+            changed.append((vendor, row["id"]))
+    if changed:
+        with store.transaction():
+            store.db.executemany("UPDATE ad_events SET vendor = ? WHERE id = ?", changed)
+    return len(changed)
+
+
 def mark_ad_context(store: Store, session_id: int, ad_pages: tuple[str, ...]) -> int:
     """Set requests.ad_context from the stored target tree (the ad page and every target
     beneath it), for sessions captured before it was recorded live. Only ever sets it."""
@@ -86,9 +105,11 @@ def analyse_session(
     ad_pages: tuple[str, ...] = (),
 ) -> dict[str, int]:
     """Re-classify and parse a session's requests. Returns rows written per parser (and how
-    many requests the current rules re-labelled, as "reclassified")."""
+    many requests the current rules re-labelled, as "reclassified", and how many hook events
+    got a new vendor from the bidder code map, as "ad_event_vendors")."""
     classifier = classifier or Classifier.load_default()
     reclassified = reclassify_session(store, session_id, classifier)
+    revendored = resolve_ad_event_vendors(store, session_id, classifier)
     ad_context = mark_ad_context(store, session_id, ad_pages)
     rows = store.db.execute(
         """SELECT q.id, q.url, q.method, q.category, q.status, q.mime_type,
@@ -125,6 +146,8 @@ def analyse_session(
     counts = dict(Counter(parser for _, parser, _, _ in out))
     if reclassified:
         counts["reclassified"] = reclassified
+    if revendored:
+        counts["ad_event_vendors"] = revendored
     if ad_context:
         counts["ad_context_marked"] = ad_context
     return counts

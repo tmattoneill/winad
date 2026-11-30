@@ -5,7 +5,8 @@ Route modules are a fixed list (no dynamic imports, so packaging finds them). Ea
 ROUTE_MODULES below. Handlers read `request.app.state`:
 
     db_path     Path of the session store (open it with `api.store.connect`)
-    classifier  winad Classifier (vendor rules), loaded once per launch
+    classifier  winad Classifier (vendor rules), loaded at launch; the Admin panel swaps it
+                after a rules edit (POST /api/admin/reload), so read it per request
     live        the live capture hook (U2), or None
 
 On shutdown (Ctrl+C on `winad ui`) the lifespan stops a capture started from the UI the same
@@ -30,6 +31,7 @@ from starlette.routing import BaseRoute, Route
 
 from winad.api import auth
 from winad.api.routes import (
+    admin,
     auctions,
     capture,
     console,
@@ -44,7 +46,9 @@ from winad.core.classifier import Classifier
 
 log = logging.getLogger(__name__)
 
-ROUTE_MODULES = (sessions, requests, findings, live, capture, console, creatives, auctions)
+ROUTE_MODULES = (
+    sessions, requests, findings, live, capture, console, creatives, auctions, admin,
+)  # fmt: skip
 
 
 def _error(status: int, code: str, message: str) -> JSONResponse:
