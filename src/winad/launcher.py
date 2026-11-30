@@ -6,11 +6,13 @@ import asyncio
 import fnmatch
 import json
 import os
+import plistlib
 import re
 import subprocess
 import time
 import urllib.error
 import urllib.request
+import xml.parsers.expat
 from collections.abc import Callable, Iterable
 from glob import glob
 from pathlib import Path
@@ -31,14 +33,52 @@ def _version_key(folder: Path) -> tuple[int, ...]:
     return tuple(int(n) for n in _VERSION_NUMBERS.findall(folder.name)) or (0,)
 
 
+def _info_plist(app: Path) -> dict[str, Any] | None:
+    """A macOS .app bundle's Contents/Info.plist, or None if it is missing or unreadable."""
+    try:
+        with (app / "Contents" / "Info.plist").open("rb") as handle:
+            info = plistlib.load(handle)
+    except (OSError, ValueError, xml.parsers.expat.ExpatError):
+        return None
+    return info if isinstance(info, dict) else None
+
+
+def _executable(candidate: Path) -> Path | None:
+    """`candidate` if it is a file; for a macOS .app bundle, the binary its Info.plist names."""
+    if candidate.is_file():
+        return candidate
+    if candidate.suffix.lower() == ".app" and candidate.is_dir():
+        info = _info_plist(candidate) or {}
+        name = info.get("CFBundleExecutable")
+        if isinstance(name, str):
+            binary = candidate / "Contents" / "MacOS" / name
+            if binary.is_file():
+                return binary
+    return None
+
+
+def _enclosing_bundle(exe: Path) -> Path | None:
+    """The .app bundle an executable sits in (X.app/Contents/MacOS/X), if any."""
+    contents = exe.parent.parent
+    bundle = contents.parent
+    in_bundle = exe.parent.name == "MacOS" and contents.name == "Contents"
+    return bundle if in_bundle and bundle.suffix.lower() == ".app" else None
+
+
 def resolve_exe(profile: Profile, env: dict[str, str] | None = None) -> Path:
-    """Locate the real app executable (not the Update.exe stub) for a profile."""
+    """Locate the real app executable (not the Update.exe stub) for a profile.
+
+    exe.path or exe.name may name a macOS .app bundle; its binary is used.
+    """
     spec = profile.exe
     if spec.path:
-        explicit = Path(expand_win_vars(spec.path, env))
-        if explicit.is_file():
+        explicit = _executable(Path(expand_win_vars(spec.path, env)))
+        if explicit is not None:
             return explicit
-        raise LaunchError(f"exe.path in the {profile.name} profile does not exist: {explicit}")
+        raise LaunchError(
+            f"exe.path in the {profile.name} profile does not exist: "
+            f"{expand_win_vars(spec.path, env)}"
+        )
 
     root = Path(expand_win_vars(spec.root, env))
     if not root.is_dir():
@@ -48,19 +88,19 @@ def resolve_exe(profile: Profile, env: dict[str, str] | None = None) -> Path:
         )
 
     # Velopack installs (Medal today) keep the live version in current\.
-    current = root / "current" / spec.name
-    if current.is_file():
+    current = _executable(root / "current" / spec.name)
+    if current is not None:
         return current
 
     # Squirrel installs keep one app-x.y.z folder per version; the newest wins.
     versioned = [Path(p) for p in glob(str(root / spec.version_dirs)) if Path(p).is_dir()]
     for folder in sorted(versioned, key=_version_key, reverse=True):
-        exe = folder / spec.name
-        if exe.is_file():
+        exe = _executable(folder / spec.name)
+        if exe is not None:
             return exe
 
-    direct = root / spec.name
-    if direct.is_file():
+    direct = _executable(root / spec.name)
+    if direct is not None:
         return direct
 
     raise LaunchError(
@@ -73,7 +113,12 @@ _PACKAGE_VERSION = re.compile(r"-(\d+(?:\.\d+)+)-full\.nupkg$", re.IGNORECASE)
 
 
 def app_version(exe: Path) -> str | None:
-    """Best-effort app version: newest packages/*-full.nupkg (Velopack/Squirrel), else app-x.y.z."""
+    """Best-effort app version: a Mac bundle's Info.plist, else the newest
+    packages/*-full.nupkg (Velopack/Squirrel), else the app-x.y.z folder name."""
+    bundle = _enclosing_bundle(exe)
+    if bundle is not None:
+        version = (_info_plist(bundle) or {}).get("CFBundleShortVersionString")
+        return str(version) if version else None
     for root in (exe.parent.parent, exe.parent):
         packages = root / "packages"
         if packages.is_dir():
@@ -176,8 +221,9 @@ def expand_launch_args(args: Iterable[str], env: dict[str, str] | None = None) -
 def launch(exe: Path, port: int, extra_args: Iterable[str] = ()) -> subprocess.Popen:
     """Start the app with the debugging port, detached so closing our terminal leaves it running."""
     args = [str(exe), f"--remote-debugging-port={port}", *expand_launch_args(extra_args)]
-    # Windows-only flags (0 elsewhere): no console window, and Ctrl+C in our terminal
-    # isn't forwarded to the app.
+    # Keep Ctrl+C in our terminal away from the app. Windows: no console window and a new
+    # process group (these flags are 0 elsewhere). macOS/Linux: a new session, otherwise the
+    # app shares our terminal's process group and SIGINT kills it along with WinAd.
     flags = getattr(subprocess, "DETACHED_PROCESS", 0) | getattr(
         subprocess, "CREATE_NEW_PROCESS_GROUP", 0
     )
@@ -189,6 +235,7 @@ def launch(exe: Path, port: int, extra_args: Iterable[str] = ()) -> subprocess.P
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
             creationflags=flags,
+            start_new_session=os.name != "nt",
             close_fds=True,
         )
     except OSError as exc:

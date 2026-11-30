@@ -230,6 +230,8 @@ console, creatives); vendor rules are the same as for Medal.
 - **Closing that Chrome window ends the capture** (Medal is relaunched instead; `--on-exit`
   overrides either).
 - Edge works the same way: copy `chrome.yaml` (below) with Edge's `msedge.exe` path.
+- **It runs on a Mac too.** The same command launches `/Applications/Google Chrome.app`,
+  with the data folder at `~/.local/share/winad`. Medal itself is Windows-only.
 
 Every session records the app captured (shown in the header; Chrome's version on hover) and
 the **sites visited**: the hosts of the pages loaded in a top-level tab or window, in order,
@@ -385,6 +387,10 @@ Paste the terminal output when asking for help.
   or `stop`), and `ad_pages` (the URLs whose requests count as ad traffic even from unknown
   hosts). A new file there (say `discord.yaml`) adds an app to `winad capture <name>` and to
   the Live screen's app list.
+  A `windows:`, `macos:` or `linux:` section replaces those keys on that OS only, so one
+  profile can serve both machines (see the `macos:` block in `chrome.yaml`). On a Mac,
+  `exe.path` may name the `.app` bundle, and `close_first` matches Mac process names
+  (`Discord`, `Discord Helper*`), not `.exe` names.
 
 ## Development
 

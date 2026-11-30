@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -12,6 +13,29 @@ import yaml
 from winad.paths import data_dir, packaged_names, read_packaged_text
 
 _WIN_VAR = re.compile(r"%([^%]+)%")
+
+# Optional per-OS sections in a profile. On that OS, each key in the section replaces the
+# profile's own (exe as a whole, so a Windows exe.path never leaks into a Mac launch).
+OS_SECTIONS = ("windows", "macos", "linux")
+
+
+def current_os() -> str:
+    """'windows', 'macos' or 'linux': which per-OS profile section applies here."""
+    if os.name == "nt":
+        return "windows"
+    if sys.platform == "darwin":
+        return "macos"
+    return "linux"
+
+
+def _for_os(raw: dict, os_name: str) -> dict:
+    """The profile as seen on `os_name`: its OS section applied, every OS section removed."""
+    section = raw.get(os_name) or {}
+    if not isinstance(section, dict):
+        raise ValueError(f"The {os_name} section of a profile must be a mapping")
+    merged = {k: v for k, v in raw.items() if k not in OS_SECTIONS}
+    merged.update(section)
+    return merged
 
 
 def expand_win_vars(value: str, env: dict[str, str] | None = None) -> str:
@@ -57,7 +81,8 @@ class Profile:
     on_exit: str = "relaunch"
 
     @classmethod
-    def from_dict(cls, raw: dict) -> Profile:
+    def from_dict(cls, raw: dict, os_name: str | None = None) -> Profile:
+        raw = _for_os(raw, os_name or current_os())
         exe_raw = raw.get("exe") or {}
         return cls(
             name=str(raw["name"]),
@@ -84,10 +109,10 @@ def _on_exit(value: object) -> str:
     return value
 
 
-def load_profile(name_or_path: str) -> Profile:
-    """Load a profile by name or by path to a .yaml file.
+def load_profile(name_or_path: str, os_name: str | None = None) -> Profile:
+    """Load a profile by name or by path to a .yaml file, for `os_name` (default: this OS).
 
-    Lookup order for a name: the user's override folder (%LOCALAPPDATA%\\WinAd\\profiles),
+    Lookup order for a name: the user's override folder (profiles/ in WinAd's data folder),
     then the profiles shipped with WinAd.
     """
     candidate = Path(name_or_path)
@@ -108,7 +133,7 @@ def load_profile(name_or_path: str) -> Profile:
                     "and in WinAd's built-in profiles."
                 ) from None
     raw = yaml.safe_load(text) or {}
-    return Profile.from_dict(raw)
+    return Profile.from_dict(raw, os_name)
 
 
 def list_profiles() -> list[Profile]:
