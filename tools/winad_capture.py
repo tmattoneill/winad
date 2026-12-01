@@ -55,7 +55,8 @@ def main() -> int:
 
     from winad.cli.main import app
 
-    args = ["capture", profile, *(["--label", label] if label else [])]
+    # --review no: this window opens the UI itself below, without asking.
+    args = ["capture", profile, "--review", "no", *(["--label", label] if label else [])]
     code = 0
     try:
         app(args, standalone_mode=False)
