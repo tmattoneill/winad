@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+import sys
 import time
 from datetime import datetime
 from pathlib import Path
@@ -242,17 +243,26 @@ def capture(
         ),
     ] = False,
     debug: Annotated[bool, typer.Option(help="Debug logging to stderr")] = False,
+    review: Annotated[
+        str,
+        typer.Option(
+            help="Open the results in `winad ui` when done: ask (only in a terminal), yes, or no"
+        ),
+    ] = "ask",
 ) -> None:
     """Capture the app's traffic, console and bodies into the database until stopped.
 
     Press Ctrl+C to stop: the session is saved and analysed, and the app is closed (if WinAd
     launched it). Closing the app's window doesn't stop a capture; Medal keeps running in the tray.
+    Then WinAd asks whether to open the results in your browser (see --review).
     """
     from winad.capture.session import CaptureSession, LiveApp
     from winad.storage.db import Store
 
     if on_exit is not None and on_exit not in ("relaunch", "stop"):
         raise typer.BadParameter("--on-exit must be 'relaunch' or 'stop'")
+    if review not in ("ask", "yes", "no"):
+        raise typer.BadParameter("--review must be 'ask', 'yes' or 'no'")
     _setup_logging(debug)
     console = Console(highlight=False)
     out = RichOutput(console, time.monotonic())
@@ -308,7 +318,26 @@ def capture(
     )
     counts = _analyse(_db_path(db), result.session_id)
     out.text(f"Analysed: {_describe_counts(counts)}")
-    out.text(f"Next: winad check --session {result.session_id}")
+    if _wants_review(review):
+        out.text("Opening the results in your browser ... (Ctrl+C here when done)")
+        ui(session=result.session_id, db=db)
+    else:
+        out.text(f"Next: winad ui --session {result.session_id}  (or winad check)")
+
+
+def _wants_review(review: str, interactive: bool | None = None) -> bool:
+    """Whether to open `winad ui` after a capture. 'ask' asks only when a person is at a
+    terminal; a script, pipe or scheduled run never blocks on the question."""
+    if review != "ask":
+        return review == "yes"
+    if interactive is None:
+        interactive = sys.stdin.isatty() and sys.stdout.isatty()
+    if not interactive:
+        return False
+    try:
+        return typer.confirm("\nOpen the results in your browser?", default=True)
+    except (typer.Abort, KeyboardInterrupt, EOFError):  # Ctrl+C or Ctrl+D at the question
+        return False
 
 
 def _analyse(db_path: Path, session_id: int) -> dict[str, int]:

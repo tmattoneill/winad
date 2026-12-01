@@ -281,7 +281,9 @@ The server binds to `127.0.0.1:8765` (the next free port if taken) and makes a n
 token each launch; the printed URL carries it (`?token=...`), so open that exact link (with
 `--listen`, the same link with this machine's IP). Ctrl+C stops the server; if a capture was
 started from the Live screen, Ctrl+C first stops it the same way as `winad capture` does
-(session saved and analysed, Medal closed). Captures started from the desktop shortcut
+(session saved and analysed, Medal closed). When a `winad capture` in a terminal ends, it asks
+whether to open the UI on that session (Enter means yes); `--review yes` or `--review no` skips
+the question, and scripts are never asked. Captures started from the desktop shortcut
 (`tools/winad_capture.py`) open the UI on their session automatically after Ctrl+C.
 
 Developing the front end (Vite dev server, hot reload, building `ui_dist`): see
