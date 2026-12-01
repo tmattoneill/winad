@@ -32,6 +32,12 @@ function bid(cpm: number, t: number, late = false) {
 }
 
 export function sampleAuction(): Auction {
+  // Prebid Server returned 0.95; Prebid ran the auction on 0.90: a bid adjustment.
+  const adjusted = {
+    ...bid(0.9, 310),
+    bidder_bid: { cpm: 0.95, currency: "USD", via: "pbs" as const },
+    price_step: { kind: "adjusted" as const, pct: -5.3 },
+  };
   return {
     id: "a1",
     n: 1,
@@ -49,13 +55,13 @@ export function sampleAuction(): Auction {
       bidder("onetag", "late", 16, 1505, { late_bid: bid(2.1, 1720, true) }),
       bidder("rubicon", "bid", 12, 400, { top: bid(1.2, 400), requests: [{ row: 22, host: "r", method: "GET", status: 200, failed: false, start_ms: 22, end_ms: 402, ms: 380, source: "network" }], join: "vendor+time" }),
       bidder("pubmatic", "won", 10, 212, { top: bid(1.84, 212), requests: [{ row: 21, host: "p", method: "POST", status: 200, failed: false, start_ms: 20, end_ms: 215, ms: 195, source: "network" }], join: "tid" }),
-      bidder("ttd_s2s", "bid", 5, 310, { source: "s2s", pbs_seat: true, top: bid(0.9, 310) }),
+      bidder("ttd_s2s", "bid", 5, 310, { source: "s2s", pbs_seat: true, top: adjusted }),
     ],
     pbs: [
       {
         row: 30, host: "pbs.example", method: "POST", status: 200, failed: false, start_ms: 8, end_ms: 308, ms: 300, source: "network",
         seats: [
-          { seat: "ttd_s2s", vendor: "The Trade Desk", ms: 180, start_ms: 8, end_ms: 188, outcome: "bid", bids: [], hook_bid: bid(0.9, 310), hook_bidder: "ttd_s2s", errors: [], source: "hook" },
+          { seat: "ttd_s2s", vendor: "The Trade Desk", ms: 180, start_ms: 8, end_ms: 188, outcome: "bid", bids: [], hook_bid: adjusted, hook_bidder: "ttd_s2s", errors: [], source: "hook" },
           { seat: "openx_s2s", vendor: "OpenX", ms: 120, start_ms: 8, end_ms: 128, outcome: "no_bid", bids: [], hook_bid: null, hook_bidder: null, errors: [], source: "network" },
         ],
         seats_called: 2, seats_bid: 1, parsed: true,

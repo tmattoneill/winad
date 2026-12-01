@@ -132,7 +132,13 @@ def render_vendor(console: Console, v: dict[str, Any]) -> None:
     table.add_row("timeouts", "", _n(h["timeouts"]))
     table.add_row("late bids (after timeout)", "", _n(h.get("late_bids")))
     table.add_row("won", "", _n(h["won"]))
-    table.add_row("prices min / median / max", _prices(d["bid_prices"]), _prices(h["bid_prices"]))
+    # Network: the bidder's bid in its own response. Hooks: the Prebid CPM (after conversion
+    # and any bid adjustment). Neither is what was paid.
+    table.add_row(
+        "bidder's bid / Prebid CPM: min / median / max",
+        _prices(d["bid_prices"]),
+        _prices(h["bid_prices"]),
+    )
     table.add_row(
         "latency median / p95 ms",
         f"{_n(d['latency_ms']['median'])} / {_n(d['latency_ms']['p95'])}",
@@ -147,7 +153,7 @@ def render_vendor(console: Console, v: dict[str, Any]) -> None:
     if pbs["called"] or pbs["seat_bids"]:
         console.print(Text(
             f"Via Prebid Server: called {pbs['called']} times (median {_n(pbs['response_ms'])} ms), "
-            f"{pbs['seat_bids']} bids, prices {_prices(pbs['seat_prices'])}"
+            f"{pbs['seat_bids']} bids, Prebid Server's bids {_prices(pbs['seat_prices'])}"
         ))  # fmt: skip
         for err in pbs["errors"]:
             console.print(Text(f"  PBS error: {err}", style="yellow"))
@@ -155,7 +161,8 @@ def render_vendor(console: Console, v: dict[str, Any]) -> None:
     if b["bids"]:
         console.print(
             Text(
-                f"As a buyer: {b['bids']} bids through {_kv(b['through'])}; prices {_prices(b['prices'])}"
+                f"As a buyer: {b['bids']} bids through {_kv(b['through'])}; "
+                f"those SSPs' bids {_prices(b['prices'])}"
             )
         )
     s = v["syncs"]

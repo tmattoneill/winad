@@ -184,7 +184,8 @@ def _apply_bid(item: dict[str, Any], m: dict[str, Any] | None, hooks: dict[str, 
         item["adomain"] = [d for d in m["adomain"] if isinstance(d, str)]
         item["crid"] = str(m["crid"]) if m["crid"] is not None else None
         item["price"], item["currency"] = m["price"], m["currency"]
-        item["price_source"] = "bid response"
+        # Prebid's VAST cache holds the winning bid's Prebid CPM, not the bidder's own bid.
+        item["price_source"] = "hook" if m.get("source") == "vast_cache" else "bid response"
         item["buyers"] = sorted(set(item["buyers"]) | set(m["buyers"]))
         item["markup_id"] = m["sha256"]
     crid = item.get("crid")

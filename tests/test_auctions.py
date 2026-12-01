@@ -119,7 +119,8 @@ def build_auction_store(db: Path) -> dict[str, Any]:
                   "bid_request": {"format": "openrtb"},
                   "bid_response": {
                       "format": "openrtb", "no_bid": False,
-                      "bids": [{"price": 0.95, "seat": "ttd_s2s", "adomain": ["brand.example"],
+                      "bids": [{"price": 0.95, "currency": "USD", "seat": "ttd_s2s",
+                                "adomain": ["brand.example"],
                                 "buyers": ["The Trade Desk"], "size": "300x250"}],
                       "pbs": {"responsetimemillis": {"ttd_s2s": 180, "openx_s2s": 120,
                                                      "cache": 3}},
@@ -331,7 +332,83 @@ def test_gam_join_render_and_viewable(built: dict[str, Any]) -> None:
     assert u["winner"]["bidder"] == "pubmatic"
     assert u["prebid_render"]["ok"] is True
     assert a["summary"]["result"] == "viewable"
-    assert any("hb_pb 1.80" in n["text"] for n in a["notes"])
+    # The price chain, ending with what WinAd can't see. The network bid names no currency.
+    assert {
+        "level": "info",
+        "text": "div-1: pubmatic won in Prebid. bidder's bid 1.84 → Prebid CPM $1.84 → "
+        "GAM price bucket 1.80 → paid: not visible to WinAd.",
+    } in a["notes"]
+
+
+def test_bidder_bid_beside_prebid_cpm(built: dict[str, Any]) -> None:
+    a = _auction(built, A1)
+    pub = _bidder(a, "pubmatic")["top"]
+    # Same price, the network's currency unknown: nothing to explain.
+    assert pub["bidder_bid"] == {"cpm": 1.84, "currency": None, "via": "bidder"}
+    assert pub["price_step"] == {"kind": "same", "pct": None}
+    assert a["ad_units"][0]["winner"]["price_step"] == {"kind": "same", "pct": None}
+    ttd = _bidder(a, "ttd_s2s")["top"]
+    # Prebid Server returned 0.95 USD; Prebid ran the auction on 0.90: a bid adjustment.
+    assert ttd["bidder_bid"] == {"cpm": 0.95, "currency": "USD", "via": "pbs"}
+    assert ttd["price_step"] == {"kind": "adjusted", "pct": -5.3}
+    seat = next(s for s in a["pbs"][0]["seats"] if s["seat"] == "ttd_s2s")
+    assert seat["hook_bid"]["price_step"]["kind"] == "adjusted"  # same bid, shown on the seat
+    # rubicon's request has no parsed body: no bidder's bid rather than a guess.
+    assert _bidder(a, "rubicon")["top"]["bidder_bid"] is None
+
+
+def test_price_step_kinds() -> None:
+    from winad.analysis.auctions import price_step
+
+    assert price_step(1.0, "USD", 1.004, "USD") == {"kind": "same", "pct": None}
+    assert price_step(2.0, "USD", 1.7, "USD") == {"kind": "adjusted", "pct": -15.0}
+    assert price_step(1.0, "USD", 1.1, "usd") == {"kind": "adjusted", "pct": 10.0}
+    assert price_step(1.0, "EUR", 1.08, "USD") == {"kind": "converted", "pct": None}
+    assert price_step(1.0, None, 0.9, "USD") == {"kind": "unclear", "pct": None}
+    assert price_step(1.0, None, 1.0, "USD") == {"kind": "same", "pct": None}
+
+
+def test_pair_bid_never_guesses() -> None:
+    from winad.analysis.auctions import _pair_bid
+
+    hook = {"cpm": 1.36, "creative_id": "c1", "size": "300x250"}
+    net = [
+        {"cpm": 1.40, "creative_id": "c1", "size": "300x250"},
+        {"cpm": 1.36, "creative_id": "c1", "size": "728x90"},
+        {"cpm": 1.36, "creative_id": "c2", "size": "300x250"},
+    ]
+    # Same creative id first, then the closest price among those.
+    assert _pair_bid(hook, net) is net[1]
+    # Creative ids on both sides that never match: no pairing.
+    assert _pair_bid({**hook, "creative_id": "zz"}, net) is None
+    # No ids: same size, closest price.
+    plain = [{"cpm": 0.5, "size": "300x250"}, {"cpm": 2.0, "size": "300x250"}]
+    assert _pair_bid({"cpm": 1.9, "size": "300x250"}, plain) is plain[1]
+    # Several bids with nothing to tell them apart: no pairing.
+    assert _pair_bid({"cpm": 1.0}, [{"cpm": 1.0}, {"cpm": 2.0}]) is None
+    assert _pair_bid({"cpm": 1.0}, [{"cpm": 1.2}]) == {"cpm": 1.2}
+
+
+def test_price_chain_words() -> None:
+    from winad.core.money import price_chain
+
+    bid = {
+        "cpm": 1.36,
+        "currency": "USD",
+        "bidder_bid": {"cpm": 1.6, "currency": "USD", "via": "bidder"},
+        "price_step": {"kind": "adjusted", "pct": -15.0},
+    }
+    assert price_chain(bid, "1.30") == (
+        "bidder's bid $1.60 → Prebid CPM $1.36 (−15% in Prebid) → GAM price bucket 1.30 → "
+        "paid: not visible to WinAd"
+    )
+    converted = {**bid, "bidder_bid": {"cpm": 1.25, "currency": "EUR", "via": "pbs"},
+                 "price_step": {"kind": "converted", "pct": None}}  # fmt: skip
+    assert price_chain(converted, None) == (
+        "Prebid Server's bid €1.25 → Prebid CPM $1.36 (converted from EUR) → "
+        "GAM price bucket not seen → paid: not visible to WinAd"
+    )
+    assert price_chain({"cpm": 0.5, "currency": None}, None).startswith("Prebid CPM 0.50 →")
 
 
 def test_refresh_joins_by_unit_and_time(built: dict[str, Any]) -> None:

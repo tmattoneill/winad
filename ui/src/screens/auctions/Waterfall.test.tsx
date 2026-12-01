@@ -27,10 +27,23 @@ describe("Waterfall", () => {
   it("labels outcomes in words, not colour alone", () => {
     render(<Waterfall auction={sampleAuction()} />);
     expect(screen.getByText(/WON/)).toBeTruthy();
-    expect(screen.getByText(/late bid \$2\.10 at 1,720 ms/)).toBeTruthy();
+    expect(screen.getByText(/late bid \(Prebid CPM \$2\.10\) at 1,720 ms/)).toBeTruthy();
     expect(screen.getByText(/2 seats called, 1 bid/)).toBeTruthy();
     expect(screen.getByText(/rendered 300x250, viewable at \+4,000 ms/)).toBeTruthy();
     expect(screen.getByText(/joined by hb_adid/)).toBeTruthy();
+  });
+
+  it("names every price, and says why the Prebid CPM differs from the bidder's bid", () => {
+    render(<Waterfall auction={sampleAuction()} />);
+    // Hook bids are Prebid CPMs; the adjusted one (drawn as its Prebid Server seat) says so.
+    expect(screen.getAllByText("Prebid CPM").length).toBeGreaterThan(2);
+    const steps = screen.getAllByTestId("price-step");
+    expect(steps.map((s) => s.textContent?.trim())).toEqual(["−5.3% in Prebid"]);
+    expect(steps[0]?.getAttribute("title")).toBe(
+      "Prebid Server's bid $0.950 → Prebid CPM $0.900 (−5.3% in Prebid) → paid: not visible to WinAd",
+    );
+    // GAM gets the price bucket, named as such, never a bare hb_pb.
+    expect(screen.getByText("GAM price bucket 1.80")).toBeTruthy();
   });
 
   it("says how each bidder's request was joined", () => {

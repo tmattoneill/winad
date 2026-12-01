@@ -257,14 +257,14 @@ def test_rules_and_ranking(synthetic) -> None:
     [late] = rules["bid.late"]
     assert late.subject == "Index Exchange" and late.auction == "A1"
     assert late.as_dict()["auction"] == "A1"
-    assert "$2.50 CPM, 500 ms late, higher than the bid that won" in late.detail
+    assert "Prebid CPM $2.50, 500 ms late, higher than the bid that won" in late.detail
     assert late.impact["value_at_risk"] == [
         {"currency": "USD", "value": 0.0025, "upper_bound": True}
     ]
     [render] = rules["render.failed"]
     assert render.title == "Ad render failed 1 time" and "exception" in render.detail
     [best] = rules["insight.highest_bid"]
-    assert best.title == "Highest bid: $2.50 CPM from Index Exchange"
+    assert best.title == "Highest Prebid CPM: $2.50 from Index Exchange"
     [adv] = rules["insight.top_advertisers"]
     assert adv.title == "Top advertiser: brand.example (1 win)"
     # ranked: severity first

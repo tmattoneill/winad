@@ -42,6 +42,7 @@ Each row is a comparison. "Observed" is always from a WinAd session on this mach
 | Is a bidder's server path firing on this machine? | Client call vs Prebid Server seat per bidder | `x` vs `x_s2s` both active in production | Wrapper |
 | Were all ad units requested? | GAM ad unit paths requested | Ad unit paths with requests in production | Wrapper |
 | Are the sizes and media types what production serves? | Sizes and media types in bids and renders | Sizes and media types with impressions | Wrapper |
+| Do a bidder's winning Prebid CPMs here look like what it earns in production? | Prebid CPM of each rendered Prebid win, per bidder (and ad unit) | Aditude `CPM` per `BIDDER` (and `AD_UNIT_PATH`), the 10-minute windows the session covers, labelled "Aditude CPM (all traffic)" ([spec section 3](ui-ux-spec.md)) | Wrapper |
 | Is every seller that got a bid request authorised? | SSPs called, and the seller IDs in their bid requests | Ad systems and account IDs listed | ads.txt |
 | Which authorised direct sellers never appeared? | SSPs called | `DIRECT` lines | ads.txt |
 | Which unknown hosts are probably SSPs? | Unclassified hosts in ad context | Ad system domains WinAd has no rule for | ads.txt |
@@ -265,8 +266,8 @@ Managing it:
 | E2 | Mapping layer and `winad enrich map`, tested against a synthetic wrapper file | Resolution order and coverage figure proven by tests; unmapped values are listed, not lost. **Built 29 Nov:** `winad/enrich/mapping.py`, `tests/test_enrich_mapping.py`. Coverage is the impression-weighted share of *bidder* values resolved to a WinAd vendor; channels and ignored values are counted beside it, not in it. An empty `--stub` entry counts as unmapped. `--stub` rewrites the file (comments are not kept) after saving `<name>.yaml.bak` |
 | E3 | ads.txt source, `ads_txt` domains on vendor rules, the three ads.txt comparisons | A Medal session lists sellers called but not authorised, direct sellers never seen, and a test fixture with a malformed line reports it. **Built 29 Nov:** `winad/enrich/adstxt.py`, `compare_adstxt.py`, `session.py`, `sources/ads_txt.py`, `winad enrich compare`; `tests/test_enrich_adstxt.py` replays the redacted Medal fixture end to end with a fake fetcher. First live run is under "What ads.txt teaches the classifier" |
 | E4 | Sincera source and the three Sincera comparisons | A Medal session shows observed refresh beside Sincera's (expect about 30 s vs 33 s) |
-| E5 | Aditude source (v2 metrics endpoint) filling baseline rows; first mapping file for this deployment | Mapping coverage above 95% of impressions; "expected but not seen" bidder list matches a manual check |
-| E6 | Surfacing: `winad check` rows, a "Reference" section in the HTML report, optional dashboard columns | Report renders identically without enrichment, and with it adds only the Reference section |
+| E5 | Aditude source (v2 metrics endpoint) filling baseline rows; first mapping file for this deployment | Mapping coverage above 95% of impressions; "expected but not seen" bidder list matches a manual check; whether Aditude's `CPM` is net or gross, and how far behind real time it runs, confirmed against GAM and written here before any CPM comparison ships |
+| E6 | Surfacing: `winad check` rows, a "Reference" section in the HTML report, optional dashboard columns; "Aditude CPM (all traffic)" in grey beside a bidder's observed Prebid CPM on the Brief | Report renders identically without enrichment, and with it adds only the Reference section; the CPM reference never appears without the observed value beside it |
 
 E1 to E3 need no keys and no vendor. E4 and E5 are independent of each other.
 

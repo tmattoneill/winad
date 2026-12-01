@@ -3,6 +3,7 @@
 import type { BidderRow, BidderState } from "../../api/live";
 import Table, { type Column } from "../../components/Table";
 import { fmtInt, fmtMoney, fmtMs } from "../../components/format";
+import { PREBID_CPM, PRICE_HELP } from "../../components/prices";
 import Sparkline from "./Sparkline";
 
 const STATE_VIEW: Record<BidderState, { glyph: string; label: string; tone: string; title: string }> = {
@@ -15,7 +16,6 @@ const STATE_VIEW: Record<BidderState, { glyph: string; label: string; tone: stri
 
 const num = (n: number | null | undefined) => (n === null || n === undefined ? "–" : fmtInt(n));
 const ms = (n: number | null) => (n === null ? "–" : fmtMs(n).replace(" ms", ""));
-const cpm = (n: number | null) => fmtMoney(n, null);
 
 function obsCell(row: BidderRow) {
   if (row.obs_value === null) return "–";
@@ -78,8 +78,8 @@ export default function BidderTable({
     { key: "errors", header: "Err", width: "44px", align: "right", mono: true, sortKey: "errors", render: (r) => <span className={r.errors ? "warn" : undefined}>{r.errors}</span> },
     { key: "median_ms", header: "Med ms", width: "64px", align: "right", mono: true, sortKey: "median_ms", render: (r) => ms(r.median_ms), title: (r) => (r.latency_source ? `from ${r.latency_source}` : undefined) },
     { key: "p95_ms", header: "P95 ms", width: "64px", align: "right", mono: true, sortKey: "p95_ms", render: (r) => <span className={r.p95_ms !== null && r.p95_ms > 1000 ? "warn" : undefined}>{ms(r.p95_ms)}</span> },
-    { key: "last_cpm", header: "Last $", width: "60px", align: "right", mono: true, sortKey: "last_cpm", render: (r) => cpm(r.last_cpm), title: (r) => (r.currency ? `bid CPM (hook), ${r.currency}` : undefined) },
-    { key: "max_cpm", header: "Max $", width: "60px", align: "right", mono: true, sortKey: "max_cpm", render: (r) => cpm(r.max_cpm) },
+    { key: "last_cpm", header: <span title={`Last ${PRICE_HELP.prebid}`}>Last CPM</span>, width: "64px", align: "right", mono: true, sortKey: "last_cpm", render: (r) => fmtMoney(r.last_cpm, r.currency), title: (r) => `last ${PREBID_CPM}${r.currency ? ` (${r.currency})` : ""}; a bid, not what was paid` },
+    { key: "max_cpm", header: <span title={`Highest ${PRICE_HELP.prebid}`}>Max CPM</span>, width: "64px", align: "right", mono: true, sortKey: "max_cpm", render: (r) => fmtMoney(r.max_cpm, r.currency), title: (r) => `highest ${PREBID_CPM}${r.currency ? ` (${r.currency})` : ""}; a bid, not what was paid` },
     { key: "obs", header: "Obs. $", width: "86px", align: "right", mono: true, sortKey: "obs", render: obsCell, title: (r) => (r.obs.length ? `observed Prebid value from ${r.rendered} rendered wins: ${r.obs.map((o) => `${o.value} ${o.currency}`).join(", ")} (not revenue)` : undefined) },
     { key: "spark", header: spanLabel, width: "112px", render: (r) => <Sparkline values={r.spark} title={`bids per ${Math.round(sparkSpan / 60)} s bucket, last ${spanLabel}`} /> },
     {

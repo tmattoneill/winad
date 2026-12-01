@@ -96,6 +96,8 @@ describe("creatives display logic", () => {
   it("copies a creative as a note", () => {
     const note = creativeAsNote(creative(), 3);
     expect(note.split("\n")[0]).toBe("Creative image 300x250 served 11x (WinAd session 3)");
-    expect(note).toContain("price: $1.84 cpm (hook)");
+    expect(note).toContain("Prebid CPM: $1.84");
+    const fromResponse = creativeAsNote(creative({ price_source: "bid response" }), 7);
+    expect(fromResponse).toContain("bidder's bid: $1.84");
   });
 });

@@ -53,7 +53,7 @@ export default function EventTail({ lines, followed, onOpen, tall }: EventTailPr
             <span className={`tail-tag ${TAG_TONE[l.tag]}`}>{l.tag}</span>
             <span className="tail-who">{l.who}</span>
             <span className="tail-where">{l.where}</span>
-            <span className="tail-cpm">{l.cpm !== null ? fmtMoney(l.cpm, l.currency ?? "USD") : ""}</span>
+            <span className="tail-cpm">{l.cpm !== null ? fmtMoney(l.cpm, l.currency) : ""}</span>
             <span className="tail-ms">{l.ms !== null ? `${Math.round(l.ms).toLocaleString("en-US")} ms` : ""}</span>
             <span className="tail-detail">{l.detail}</span>
           </div>

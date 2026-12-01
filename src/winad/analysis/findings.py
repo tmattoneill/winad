@@ -32,9 +32,11 @@ from urllib.parse import urlsplit
 
 from winad.analysis import checks
 from winad.analysis import ids as ids_mod
+from winad.analysis.auctions import price_pairs, stitch_session
 from winad.analysis.checks import SessionData
 from winad.analysis.ids import provider
 from winad.core.classifier import Classifier
+from winad.core.money import money
 from winad.core.query import compile_query
 
 SEVERITIES = ("critical", "warn", "info", "insight")
@@ -124,19 +126,6 @@ def _pct(part: float, whole: float) -> float | None:
 
 def _quote(value: str) -> str:
     return f'"{value}"' if re.search(r"[\s,]", value) else value
-
-
-def _money(value: float, currency: str | None, *, cpm: bool = False) -> str:
-    """Like the UI's fmtMoney: decimals adapt to size, so a tiny value is never "$0.000".
-    CPMs get two decimals ("$0.20")."""
-    symbol = {"USD": "$", "EUR": "€", "GBP": "£"}.get((currency or "").upper())
-    a = abs(value)
-    if cpm:
-        digits = 2 if a >= 0.1 else 3
-    else:
-        digits = 0 if a >= 100 else 2 if a >= 1 else 3 if a >= 0.01 or a == 0 else 5
-    text = f"{value:.{digits}f}"
-    return f"{symbol}{text}" if symbol else f"{text} {currency or ''}".strip()
 
 
 def _risk(values: list[tuple[float | None, str | None]]) -> list[dict[str, Any]]:
@@ -775,13 +764,13 @@ def _late_bids(ctx: Context) -> list[Finding]:
     risk = _risk([(b["cpm"], b["currency"]) for b in late])
     first = f"{b0['vendor']}"
     if b0["cpm"]:
-        first += f", {_money(b0['cpm'], b0['currency'], cpm=True)} CPM"
+        first += f", Prebid CPM {money(b0['cpm'], b0['currency'], cpm=True)}"
     if b0["late_ms"]:
         first += f", {b0['late_ms']:,} ms late"
     if b0["beats_winner"]:
         first += ", higher than the bid that won"
     auctions = {b["auction_id"] for b in late}
-    risk_text = ", ".join(_money(r["value"], r["currency"]) for r in risk)
+    risk_text = ", ".join(money(r["value"], r["currency"]) for r in risk)
     return [
         Finding(
             "bid.late", "warn", vendors[0] if len(vendors) == 1 else "bidders",
@@ -800,6 +789,94 @@ def _late_bids(ctx: Context) -> list[Finding]:
             auction=b0["auction_id"] or None,
         )
     ]  # fmt: skip
+
+
+# -- prices: bidder's bid vs Prebid CPM (spec section 3) -----------------------------------------
+
+# A bidder needs this many bids with a bidder's bid beside them before WinAd judges its prices.
+PRICE_MIN_PAIRS = 3
+# "Steady": this share of its paired bids adjusted, all within this many points of each other.
+ADJUSTED_SHARE = 0.8
+ADJUSTED_SPREAD_PTS = 2.0
+# Unexplained differences on this share of paired bids is a mismatch worth a look.
+MISMATCH_SHARE = 0.2
+
+
+def _price_findings(ctx: Context) -> list[Finding]:
+    """Bid adjustments and unexplained price differences, per bidder, from the stitched
+    auctions (each hook bid paired with the bid in the bidder's own response)."""
+    out = []
+    pairs = price_pairs(stitch_session(ctx.db, ctx.session_id, ctx.classifier))
+    for code, bids in sorted(pairs.items()):
+        if len(bids) < PRICE_MIN_PAIRS:
+            continue
+        vendor = bids[0]["vendor"]
+        if not vendor:
+            name = code
+        else:
+            name = vendor if vendor.lower() == code.lower() else f"{vendor} ({code})"
+        adjusted = [b for b in bids if b["price_step"]["kind"] == "adjusted"]
+        unclear = [b for b in bids if b["price_step"]["kind"] == "unclear"]
+        pcts = sorted(b["price_step"]["pct"] for b in adjusted)
+        steady = (
+            len(adjusted) >= ADJUSTED_SHARE * len(bids)
+            and pcts[-1] - pcts[0] <= ADJUSTED_SPREAD_PTS
+            and (pcts[0] > 0) == (pcts[-1] > 0)
+        )
+        auction_ids = {b["auction_id"] for b in bids}
+        items = [
+            {"auction_id": b["auction_id"], "ad_unit": b.get("unit"),
+             "bidders_bid": b["bidder_bid"]["cpm"], "bidders_currency": b["bidder_bid"]["currency"],
+             "prebid_cpm": b["cpm"], "currency": b["currency"], "kind": b["price_step"]["kind"],
+             "pct": b["price_step"]["pct"]}
+            for b in bids[:20]
+        ]  # fmt: skip
+        evidence = ctx.evidence(
+            "is:bid " + ctx.vendor_terms([vendor]) if vendor else None,
+            len(bids), _plural(len(bids), "bid") + " with the bidder's bid beside it", "hook",
+            note="The bidder's HTTP bid requests; each bid's two prices are on the Auctions "
+            "screen (open the auction, then the bidder's row).",
+        )  # fmt: skip
+        impact = {"auctions_affected": len(auction_ids),
+                  "auctions_share": len(auction_ids) / len(ctx.auctions) if ctx.auctions else None}  # fmt: skip
+        if steady:
+            median = pcts[len(pcts) // 2]
+            lowers = median < 0
+            spread = f" (range {pcts[0]:+g}% to {pcts[-1]:+g}%)" if pcts[0] != pcts[-1] else ""
+            out.append(Finding(
+                "bid.adjusted", "info" if lowers else "warn", code,
+                f"Prebid {'lowers' if lowers else 'raises'} {name}'s bids by {abs(median):g}% "
+                "before the auction",
+                f"On {len(adjusted)} of {len(bids)} bids the Prebid CPM was {abs(median):g}% "
+                f"{'below' if lowers else 'above'} the bidder's bid{spread}, in the same currency. "
+                "That is a bid adjustment (bidCpmAdjustment). It applies before the auction and "
+                "the GAM price bucket, so it changes who wins and what GAM sees. "
+                "Neither number is what was paid.",
+                evidence, impact, "hook",
+                ("Confirm it's intended: lowering a bidder that bids gross to net is normal; "
+                 "otherwise it costs this bidder auctions it should win.") if lowers else
+                ("Check bidCpmAdjustment for this bidder: raising its bids lets it win at prices "
+                 "it did not bid, above what it will pay."),
+                items=items, auction=bids[0]["auction_id"],
+            ))  # fmt: skip
+            continue
+        odd = adjusted + unclear
+        if len(odd) >= MISMATCH_SHARE * len(bids):
+            out.append(Finding(
+                "bid.price_mismatch", "warn", code,
+                f"{name}: Prebid CPM and the bidder's bid differ with no pattern",
+                f"On {len(odd)} of {len(bids)} bids the Prebid CPM differs from the bidder's bid "
+                "in its own response"
+                + (f", by {pcts[0]:+g}% to {pcts[-1]:+g}%" if pcts else "")
+                + (f"; {len(unclear)} name no currency, so a conversion can't be ruled out"
+                   if unclear else "")
+                + ". A steady bid adjustment would show one percentage; this doesn't.",
+                evidence, impact, "hook",
+                "Open one of the auctions and compare the bidder's response with the Prebid "
+                "CPM; check the bidder's adapter, currency and bidCpmAdjustment.",
+                items=items, auction=odd[0]["auction_id"],
+            ))  # fmt: skip
+    return out
 
 
 # -- capture health ------------------------------------------------------------------------------
@@ -1062,8 +1139,9 @@ def _insights(ctx: Context, advertisers: dict[str, Any]) -> list[Finding]:
             where += f" on {best['ad_unit']}"
         out.append(Finding(
             "insight.highest_bid", "insight", best["vendor"],
-            f"Highest bid: {_money(best['cpm'], best['currency'], cpm=True)} CPM from {best['vendor']}",
-            (f"{where.strip()}. " if where.strip() else "") + "A bid CPM, not what was paid.",
+            f"Highest {'Prebid CPM' if best['source'] == 'hook' else "bidder's bid"}: "
+            f"{money(best['cpm'], best['currency'], cpm=True)} from {best['vendor']}",
+            (f"{where.strip()}. " if where.strip() else "") + "A bid, not what was paid.",
             ctx.evidence("is:bid " + ctx.vendor_terms([best["vendor"]]), 1, "1 bid", best["source"],
                          note="The bidder's HTTP bid requests."),
             {}, best["source"], "None: context for the numbers above.", items=[best],
@@ -1120,6 +1198,7 @@ def session_findings(db: sqlite3.Connection, session_id: int, classifier: Classi
         *_from_flags(ctx, covered),
         *_console_errors(ctx, console, covered),
         *_late_bids(ctx),
+        *_price_findings(ctx),
     ]
     health = capture_health(ctx)
     found.extend(_capture(ctx, health))
@@ -1284,7 +1363,7 @@ def kpis(db: sqlite3.Connection, session_id: int, classifier: Classifier) -> dic
     out["observed_value_per_hour"] = _kpi(
         "Observed value / hour", round(value / hours, 6) if cpms and hours > 0 else None, "obs.",
         "hook" if cpms else None,
-        f"{_money(value, cur)} observed Prebid value over {hours * 60:.1f} min; not revenue{others}"
+        f"{money(value, cur)} observed Prebid value over {hours * 60:.1f} min; not revenue{others}"
         if cpms else "No rendered Prebid wins",
         currency=cur,
     )  # fmt: skip

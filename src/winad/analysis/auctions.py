@@ -63,6 +63,7 @@ from urllib.parse import urlsplit
 
 from winad.analysis import gam
 from winad.core.classifier import Classifier
+from winad.core.money import price_chain
 from winad.core.outcome import row_failed
 
 # -- timing-based grouping (sessions without hooks; also tools/dashboard_export.py) ---------
@@ -306,7 +307,13 @@ def _bid_from_event(e: Mapping[str, Any], t0: float, late: bool = False) -> dict
         "creative_id": d.get("creativeId"),
         "late": late,
         "source": "hook",
+        "original_cpm": _number(d.get("originalCpm")),
+        "original_currency": d.get("originalCurrency"),
     }
+
+
+def _number(value: Any) -> float | None:
+    return float(value) if isinstance(value, int | float) and not isinstance(value, bool) else None
 
 
 def _network_bid(b: Mapping[str, Any]) -> dict[str, Any]:
@@ -457,6 +464,83 @@ def _seat_by_time(b: dict[str, Any], pbs: list[dict[str, Any]]) -> None:
 def _seat_cpm(seat: Mapping[str, Any]) -> float | None:
     best = _best(([seat["hook_bid"]] if seat["hook_bid"] else []) + seat["bids"])
     return best["cpm"] if best else None
+
+
+# -- prices: the bidder's bid beside the Prebid CPM (spec section 3) -----------------------
+
+# A Prebid CPM within this share of the bidder's bid is the bidder's bid, rounded.
+SAME_PRICE_TOLERANCE = 0.005
+
+
+def _pair_bid(bid: Mapping[str, Any], network: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The network bid a hook bid came from: same creative id where both sides have one,
+    else same size, else the only bid; the closest price among those. None when nothing
+    pairs safely (better no "bidder's bid" than the wrong one)."""
+    priced = [n for n in network if n.get("cpm") is not None]
+    crid = bid.get("creative_id")
+    if crid is not None and any(n.get("creative_id") is not None for n in priced):
+        group = [n for n in priced if str(n.get("creative_id")) == str(crid)]
+    elif bid.get("size") and any(n.get("size") for n in priced):
+        group = [n for n in priced if n.get("size") == bid["size"]]
+    else:
+        group = priced if len(priced) == 1 else []
+    if not group or bid.get("cpm") is None:
+        return None
+    return min(group, key=lambda n: abs(float(n["cpm"]) - float(bid["cpm"])))
+
+
+def price_step(
+    bidder_cpm: float, bidder_cur: str | None, prebid_cpm: float, prebid_cur: str | None
+) -> dict[str, Any]:
+    """How the Prebid CPM relates to the bidder's bid: "same" (within 0.5%), "adjusted" (same
+    currency, `pct` = the change Prebid made), "converted" (currencies differ), or "unclear"
+    (a currency is missing and the prices differ)."""
+    close = bidder_cpm > 0 and abs(prebid_cpm / bidder_cpm - 1) <= SAME_PRICE_TOLERANCE
+    a, b = (bidder_cur or "").upper(), (prebid_cur or "").upper()
+    if a and b and a != b:
+        return {"kind": "converted", "pct": None}
+    if close or bidder_cpm == prebid_cpm:
+        return {"kind": "same", "pct": None}
+    if not (a and b) or bidder_cpm <= 0:
+        return {"kind": "unclear", "pct": None}
+    return {"kind": "adjusted", "pct": round((prebid_cpm / bidder_cpm - 1) * 100, 1)}
+
+
+def _price_bids(bidder: dict[str, Any], network: list[dict[str, Any]], via: str) -> None:
+    """Give each of the bidder's hook bids its `bidder_bid` and `price_step`, in place (the
+    same dicts are the seat's `hook_bid` and the unit's winner, so they all show it)."""
+    for bid in bidder["bids"]:
+        net = _pair_bid(bid, network)
+        if net is not None:
+            bidder_bid = {"cpm": net["cpm"], "currency": net["currency"], "via": via}
+        elif bid.get("original_cpm") is not None:
+            cur = bid.get("original_currency") or bid.get("currency")
+            bidder_bid = {"cpm": bid["original_cpm"], "currency": cur, "via": "prebid_original"}
+        else:
+            bid["bidder_bid"] = bid["price_step"] = None
+            continue
+        bid["bidder_bid"] = bidder_bid
+        bid["price_step"] = (
+            price_step(bidder_bid["cpm"], bidder_bid["currency"], bid["cpm"], bid["currency"])
+            if bid["cpm"] is not None
+            else None
+        )
+
+
+def price_pairs(auctions: Iterable[Mapping[str, Any]]) -> dict[str, list[dict[str, Any]]]:
+    """Every hook bid with a bidder's bid beside it, by bidder code: what the `bid.adjusted`
+    and `bid.price_mismatch` findings read."""
+    out: dict[str, list[dict[str, Any]]] = defaultdict(list)
+    for a in auctions:
+        if a["confidence"] != "hook":
+            continue
+        for b in a["bidders"]:
+            for bid in b["bids"]:
+                if bid.get("price_step"):
+                    out[b["code"]].append(
+                        {**bid, "vendor": b["vendor"], "auction_id": a["id"], "code": b["code"]}
+                    )
+    return out
 
 
 # -- hook auctions ---------------------------------------------------------------------------
@@ -1014,11 +1098,30 @@ def _hook_auctions(
                 _seat_by_time(b, pbs)
             b["pbs_seat"] = b["code"] in seated or b.get("_seated_by_time", False)
             b.pop("_seated_by_time", None)
+        for b in bidders:
+            if b["source"] == "s2s":
+                seat_bids = [
+                    n
+                    for call in pbs
+                    for seat in call["seats"]
+                    if seat["hook_bidder"] == b["code"]
+                    for n in seat["bids"]
+                ]
+                _price_bids(b, seat_bids, "pbs")
+            else:
+                net = [n for r in b["requests"] for n in r.get("network_bids") or []]
+                _price_bids(b, net, "bidder")
+        by_ad_id = {
+            str(x["ad_id"]): x for b in bidders for x in b["bids"] if x.get("ad_id") is not None
+        }
 
         wins = []
         for w in a["wins"]:
             bid = _bid_from_event(w, t0)
             bid["bidder"] = w["bidder"]
+            paired = by_ad_id.get(str(bid["ad_id"])) if bid["ad_id"] is not None else None
+            bid["bidder_bid"] = paired.get("bidder_bid") if paired else None
+            bid["price_step"] = paired.get("price_step") if paired else None
             wins.append(bid)
         latest = max([t0, end_t or t0] + [w["wall_time"] for w in a["wins"]])
         units = []
@@ -1122,12 +1225,12 @@ def _notes(a: dict[str, Any]) -> list[dict[str, str]]:
     for u in a["ad_units"]:
         w = u["winner"]
         gam = u["gam"]
-        if w and gam and gam["hb"].get("hb_pb"):
+        if w:
+            bucket = (gam or {}).get("hb", {}).get("hb_pb") or (u["targeting"] or {}).get("hb_pb")
             notes.append(
                 {
                     "level": "info",
-                    "text": f"{u['code']}: winner {w['bidder']} sent to GAM as hb_pb "
-                    f"{gam['hb']['hb_pb']} (bid {w['cpm']}).",
+                    "text": f"{u['code']}: {w['bidder']} won in Prebid. {price_chain(w, bucket)}.",
                 }
             )
         if w and u["prebid_render"] is None and not (u["render"] and not u["render"]["empty"]):
