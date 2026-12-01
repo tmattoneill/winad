@@ -18,6 +18,7 @@ import EmptyState from "../../components/EmptyState";
 import ErrorState from "../../components/ErrorState";
 import Table, { type Column } from "../../components/Table";
 import { fmtClock, fmtInt, fmtMoney } from "../../components/format";
+import { BIDDERS_BID, PREBID_CPM, PRICE_HELP } from "../../components/prices";
 import { useScreenKeys } from "../../app/keys";
 import { useScope } from "../../app/store";
 import { nextSort } from "./geometry";
@@ -350,19 +351,25 @@ export default function Auctions() {
     },
     {
       key: "top",
-      header: "Top bid",
+      header: <span title={PRICE_HELP.prebid}>Top CPM</span>,
       width: "62px",
       mono: true,
       align: "right",
       sortKey: "top",
-      title: (r) => (r.top_bid ? `best bid ${r.top_bid.bidder ?? ""} (${r.top_bid.source}); a bid, not a price paid` : undefined),
-      render: (r) => (r.top_bid ? fmtMoney(r.top_bid.cpm, r.top_bid.currency ?? "USD") : <span className="mute">–</span>),
+      title: (r) =>
+        r.top_bid
+          ? `highest ${r.top_bid.source === "network" ? BIDDERS_BID : PREBID_CPM} in the auction, from ${r.top_bid.bidder ?? "?"}; a bid, not what was paid`
+          : undefined,
+      render: (r) => (r.top_bid ? fmtMoney(r.top_bid.cpm, r.top_bid.currency) : <span className="mute">–</span>),
     },
     {
       key: "winner",
       header: "Win",
       width: "70px",
-      title: (r) => (r.winner ? `${r.winner.bidder} won in Prebid at ${r.winner.cpm} cpm (not a GAM impression)` : undefined),
+      title: (r) =>
+        r.winner
+          ? `${r.winner.bidder} won in Prebid at ${PREBID_CPM} ${fmtMoney(r.winner.cpm, r.winner.currency)} (not a GAM impression, not what was paid)`
+          : undefined,
       render: (r) => (r.winner ? <span className="mono">{r.winner.bidder}</span> : <span className="mute">–</span>),
     },
     { key: "result", header: "Result", width: "92px", sortKey: "result", render: (r) => <ResultCell row={r} /> },

@@ -74,7 +74,7 @@ setTimeout(() => {  // an auction happens
   fire("bidRequested", { auctionId: "A1", bidderCode: "ttd", src: "client",
     bids: [{ adUnitCode: "ad-1", bidId: "b1", mediaTypes: { banner: {} }, sizes: [[300, 250]] }] });
   fire("bidResponse", { auctionId: "A1", bidderCode: "kueezrtb", adUnitCode: "ad-1", cpm: 0.42, currency: "USD",
-    width: 300, height: 250, mediaType: "banner", source: "client", timeToRespond: 312, adId: "x1",
+    originalCpm: 0.5, originalCurrency: "USD", width: 300, height: 250, mediaType: "banner", source: "client", timeToRespond: 312, adId: "x1",
     meta: { advertiserDomains: ["brand.example"] } });
   fire("noBid", { auctionId: "A1", bidder: "ttd", adUnitCode: "ad-1", bidId: "b1" });
   fire("bidTimeout", [{ bidder: "openx", adUnitCode: "ad-1", auctionId: "A1" },
@@ -151,6 +151,8 @@ def test_prebid_auction_events(hooks_run: dict) -> None:
     assert requested["data"]["bidder"] == "ttd" and requested["data"]["source"] == "client"
     [bid] = by_type(sent, "prebid", "bidResponse")
     assert bid["data"]["cpm"] == 0.42 and bid["data"]["size"] == "300x250"
+    # Prebid's pre-adjustment price, where the Prebid version still sets it.
+    assert (bid["data"]["originalCpm"], bid["data"]["originalCurrency"]) == (0.5, "USD")
     assert bid["data"]["meta"]["advertiserDomains"] == ["brand.example"]
     assert by_type(sent, "prebid", "noBid")[0]["data"]["bidder"] == "ttd"
     assert [e["data"]["bidder"] for e in by_type(sent, "prebid", "bidTimeout")] == ["openx", "ix"]

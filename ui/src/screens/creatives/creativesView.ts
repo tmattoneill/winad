@@ -3,6 +3,7 @@
 import type { QueryError } from "../../api/core";
 import type { Creative, CreativeKind } from "../../api/creatives";
 import { fmtMoney } from "../../components/format";
+import { BIDDERS_BID, PREBID_CPM } from "../../components/prices";
 
 /** Image types shown as an <img> from the blob store. SVG is among them: the blob endpoint
  * serves it as an image only to <img> loads (sandboxed, no script, no fetches) and never
@@ -39,9 +40,14 @@ export function bidderLine(c: Creative): string {
   return c.hosts[0] ?? "no bid joined";
 }
 
-/** Price cell: "$1.84" (hook) or "–" when nothing was joined. */
+/** Which price a creative shows: the Prebid CPM (hook) or the bidder's bid (its response). */
+export function priceName(source: Creative["price_source"]): string {
+  return source === "hook" ? PREBID_CPM : source === "bid response" ? BIDDERS_BID : "price";
+}
+
+/** Price cell: "$1.84" or "–" when nothing was joined; priceName says which price it is. */
 export function priceText(c: Pick<Creative, "price" | "currency">): string {
-  return c.price === null ? "–" : fmtMoney(c.price, c.currency ?? "USD");
+  return c.price === null ? "–" : fmtMoney(c.price, c.currency);
 }
 
 export function joinLabel(join: Creative["join"]): string {
@@ -167,7 +173,7 @@ export function creativeAsNote(c: Creative, sessionId: number | string): string 
     `advertiser: ${c.adomain.join(", ") || "unknown"}`,
     `bidder: ${bidderLine(c)}`,
     `buyer: ${c.buyers.join(", ") || "unknown"}`,
-    `price: ${priceText(c)}${c.price_source ? ` cpm (${c.price_source})` : ""}`,
+    `${priceName(c.price_source)}: ${priceText(c)}`,
     `crid: ${c.crid ?? "–"}`,
     `sha256: ${c.sha256}`,
   ].join("\n");

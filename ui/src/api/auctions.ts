@@ -4,6 +4,7 @@
 
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { apiGet } from "./client";
+import type { BidderBid, PriceStep } from "../components/prices";
 import type { QueryEcho, SessionRef } from "./core";
 
 /** Where a value came from (spec section 3). Hook values win over network values. */
@@ -89,6 +90,12 @@ export interface Bid {
   late?: boolean;
   bidder?: string | null;
   source: Source;
+  /** Hook bids only: the bidder's own bid, paired from its response (null when nothing
+   * paired safely), and how the Prebid CPM relates to it (spec section 3). */
+  bidder_bid?: BidderBid | null;
+  price_step?: PriceStep | null;
+  original_cpm?: number | null;
+  original_currency?: string | null;
 }
 
 /** A network row placed on the auction's time axis; `row` opens it in the drawer. */

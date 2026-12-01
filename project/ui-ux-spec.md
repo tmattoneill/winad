@@ -83,21 +83,53 @@ and can be pinned.
 
 WinAd sees one app on one machine. The UI must be loud about value and honest about its limits.
 
+### Prices: one name per number
+
+A bid passes through four prices on its way to an impression, and WinAd can see three of them.
+Each has one name, used on every screen, in every tooltip, in the CLI and in "Copy as note".
+None of them is what was paid.
+
+| Name on screen | Source | What it is | What it is not |
+| --- | --- | --- | --- |
+| **Bidder's bid** | the bidder's own HTTP response (`parsed.bid_response.bids[].price`); for a Prebid Server bidder, its seat in the PBS response ("Prebid Server's bid"); else Prebid's `originalCpm` where that Prebid version still sets it | What the SSP returned, in its own currency | Not converted, not adjusted, not paid |
+| **Prebid CPM** | `bidResponse` / `bidWon` hook events (`ad_events.cpm`) | The CPM Prebid ran the auction on: converted to the ad server currency, then passed through the publisher's `bidCpmAdjustment` | Not the bidder's bid when an adjustment or conversion applies; not paid |
+| **GAM price bucket** | `hb_pb` on the `/gampad/ads` request (or Prebid's targeting) | The Prebid CPM rounded down to the price granularity; what GAM line items match on | Not paid |
+| **Paid** | not visible to WinAd | The clearing price for this impression | Only the ad server's or wrapper's reports have it |
+| **Aditude CPM (all traffic)** | Aditude Insights API (enrichment E5/E6), same bidder and ad unit, the 10-minute windows the session covers | What production traffic earned for that bidder | Not this session's impressions; a reference, shown grey beside an observed value |
+
+Prebid's order (checked against Prebid.js master, 30 Nov 2026): currency conversion, then the
+floors check, then `bidCpmAdjustment`, then the price buckets, then the `bidResponse` event. So
+the Prebid CPM is always after conversion and adjustment, and current Prebid no longer keeps
+the pre-adjustment value on the bid.
+
+Where the bidder's bid and the Prebid CPM differ, the screen says why:
+
+| Same currency? | Difference | Shown as |
+| --- | --- | --- |
+| yes | within 0.5% | nothing extra (tooltip: "Prebid used the bidder's bid as is") |
+| yes | larger | "−15% in Prebid": a bid adjustment |
+| no | any | "converted from EUR" |
+| a currency is missing | larger | ≠, with both values in the tooltip: unexplained |
+
+A bidder whose bids are adjusted by a steady percentage across a session gets a finding
+(`bid.adjusted`); differences that follow no pattern get `bid.price_mismatch`.
+
+### Other observed values
+
 | Term on screen | Source | What it is not |
 | --- | --- | --- |
-| **Bid CPM** | `ad_events.cpm` on `bidResponse`; `parsed.bid_response.bids[].price` | Not what was paid |
 | **Prebid win** | `bidWon` hook event | Not a GAM impression: Prebid won the line item, nothing more |
 | **Rendered** | `adRenderSucceeded`, GPT `slotRenderEnded` (not empty) | Not viewable |
 | **Viewable** | GPT `impressionViewable` | |
-| **Observed Prebid value** | Sum of `bidWon` CPM / 1000 for wins that rendered, in the bid's currency | Not revenue. No AdX, direct or Open Bidding prices; before any revenue share or discrepancy |
+| **Observed Prebid value** | Sum of Prebid-CPM / 1000 for wins that rendered, in the bid's currency | Not revenue. No AdX, direct or Open Bidding prices; before any revenue share or discrepancy |
 | **Unpriced impression** | GPT slot rendered with no Prebid win | Value unknown, not zero |
 | **Value at risk** | Best bid in an auction that ended without a render; bids lost to timeouts, rejections and render failures | An upper bound, labelled as such |
 
 Rules that follow:
 
-- Money cells carry a unit and a source badge: `$1.84 cpm (hook)`, `$0.094 obs.` Hook values
-  win over parsed network values; where the two disagree the cell shows a ≠ marker and the
-  drawer shows both.
+- Money cells carry a unit and a source badge: `$1.84 Prebid CPM (hook)`, `$0.094 obs.` A
+  column header names which of the prices above it holds; never a bare "Price" or "$".
+- A missing currency is shown as a bare number, never as `$`.
 - Session money totals always show the denominator beside them (auctions, rendered
   impressions, minutes) so a 10-minute spot check is never read as a rate card.
 - The headline rate is **observed value per hour of use** and **observed eCPM per rendered
@@ -150,6 +182,7 @@ New rules the stored data already supports:
 | Money | Best bid lost to GAM or never rendered | Sizes the gap between header bidding and what served |
 | Money | Winning CPM well below its `hb_pb` bucket ceiling or above the top bucket | Price granularity is clipping bids |
 | Money | Bids rejected (`bidRejected`) by reason: floor, size, currency | Floors or config discarding paying demand |
+| Money | Bidder's bids adjusted by a steady percentage (`bid.adjusted`, built); Prebid CPM and bidder's bid differ with no pattern (`bid.price_mismatch`, built) | An adjustment changes who wins and what GAM sees; a raise lets a bidder win at prices it did not bid |
 | Money | One bidder supplies most of the observed value | Concentration risk |
 | Money | Deal ID present in bids but never winning | PMP set up but not delivering |
 | Demand | Bidder called both client-side and via Prebid Server | Duplicate requests, wasted latency |

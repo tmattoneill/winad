@@ -90,13 +90,15 @@ def _event_line(e: Any) -> tuple[float, str, str, str] | None:
     t = e["wall_time"] or 0
     if e["type"] == "bidResponse":
         cpm = f"{e['cpm']:.2f}" if e["cpm"] is not None else "?"
-        return (t, "BID", f"{who} {e['size'] or ''} {cpm} {e['currency'] or ''}  {unit}", "green")
+        price = f"Prebid CPM {cpm} {e['currency'] or ''}".strip()
+        return (t, "BID", f"{who} {e['size'] or ''} {price}  {unit}", "green")
     if e["type"] == "noBid":
         return (t, "NOBID", f"{who}  {unit}", "dim")
     if e["type"] == "bidTimeout":
         return (t, "TMOUT", f"{who}  {unit}", "yellow")
     if e["type"] == "bidWon":
-        return (t, "WIN", f"{who} {e['cpm'] or ''}  {unit}", "bold green")
+        price = f"Prebid CPM {e['cpm']} {e['currency'] or ''}".strip() if e["cpm"] else ""
+        return (t, "WIN", f"{who} {price}  {unit}", "bold green")
     if e["type"] == "slotRenderEnded":
         return (t, "GAM", f"{unit}  {e['status'] or ''}", "cyan")
     if e["type"] == "adRenderFailed":

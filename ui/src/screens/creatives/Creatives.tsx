@@ -11,6 +11,7 @@ import ClearFilter from "../../components/ClearFilter";
 import EmptyState from "../../components/EmptyState";
 import ErrorState from "../../components/ErrorState";
 import { fmtBytes, fmtClock, fmtInt, fmtMoney } from "../../components/format";
+import { PRICE_HELP } from "../../components/prices";
 import {
   KIND_LABEL,
   bidderLine,
@@ -19,6 +20,7 @@ import {
   isInlineImage,
   joinLabel,
   placeholder,
+  priceName,
   priceText,
   sections,
 } from "./creativesView";
@@ -77,8 +79,10 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
     ["bidder", bidderLine(c)],
     ["buyer", c.buyers.length ? `${c.buyers.join(", ")}, recognised from hosts` : "unknown"],
     [
-      "bid CPM",
-      c.price === null ? "unpriced (no bid joined)" : `${fmtMoney(c.price, c.currency ?? "USD")} cpm (${c.price_source})`,
+      priceName(c.price_source),
+      c.price === null
+        ? "unpriced (no bid joined)"
+        : `${fmtMoney(c.price, c.currency)} (${c.price_source === "hook" ? "Prebid hook" : "the bidder's response"}); a bid, not what was paid`,
     ],
     ["outcome", c.won ? `won ${c.won} Prebid auction${c.won === 1 ? "" : "s"} (bidWon matched to this bid)` : "no Prebid win matched to this bid"],
     ["crid", c.crid ?? "–"],
@@ -157,7 +161,7 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
                   <th>time</th>
                   <th>event</th>
                   <th>bidder</th>
-                  <th className="right">cpm</th>
+                  <th className="right" title={PRICE_HELP.prebid}>Prebid CPM</th>
                   <th>unit</th>
                 </tr>
               </thead>
@@ -175,7 +179,7 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
             </table>
           ) : (
             <EmptyState title={detail.isPending ? "Loading…" : "No hook bids with this creative id"}>
-              {detail.isPending || !c.price ? null : `Price ${priceText(c)} comes from the ${c.price_source}.`}
+              {detail.isPending || !c.price ? null : `The ${priceName(c.price_source)} ${priceText(c)} comes from the ${c.price_source === "hook" ? "Prebid hook" : "bidder's response"}.`}
             </EmptyState>
           ))}
         {tab === "requests" && (
@@ -397,7 +401,9 @@ export default function Creatives() {
                     <div className="cre-meta">
                       <div className="cre-line1">
                         <span className="mono cre-adv">{c.advertiser ?? (c.price === null ? "unpriced" : "unknown advertiser")}</span>
-                        <span className="mono">{priceText(c)}</span>
+                        <span className="mono" title={c.price === null ? undefined : `${priceName(c.price_source)}; a bid, not what was paid`}>
+                          {priceText(c)}
+                        </span>
                       </div>
                       <div className="cre-line2" title={bidderLine(c)}>
                         {bidderLine(c)}

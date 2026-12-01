@@ -5,6 +5,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import type { Auction, Bid, Bidder, Seat } from "../../api/auctions";
 import { fmtInt, fmtMoney } from "../../components/format";
+import { BIDDERS_BID, PREBID_CPM, PRICE_BUCKET, PRICE_HELP, priceChain, stepText } from "../../components/prices";
 import { openRequest } from "../../app/store";
 import { barGeom, buildRows, domainMs, makeScale, ticks, type WaterfallRow } from "./geometry";
 
@@ -43,7 +44,27 @@ function outcomeClass(r: WaterfallRow): string {
 }
 
 function price(b: Bid | null | undefined): string {
-  return b ? fmtMoney(b.cpm, b.currency ?? "USD") : "–";
+  return b ? fmtMoney(b.cpm, b.currency) : "–";
+}
+
+/** The price name for a bid: the Prebid CPM (hook) or the bidder's bid (its response). */
+function priceName(b: Bid): string {
+  return b.source === "network" ? BIDDERS_BID : PREBID_CPM;
+}
+
+/** Why a hook bid's Prebid CPM differs from the bidder's bid; nothing when it doesn't. */
+export function StepMark({ bid }: { bid: Bid }) {
+  const step = bid.price_step;
+  const why = stepText(step, bid.bidder_bid?.currency);
+  if (!step || !why) return null;
+  const cls = step.kind === "converted" ? "dim" : "warn";
+  const mark = step.kind === "unclear" ? `≠ ${why}` : why;
+  return (
+    <span className={cls} title={priceChain(bid)} data-testid="price-step">
+      {" "}
+      {mark}
+    </span>
+  );
 }
 
 function SourceTag({ source }: { source: string }) {
@@ -54,7 +75,11 @@ function bidText(b: Bid): ReactNode {
   const via = b.dsp ?? b.buyers?.[0] ?? null;
   return (
     <>
-      <span className="ok-ish">{price(b)}</span> <span className="dim">cpm</span> <SourceTag source={b.source} />{" "}
+      <span className="ok-ish" title={b.source === "network" ? PRICE_HELP.bidder : priceChain(b)}>
+        {price(b)}
+      </span>{" "}
+      <span className="dim">{priceName(b)}</span>
+      <StepMark bid={b} /> <SourceTag source={b.source} />{" "}
       {b.size && b.size !== "0x0" ? `${b.size} ` : b.media === "video" ? "video " : ""}
       {b.adomain[0] ? <span>{b.adomain[0]} </span> : null}
       {via ? <span className="dim">via {via}</span> : null}
@@ -124,7 +149,7 @@ function bidderOutcome(b: Bidder): ReactNode {
     case "late":
       return (
         <span className="warn">
-          ▲ timeout, late bid {price(b.late_bid)} at {fmtInt(b.late_bid?.t_ms)} ms
+          ▲ timeout, late bid ({PREBID_CPM} {price(b.late_bid)}) at {fmtInt(b.late_bid?.t_ms)} ms
         </span>
       );
     case "timeout":
@@ -134,7 +159,7 @@ function bidderOutcome(b: Bidder): ReactNode {
         <span className="crit">
           ● rejected{b.rejected[0]?.reason ? `: ${b.rejected[0].reason}` : ""}
           {b.rejected[0]?.cpm !== null && b.rejected[0]?.cpm !== undefined
-            ? ` (${fmtMoney(b.rejected[0].cpm, b.rejected[0].currency ?? "USD")} cpm)`
+            ? ` (${PREBID_CPM} ${fmtMoney(b.rejected[0].cpm, b.rejected[0].currency)})`
             : ""}
         </span>
       );
@@ -163,14 +188,13 @@ function otherOutcome(r: WaterfallRow, a: Auction): ReactNode {
     const u = a.ad_units.find((x) => (x.code ?? x.gpt_path ?? "?") === r.unit);
     const g = u?.gam;
     if (!g) return null;
-    const hb = Object.entries(g.hb)
-      .filter(([k]) => k === "hb_pb" || k === "hb_bidder")
-      .map(([k, v]) => `${k}=${v}`)
-      .join(" ");
+    const bucket = g.hb.hb_pb ? `${PRICE_BUCKET} ${g.hb.hb_pb}` : "";
+    const who = g.hb.hb_bidder ? `for ${g.hb.hb_bidder}` : "";
+    const hb = [bucket, who].filter(Boolean).join(" ");
     return (
       <span>
         {g.status ?? "–"} {u?.gpt_path ? <span className="dim">{u.gpt_path.split("/").pop()} </span> : null}
-        {hb || <span className="dim">no hb_ targeting</span>}{" "}
+        {hb ? <span title={PRICE_HELP.bucket}>{hb}</span> : <span className="dim">no hb_ targeting</span>}{" "}
         <span className="mute">({g.join === "hb_adid" ? "joined by hb_adid" : g.join === "unit+time" ? "joined by unit + time" : "inferred"})</span>
       </span>
     );

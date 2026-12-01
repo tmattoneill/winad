@@ -732,7 +732,7 @@ def creatives(
     marks = cr.markup(store, session_id)
     if marks:
         mt = Table(title="Creatives inside bids (HTML / VAST markup)", title_justify="left")
-        for col in ("kind", "vendor", "price", "size", "advertiser", "buyer", "seen"):
+        for col in ("kind", "vendor", "bidder's bid", "size", "advertiser", "buyer", "seen"):
             mt.add_column(col, overflow="ellipsis", max_width=28)
         for m in marks[:40]:
             mt.add_row(

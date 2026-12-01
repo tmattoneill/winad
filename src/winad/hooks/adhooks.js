@@ -93,6 +93,10 @@
       adUnitCode: str(b.adUnitCode),
       cpm: num(b.cpm),
       currency: str(b.currency),
+      // The bidder's own price before conversion and bidCpmAdjustment. Older Prebid versions
+      // set these; current Prebid overwrites cpm in place, so they are often absent.
+      originalCpm: num(b.originalCpm),
+      originalCurrency: str(b.originalCurrency),
       size: str(b.size) || sizeOf(b.width, b.height),
       mediaType: str(b.mediaType),
       source: str(b.source),
