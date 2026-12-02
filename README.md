@@ -562,6 +562,7 @@ ui/                      front end source (TypeScript, React)
 tools/winad_capture.py   helper used by desktop capture shortcuts
 tools/make_fixture.py    cut and redact a test fixture from a recording
 tools/netlog.py          hosts the app reached that a capture didn't see
+tools/slowcheck.py       the app's CPU, memory and addresses with and without WinAd
 tools/dashboard_export.py summary CSVs for the WinAd Run Review dashboard
 tests/                   pytest suite; fixtures/ holds redacted recordings
 ```
