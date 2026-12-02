@@ -8,7 +8,7 @@ import json
 import re
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from winad.analysis.bids import load_json, normalise_bids
 from winad.core.classifier import Classifier
@@ -179,9 +179,10 @@ def ad_videos(store: Store, session_id: int) -> list[dict[str, Any]]:
     vast: dict[str, dict[str, Any]] = {}
     for p in store.parsed(session_id, "vast"):
         for ad in p["data"].get("ads", []):
-            for m in ad.get("media_files", []):
-                if m.get("url"):
-                    vast.setdefault(_video_key(m["url"]), ad)
+            urls = [m.get("url") for m in ad.get("media_files", [])]
+            for url in urls + ad.get("parameter_media", []):
+                if url:
+                    vast.setdefault(_video_key(url), ad)
     rows = store.db.execute(
         """SELECT q.id, q.url, q.host, q.vendor, q.category, q.ad_context, q.mime_type,
                   q.wall_time, q.encoded_data_length AS bytes,
@@ -234,7 +235,14 @@ def ad_videos(store: Store, session_id: int) -> list[dict[str, Any]]:
 def _video_key(url: str) -> str:
     """One key per video: Google serves the same file from many edge servers and bitrates."""
     m = _GOOGLE_VIDEO.search(url)
-    return f"google-video:{m.group(1)}" if m else _media_key(url)
+    if m:
+        return f"google-video:{m.group(1)}"
+    parts = urlsplit(url)
+    if parts.path == "/videoplayback":  # the same file id, in the query instead of the path
+        ids = parse_qs(parts.query).get("id")
+        if ids:
+            return f"google-video:{ids[0]}"
+    return _media_key(url)
 
 
 def _same_site(a: str, b: str) -> bool:
