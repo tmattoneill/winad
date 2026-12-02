@@ -142,6 +142,7 @@ class CaptureSession:
         close_app: bool = False,
         out: Output | None = None,
         verbose: bool = False,
+        full: bool = False,
         heartbeat_every: float = 30.0,
         health_every: float = 60.0,
         tick_every: float = 1.0,
@@ -167,6 +168,7 @@ class CaptureSession:
         self.result: SessionResult | None = None
         self.out = out
         self.verbose = verbose
+        self.full = full
         self.heartbeat_every = heartbeat_every
         self.health_every = health_every
         self.tick_every = tick_every
@@ -271,6 +273,7 @@ class CaptureSession:
             on_close=recorder.close if recorder is not None else None,
             ad_pages=self.profile.ad_pages,
             bus=self.bus,
+            full=self.full,
         )
         reason = STOPPED
         try:

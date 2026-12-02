@@ -117,6 +117,7 @@ def analyse_session(
            FROM requests q
            JOIN runs r ON r.id = q.run_id
            LEFT JOIN bodies b ON b.request_row = q.id AND b.data IS NOT NULL
+                AND (b.direction = 'request' OR COALESCE(b.mime_type, '') NOT LIKE 'image/%')
            WHERE r.session_id = ? AND q.kind = 'http'
            ORDER BY q.id""",
         (session_id,),

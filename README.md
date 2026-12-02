@@ -167,9 +167,9 @@ uv run winad creatives --out C:\temp\ads     # and export them to a folder
 - **Ad videos** the app loaded are listed once each with a link to the file on its CDN, to
   watch later (also on the Creatives screen). Ads only, never the app's own clips. WinAd keeps
   the link, not the video, so a link stops working if the CDN removes the file.
-- **On the Creatives screen**, images are linked to the bid that drew them, and the **Won** chip
-  (on by default) shows only creatives whose bid won in Prebid. Turn it off to see the rest,
-  including ads Google filled itself. A dashed box is an ad with no image WinAd could link to
+- **On the Creatives screen**, images are linked to the bid that drew them. **Served** (the
+  default) shows the ad images that loaded, including ads Google filled itself, and the markup
+  of winning bids; **Won in Prebid** shows Prebid wins only; **All** adds losing bids. A dashed box is an ad with no image WinAd could link to
   it; unclear evidence links nothing, and "likely" marks a match by size and time only.
 
 Exported markup is written as `.html.txt` / `.xml.txt` on purpose: opening ad HTML in a
@@ -204,6 +204,7 @@ uv run winad capture medal --label "bidder-test"   # until Ctrl+C, then Medal is
 uv run winad capture medal --duration 600          # 10 minutes, then Medal is closed
 uv run winad capture medal --leave-app-running     # keep Medal open when the capture ends
 uv run winad capture medal --record                # also keep raw DevTools messages (for `winad verify`)
+uv run winad capture medal --full                  # also save bodies outside ad traffic (private, large)
 uv run winad capture medal --on-exit stop          # end the session if Medal exits
 uv run winad capture medal -v                      # print every request, not just ad traffic
 uv run winad capture medal --keep-days 0           # don't prune old sessions first
@@ -217,13 +218,23 @@ A capture stores:
 - every Prebid and GPT event from the page: bids, no-bids, timeouts, wins, GAM renders.
 
 What it doesn't store:
-- bodies outside ad traffic (the request itself is stored, with headers and timings);
+- bodies outside ad traffic (the request itself is stored, with headers and timings), unless
+  you add `--full`, which saves every body up to 10 MB except video and audio. A full session is
+  much larger and holds private content such as chats and account data;
 - the contents of video and audio, fonts, ad libraries such as Prebid.js, and images under 200
   bytes (size and type only, plus a hash for fonts and libraries);
 - some ad bodies whose frame closed before WinAd could fetch them (the error is recorded);
 - `data:`, `blob:` and `file:` requests, which are only counted.
 
 DevTools doesn't show traffic from an Electron app's main process, so WinAd can't see it either.
+To list the hosts the app reached that WinAd didn't see, start this in a second terminal before
+the capture, and press Ctrl+C there after the capture ends:
+
+```powershell
+uv run python tools/netlog.py
+```
+
+It reads Windows' connection table and DNS cache only (addresses and names, no contents).
 
 If Medal quits, crashes or restarts to update mid-session, WinAd waits for any update to
 finish, relaunches Medal with the debug port and carries on. When the capture ends it
@@ -478,6 +489,7 @@ src/winad/
 ui/                      front end source (TypeScript, React)
 tools/winad_capture.py   what the Medal and Chrome desktop shortcuts run
 tools/make_fixture.py    cut and redact a test fixture from a recording
+tools/netlog.py          hosts the app reached that a capture didn't see
 tools/dashboard_export.py summary CSVs for the WinAd Run Review dashboard
 tests/                   pytest suite; fixtures/ holds redacted recordings
 ```
