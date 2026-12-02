@@ -31,7 +31,7 @@ _HEX = re.compile(r"\\+(?:x|u00)([0-9a-fA-F]{2})")
 _ADURL = re.compile(r"""adurl=(https?(?::|%3A)[^&"'<>\s\\]+)""", re.I)
 
 
-def _unescape(text: str) -> str:
+def unescape(text: str) -> str:
     """Undo nested JavaScript and HTML escaping, for searching only."""
     for _ in range(6):
         plain = html.unescape(_HEX.sub(lambda m: chr(int(m[1], 16)), text)).replace("\\/", "/")
@@ -45,7 +45,7 @@ def destination(markup: str, classifier: Classifier) -> str | None:
     """The host most click URLs (`adurl=`) lead to, unless it belongs to a known ad vendor."""
     hosts: Counter[str] = Counter()
     for m in re.finditer("adurl", markup, re.I):
-        found = _ADURL.search(_unescape(markup[m.start() : m.start() + 600]))
+        found = _ADURL.search(unescape(markup[m.start() : m.start() + 600]))
         if not found:
             continue
         try:

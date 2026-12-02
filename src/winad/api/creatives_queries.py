@@ -18,7 +18,8 @@ text for display only: never rendered.
 (one creative id spans many bids). A win is matched, most certain first, by:
 
     bid id   the win's requestId (or adId) is the bid's impid / requestId / bidId: client
-             adapters answer Prebid's own bidId
+             adapters answer Prebid's own bidId. Where several bids answer it, the one with
+             the win's creative id
     request  the response answers the request that sent the win's bid id, and holds its creative
              id (Vidazoo and Kueez answer with no bid id)
     PBS      Prebid Server answers the ad unit code as impid ("ad-3", or "ad-3-2" when asked
@@ -49,7 +50,7 @@ from typing import Any, cast
 from winad.analysis import creatives as cr
 from winad.analysis.google_fill import google_filled
 from winad.analysis.video_links import link_videos
-from winad.api.creative_joins import AD_SIZES, Joiner, Sighting
+from winad.api.creative_joins import AD_SIZES, Joiner, Sighting, one_off_frames
 from winad.core.classifier import Classifier
 from winad.storage.codec import decompress
 from winad.storage.db import Store
@@ -248,11 +249,12 @@ def _match_win(
     """The markup that won: by bid id, by the request that sent its bid id, else Prebid
     Server's (seat, ad unit, creative id)."""
     ids = {x for x in (_s(win.get("requestId")), _s(win.get("adId"))) if x}
-    if ids:
-        for m in marks:
-            if any(b["bid_id"] in ids for b in m["bids"]):
-                return m
     crid = _s(win.get("creativeId"))
+    if ids:
+        # Several bids can answer one bid id: the creative id tells them apart.
+        own = [(m, b["crid"]) for m in marks for b in m["bids"] if b["bid_id"] in ids]
+        if own:
+            return next((m for m, c in own if c == crid), own[0][0])
     if not crid:
         return None
     sent = trail.by_bid_id.get(_s(win.get("requestId")) or "", set())
@@ -402,7 +404,9 @@ def _join_images(
         sha = img["sha256"]
         rows = requests.get(sha, [])
         size = (img["width"], img["height"]) if img["width"] and img["height"] else None
-        seen: list[Sighting] = [(r["run_id"], r["frame_id"], r["wall_time"] or 0.0) for r in rows]
+        seen: list[Sighting] = joiner.free(
+            [(r["run_id"], r["frame_id"], r["wall_time"] or 0.0) for r in rows]
+        )
         out[sha] = joiner.join({r["url"] for r in rows}, seen, size)
         left[sha] = (size, seen, {r["host"] for r in rows})
     for sha, (size, seen, _) in list(left.items()):
@@ -433,15 +437,16 @@ def build(
     hooks = _hook_bids(db, session_id)
     won, events = _won_times(db, session_id, marks, classifier)
     by_sha = {m["sha256"]: m for m in marks}
-    joiner = Joiner(db, session_id, marks, won)
-    joins = _join_images(joiner, images, _image_requests(db, session_id))
     requests = _image_requests(db, session_id)
     filled = google_filled(db, session_id, classifier)
     google = {g["sha256"]: g for g in reversed(filled)}  # identical HTML: the first slot's
     slots = Counter(g["sha256"] for g in filled)
+    named = one_off_frames(db, session_id, [*marks, *google.values()])
+    joiner = Joiner(db, session_id, marks, won, named)
+    joins = _join_images(joiner, images, requests)
     if google:
         left = [i for i in images if not joins[i["sha256"]][1]]
-        second = Joiner(db, session_id, list(google.values()), {})
+        second = Joiner(db, session_id, list(google.values()), {}, named)
         joins.update(_join_images(second, left, requests))
     items: list[dict[str, Any]] = []
     icons_hidden = 0
@@ -477,6 +482,8 @@ def build(
             if len({google[m]["destination"] for m in item["markup_ids"]}) > 1:
                 # A badge or logo several advertisers' ads drew belongs to none of them.
                 item["destination"] = item["advertiser"] = None
+        elif len({tuple(by_sha[m]["adomain"][:1]) for m in item["markup_ids"]}) > 1:
+            pass  # likewise: no one bid's bidder, advertiser or price
         else:
             _apply_bid(item, by_sha[first] if first else None, hooks, events.get(first or ""))
         item["won"] = sum(len(won.get(m, [])) for m in item["markup_ids"])

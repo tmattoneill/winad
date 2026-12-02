@@ -233,7 +233,8 @@ uv run winad creatives --out ads           # and export them to a folder
 - **On the Creatives screen**, images are linked to the bid that drew them. **Served** (the
   default) shows the ad images and videos that loaded, including ads Google filled itself, and the markup
   of winning bids; **Won in Prebid** shows Prebid wins only; **All** adds losing bids. A dashed box is an ad with no image WinAd could link to
-  it; unclear evidence links nothing, and "likely" marks a match by size and time only.
+  it; links rest on URLs and one-off IDs the ad's HTML shares with the frame that drew the image;
+  unclear evidence links nothing, and "likely" marks a match by size and time only.
 - **Ads Google filled itself** (GAM backfill) are listed too, one per slot, with the ad unit,
   the ad's HTML as text and any images it drew. They have no bid or price. Google doesn't name
   the advertiser, so the card shows where the ad's click leads, which can be a tracker's host,

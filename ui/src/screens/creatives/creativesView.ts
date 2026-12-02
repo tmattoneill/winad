@@ -61,6 +61,7 @@ export function advertiserText(c: Creative): string {
 export function joinLabel(join: Creative["join"], filled?: Creative["filled"]): string {
   if (filled === "google" && join === "markup") return "its URL is in a Google-filled ad's HTML";
   if (filled === "google" && join === "frame") return "drawn by a frame whose request is in a Google-filled ad's HTML";
+  if (filled === "google" && join === "nested") return "in a page that a Google-filled ad's frame loaded";
   if (filled === "google" && join === null) return "Google's response for this slot wasn't saved";
   switch (join) {
     case "gam":
@@ -69,6 +70,8 @@ export function joinLabel(join: Creative["join"], filled?: Creative["filled"]): 
       return "its URL is in the bid markup";
     case "frame":
       return "drawn by a frame whose request is in the bid markup";
+    case "nested":
+      return "in a page that the bid's frame loaded";
     case "likely":
       return "likely: the only image of this size loaded just after the win";
     case "vast":

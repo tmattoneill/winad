@@ -32,7 +32,7 @@ export interface Creative {
   price_source: "hook" | "bid response" | null;
   crid: string | null;
   won: number;
-  join: "markup" | "frame" | "likely" | "vast" | "bid" | "gam" | null;
+  join: "markup" | "frame" | "nested" | "likely" | "vast" | "bid" | "gam" | null;
   markup_id: string | null;
   markup_ids: string[];
   request_rows: number[];

@@ -11,6 +11,7 @@ from starlette.testclient import TestClient
 from winad.analysis.run import analyse_session
 from winad.analysis.video_links import _call, _same_call
 from winad.api.app import create_app
+from winad.api.creatives_queries import _BidTrail, _match_win
 from winad.capture.records import BodyRecord, RequestRecord
 from winad.storage.db import Item, Store
 
@@ -115,9 +116,17 @@ def _items(tmp_path: Path) -> list[dict[str, Any]]:
     assert r.status_code == 200, r.text
     data = r.json()
     assert data["counts"]["video"] == 2
+    built = client_.app.state.creatives_built  # type: ignore[attr-defined]
     for item in data["items"]:
         d = client_.get(f"/api/creatives/{item['id']}", params={"session": sid}, headers=H)
         assert d.status_code == 200, d.text
+    assert client_.app.state.creatives_built is built  # type: ignore[attr-defined]
+    store = Store(path)
+    store.clear_parsed(sid)
+    store.db.commit()
+    store.close()
+    again = client_.get(f"/api/sessions/{sid}/creatives", headers=H).json()
+    assert again["counts"]["vast"] == 0  # a changed session is read again
     return data["items"]
 
 
@@ -135,6 +144,19 @@ def test_video_wins_find_their_bid_and_their_video(tmp_path: Path) -> None:
     assert (played["video"]["title"], played["markup_ids"]) == ("Spot", [won["id"]])
     other = videos["lost.mp4"]  # another impression's VAST: listed, linked to nothing
     assert (other["join"], other["won"], other["bidder"]) == (None, 0, None)
+
+
+def test_two_bids_for_one_bid_id_are_told_apart_by_creative_id() -> None:
+    def bid(sha: str, crid: str) -> dict[str, Any]:
+        one = {"bid_id": "ad-1", "crid": crid, "seat": "x", "row": 1, "t": 1.0}
+        return {"sha256": sha, "bids": [one]}
+
+    trail = _BidTrail.__new__(_BidTrail)
+    trail.by_bid_id, trail.by_auction, trail.answered = {}, {}, {}
+    marks = [bid("other", "c1"), bid("won", "c2")]
+    win = {"requestId": "ad-1", "creativeId": "c2", "bidder": "x", "adUnitCode": "u", "_t": 2.0}
+    assert _match_win(win, marks, trail) is marks[1]
+    assert _match_win({**win, "creativeId": None}, marks, trail) is marks[0]
 
 
 def test_same_call_needs_every_fixed_parameter_and_a_long_shared_value() -> None:
