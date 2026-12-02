@@ -59,6 +59,7 @@ class ExeSpec:
     name: str = ""
     version_dirs: str = "app-*"
     path: str | None = None
+    other_roots: tuple[str, ...] = ()  # tried in order when root doesn't hold the app
 
 
 @dataclass(frozen=True)
@@ -92,6 +93,7 @@ class Profile:
                 name=str(exe_raw.get("name", "")),
                 version_dirs=str(exe_raw.get("version_dirs", "app-*")),
                 path=exe_raw.get("path"),
+                other_roots=tuple(str(r) for r in (exe_raw.get("other_roots") or ())),
             ),
             close_first=tuple(raw.get("close_first") or ()),
             launch_args=tuple(str(a) for a in (raw.get("launch_args") or ())),
