@@ -25,6 +25,10 @@ text for display only: never rendered.
              becomes a creative of its own (kind vast, mime_type text/xml)
 
 An image's wins are those of the markups it is joined to.
+
+Ads Google filled itself (`filled: "google"`, analysis/google_fill.py) are HTML creatives of
+their own, from the GAM response: no bid, price or win, and a click `destination` instead of an
+advertiser domain. Images no bid explains are then joined to them by the same evidence.
 """
 
 from __future__ import annotations
@@ -32,9 +36,11 @@ from __future__ import annotations
 import hashlib
 import json
 import sqlite3
+from collections import Counter
 from typing import Any, cast
 
 from winad.analysis import creatives as cr
+from winad.analysis.google_fill import google_filled
 from winad.api.creative_joins import AD_SIZES, Joiner, Sighting
 from winad.core.classifier import Classifier
 from winad.storage.codec import decompress
@@ -308,6 +314,9 @@ def _blank(kind: str) -> dict[str, Any]:
         "example_url": None,
         "icon": False,
         "group": None,
+        "filled": None,
+        "destination": None,
+        "ad_unit": None,
     }
 
 
@@ -355,6 +364,13 @@ def build(
     joiner = Joiner(db, session_id, marks, won)
     joins = _join_images(joiner, images, _image_requests(db, session_id))
     requests = _image_requests(db, session_id)
+    filled = google_filled(db, session_id, classifier)
+    google = {g["sha256"]: g for g in reversed(filled)}  # identical HTML: the first slot's
+    slots = Counter(g["sha256"] for g in filled)
+    if google:
+        left = [i for i in images if not joins[i["sha256"]][1]]
+        second = Joiner(db, session_id, list(google.values()), {})
+        joins.update(_join_images(second, left, requests))
     items: list[dict[str, Any]] = []
     icons_hidden = 0
     for img in images:
@@ -382,7 +398,15 @@ def build(
         )
         item["join"], item["markup_ids"] = joins[img["sha256"]]
         item["buyers"] = classifier.buyers_in(" ".join(r["url"] for r in rows))
-        _apply_bid(item, by_sha[item["markup_ids"][0]] if item["markup_ids"] else None, hooks)
+        first = item["markup_ids"][0] if item["markup_ids"] else None
+        if first in google:
+            _apply_google(item, google[first])
+            item["markup_id"] = first
+            if len({google[m]["destination"] for m in item["markup_ids"]}) > 1:
+                # A badge or logo several advertisers' ads drew belongs to none of them.
+                item["destination"] = item["advertiser"] = None
+        else:
+            _apply_bid(item, by_sha[first] if first else None, hooks)
         item["won"] = sum(len(won.get(m, [])) for m in item["markup_ids"])
         items.append(item)
     texts: dict[str, dict[str, Any]] = {}
@@ -413,6 +437,24 @@ def build(
         item["markup_id"] = None
         items.append(item)
         texts[m["sha256"]] = m
+    for g in google.values():
+        item = _blank("html")
+        item.update(
+            id=g["sha256"],
+            sha256=g["sha256"],
+            mime_type="text/html",
+            size=g["size"],
+            bytes=len(g["markup"]) if g["markup"] else None,
+            served=slots[g["sha256"]],
+            first_seen=g["first_seen"],
+            vendor="Google Ad Manager",
+            request_rows=[g["request_row"]] if g["request_row"] else [],
+            join="gam" if g["markup"] else None,
+        )
+        _apply_google(item, g)
+        items.append(item)
+        if g["markup"]:
+            texts[g["sha256"]] = g
     for item in items:
         # No bidder code (a client bid: the bidder is the response's own vendor, e.g. Index
         # Exchange, whose seat is a buyer seat): the bid's vendor is the bidder.
@@ -427,6 +469,14 @@ def build(
         "ad_videos": videos,
         "icons_hidden": icons_hidden,
     }
+
+
+def _apply_google(item: dict[str, Any], g: dict[str, Any]) -> None:
+    item["filled"] = "google"
+    item["ad_unit"] = g["ad_unit"]
+    item["destination"] = g["destination"]
+    item["advertiser"] = g["destination"]  # groups the cards; `adomain` stays empty
+    item["buyers"] = sorted(set(item["buyers"]) | set(g["buyers"]))
 
 
 def _bidder_vendor(classifier: Classifier, code: str | None) -> str | None:

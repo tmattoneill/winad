@@ -10,13 +10,16 @@ GET /api/sessions/{id}/creatives?group=advertiser|bidder|size|none&kind=&all=
     Creative: {id, kind, sha256, mime_type, width, height, size, bytes, served, first_seen,
     hosts, vendor, bidder, bid_vendor, bidder_vendor, buyer_seat, buyers, adomain,
     advertiser, price, currency, price_source: hook | bid response | null, crid, won, join:
-    markup | frame | likely | bid | null, markup_id, markup_ids, request_rows, example_url, icon, group}. Images
+    markup | frame | likely | bid | gam | null, markup_id, markup_ids, request_rows, example_url, icon, group}. Images
     are fetched only from /api/blobs/{sha256}; `id` is the blob sha256 for images and the
     markup's sha256 for HTML / VAST. `buyer_seat` is a client bidder's own buyer seat (Index
     Exchange's numeric seat), never a bidder code. A VAST bid that carried only a URL (Prebid
     Server's cache) is kind vast with mime_type text/uri-list and the URL as its markup.
+    `filled` is "google" for an ad Google filled itself (GAM backfill: no bid or price) and
+    for the images it drew; then `ad_unit` is set, and `advertiser` is `destination`, the
+    host its click URL leads to, not a declared advertiser domain.
 GET /api/creatives/{sha256}?session=
-    {session_id, item, markup: {kind, source: adm | vast_url | vast_cache, text, length, clipped} | null,
+    {session_id, item, markup: {kind, source: adm | vast_url | vast_cache | gam, text, length, clipped} | null,
      requests: [row], bids: [hook events with the same creative id],
      images: [creatives drawn by this markup]}
     The markup is text for display only (escaped by the UI, never rendered).
@@ -113,6 +116,7 @@ def creative_detail(request: Request) -> JSONResponse:
         if item["kind"] != "image"
         else []
     )
+    images.sort(key=lambda i: -(i["width"] or 0) * (i["height"] or 0))  # the ad before its icons
     return JSONResponse(
         {
             "session_id": session_id,
