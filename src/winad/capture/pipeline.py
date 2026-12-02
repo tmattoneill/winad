@@ -51,6 +51,7 @@ class Pipeline(TargetListener):
         ad_pages: tuple[str, ...] = (),
         hooks: bool = True,
         bus: LiveBus | None = None,
+        full: bool = False,
     ):
         self.writer = writer
         # Live UI (U2): an observer only; publishing never blocks and is a no-op unsubscribed.
@@ -62,7 +63,7 @@ class Pipeline(TargetListener):
         setup = setup_with_hooks(hook_source()) if hooks else default_setup
         self.sessions = SessionManager(conn, setup=setup, clock=clock)
         self.tracker = NetworkTracker(conn, classifier, clock=clock)
-        self.bodies = BodyCollector(conn, self.tracker)
+        self.bodies = BodyCollector(conn, self.tracker, full=full)
         self.console = ConsoleCollector(conn)
         self.ad_events = AdEventCollector(conn, classifier)
         if ad_pages:

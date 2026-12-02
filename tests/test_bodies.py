@@ -156,6 +156,23 @@ def test_images_are_kept_once_as_creatives_and_pixels_skipped() -> None:
     assert pixel.data is None and pixel.sha256 is None and not pixel.to_blob
 
 
+def test_full_keeps_bodies_outside_ad_traffic() -> None:
+    def record(mime: str, *, ad_context: bool = False) -> RequestRecord:
+        r = RequestRecord(request_id="r", seq=0, hop=0, session_id="s")
+        r.url, r.mime_type, r.ad_context = "https://api.app.example/x", mime, ad_context
+        r.encoded_data_length = r.data_length = 5000
+        return r
+
+    normal, full = Harness().bodies, Harness(full=True).bodies
+    assert not normal._wanted(record("application/json"))
+    assert full._wanted(record("application/json"))
+    assert full._policy(record("application/json")) == STORE
+    assert full._policy(record("image/png")) == STORE  # not a blob: never listed as a creative
+    assert full._policy(record("image/png", ad_context=True)) == BLOB
+    assert full._policy(record("font/woff2")) == STORE
+    assert full._policy(record("video/mp4")) == SKIP
+
+
 def test_body_policy_for_unclassified_ad_page_requests() -> None:
     assert body_policy("text/html", None, 1000, resource_type="Document") == STORE
     assert body_policy("text/html", None, 1000, resource_type="Script") == SKIP

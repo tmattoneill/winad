@@ -100,18 +100,22 @@ describe("Creatives screen", () => {
     expect(container.querySelector("iframe, object, embed")).toBeNull();
   });
 
-  it("shows only won bids by default; the Won chip shows the rest", async () => {
+  it("opens on served creatives; Won in Prebid narrows and All shows losing bids", async () => {
     const lostId = "ef".repeat(32);
     const lost = creative({ id: lostId, sha256: lostId, kind: "html", mime_type: "text/html", markup_id: null, won: 0, advertiser: "lost.example" });
-    override = { ...list, total: 3, items: [...list.items, lost], counts: { image: 1, html: 2, vast: 0, icons_hidden: 0 } };
+    const google = creative({ id: "0f".repeat(32), join: null, markup_id: null, markup_ids: [], won: 0, advertiser: "google-filled.example" });
+    override = { ...list, total: 4, items: [...list.items, lost, google], counts: { image: 2, html: 2, vast: 0, icons_hidden: 0 } };
     mount();
-    const chip = await screen.findByRole("button", { name: /^Won/ });
+    const chip = await screen.findByRole("button", { name: /^Served/ });
     expect(chip.getAttribute("aria-pressed")).toBe("true");
-    await waitFor(() => expect(useScope.getState().feedback.text).toBe("2 creatives"));
+    expect(await screen.findByText("google-filled.example")).toBeTruthy();
     expect(screen.queryByText("lost.example")).toBeNull();
-    fireEvent.click(chip);
+    fireEvent.click(screen.getByRole("button", { name: /^Won in Prebid/ }));
+    await waitFor(() => expect(useScope.getState().feedback.text).toBe("2 creatives"));
+    expect(screen.queryByText("google-filled.example")).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^All/ }));
     expect(await screen.findByText("lost.example")).toBeTruthy();
-    expect(useScope.getState().feedback.text).toBe("3 creatives");
+    expect(useScope.getState().feedback.text).toBe("4 creatives");
   });
 
   it("shows the image a markup's bid drew on its card, from the blob store", async () => {
@@ -141,6 +145,7 @@ describe("Creatives screen", () => {
   it("offers every creative when no win was matched", async () => {
     override = { ...list, items: list.items.map((c) => ({ ...c, won: 0 })) };
     mount();
+    fireEvent.click(await screen.findByRole("button", { name: /^Won in Prebid/ }));
     fireEvent.click(await screen.findByRole("button", { name: /Show all 2 creatives/ }));
     await waitFor(() => expect(useScope.getState().feedback.text).toBe("2 creatives"));
   });

@@ -12,6 +12,11 @@ Policy, for ad-classified requests and anything else the ad page (or a frame und
   2 MB; from unclassified hosts only HTML documents (creative markup) are kept
 - fonts and ad library scripts (Prebid, GPT): size, MIME and SHA-256 only
 - media, or anything over the cap on the wire: not fetched; size and MIME only
+
+With `full` (`winad capture --full`) every other HTTP response is kept too, up to FULL_CAP,
+except video and audio. Ad images still go to the blobs table; everything else the policy above
+would skip or only hash is stored as a plain body, so the app's own images never show up as
+creatives.
 """
 
 from __future__ import annotations
@@ -33,6 +38,7 @@ log = logging.getLogger(__name__)
 
 STORE, HASH, SKIP, BLOB = "store", "hash", "skip", "blob"
 DEFAULT_CAP = 2 * 1024 * 1024
+FULL_CAP = 10 * 1024 * 1024  # Chromium's per-resource buffer (cdp.sessions.NETWORK_BUFFERS)
 PIXEL_BYTES = 200  # images smaller than this are tracking pixels, not creatives
 
 _TEXT_TYPES = (
@@ -83,13 +89,15 @@ class BodyCollector:
         conn: Connection,
         tracker: NetworkTracker,
         *,
-        cap: int = DEFAULT_CAP,
+        cap: int | None = None,
         max_concurrent: int = 16,
         timeout: float = 10.0,
+        full: bool = False,
     ):
         self.conn = conn
         self.tracker = tracker
-        self.cap = cap
+        self.full = full
+        self.cap = cap if cap is not None else FULL_CAP if full else DEFAULT_CAP
         self.max_concurrent = max_concurrent
         self.timeout = timeout
         self.counters: Counter[str] = Counter()
@@ -104,10 +112,10 @@ class BodyCollector:
     # -- hooks (synchronous, from the tracker) ----------------------------------------
 
     def _wanted(self, record: RequestRecord) -> bool:
-        return record.kind == "http" and (record.is_ad or record.ad_context)
+        return record.kind == "http" and (self.full or record.is_ad or record.ad_context)
 
     def _policy(self, record: RequestRecord) -> str:
-        return body_policy(
+        policy = body_policy(
             record.mime_type,
             record.category,
             record.encoded_data_length,
@@ -115,6 +123,10 @@ class BodyCollector:
             resource_type=record.resource_type,
             decoded_size=record.data_length or None,
         )
+        if not self.full or (policy == BLOB and (record.is_ad or record.ad_context)):
+            return policy
+        media = (record.mime_type or "").lower().startswith(("video/", "audio/"))
+        return SKIP if media or (record.encoded_data_length or 0) > self.cap else STORE
 
     def on_finished(self, record: RequestRecord) -> None:
         if not self._wanted(record):

@@ -225,6 +225,14 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
   );
 }
 
+type Show = "served" | "won" | "all";
+const SHOWS: { key: Show; label: string; title: string }[] = [
+  { key: "served", label: "Served", title: "Images the app loaded for ads, Google-filled ones included, and the markup of bids that won in Prebid" },
+  { key: "won", label: "Won in Prebid", title: "Only creatives whose bid won a Prebid auction (bidWon matched to the exact bid)" },
+  { key: "all", label: "All", title: "Every stored image and every bid's markup, losing bids included" },
+];
+const shows = (show: Show, c: Creative) => show === "all" || c.won > 0 || (show === "served" && c.kind === "image");
+
 function AdVideos({ videos, onOpenRequest }: { videos: AdVideo[]; onOpenRequest: (row: number) => void }) {
   return (
     <section className="cre-section" aria-label="Ad videos">
@@ -287,7 +295,7 @@ export default function Creatives() {
   const [group, setGroup] = useState<CreativeGroup>("advertiser");
   const [kinds, setKinds] = useState<CreativeKind[]>(KINDS);
   const [icons, setIcons] = useState(false);
-  const [wonOnly, setWonOnly] = useState(true);
+  const [show, setShow] = useState<Show>("served");
   const [showVideos, setShowVideos] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
@@ -296,10 +304,10 @@ export default function Creatives() {
   const data = query.data;
   const filter = useMemo(() => compileCreativeFilter(q), [q]);
   const items = useMemo(
-    () => (data?.items ?? []).filter((c) => kinds.includes(c.kind) && (!wonOnly || c.won > 0) && filter.test(c)),
-    [data, kinds, wonOnly, filter],
+    () => (data?.items ?? []).filter((c) => kinds.includes(c.kind) && shows(show, c) && filter.test(c)),
+    [data, kinds, show, filter],
   );
-  const wonCount = useMemo(() => (data?.items ?? []).filter((c) => c.won > 0).length, [data]);
+  const count = (s: Show) => (data?.items ?? []).filter((c) => shows(s, c)).length;
   // markup id -> the first image its bid drew, for markup thumbnails
   const drawnBy = useMemo(() => {
     const m = new Map<string, Creative>();
@@ -344,15 +352,11 @@ export default function Creatives() {
 
   const toolbar = (
     <div className="panel cre-toolbar">
-      <button
-        type="button"
-        className={`cre-chip${wonOnly ? " on" : ""}`}
-        aria-pressed={wonOnly}
-        onClick={() => setWonOnly(!wonOnly)}
-        title="Only creatives whose bid won a Prebid auction (bidWon matched to the exact bid). Off: every bid's markup and every stored image."
-      >
-        Won <span className="mono">{fmtInt(data ? wonCount : null)}</span>
-      </button>
+      {SHOWS.map((s) => (
+        <button key={s.key} type="button" className={`cre-seg${show === s.key ? " on" : ""}`} aria-pressed={show === s.key} onClick={() => setShow(s.key)} title={s.title}>
+          {s.label} <span className="mono">{fmtInt(data ? count(s.key) : null)}</span>
+        </button>
+      ))}
       <span className="cre-sep" />
       <span className="dim">Group by</span>
       {GROUPS.map((g) => (
@@ -435,9 +439,9 @@ export default function Creatives() {
         <div className="cre-grid-wrap" ref={gridRef} tabIndex={0} onKeyDown={onGridKey} aria-label="Creatives gallery">
           {showVideos && data.ad_videos.length > 0 && <AdVideos videos={data.ad_videos} onOpenRequest={openRequest} />}
           {items.length === 0 &&
-            (wonOnly && wonCount === 0 ? (
-              <EmptyState title="No Prebid wins matched in this session.">
-                <button type="button" className="cre-chip" onClick={() => setWonOnly(false)}>
+            (show !== "all" && count(show) === 0 ? (
+              <EmptyState title={show === "won" ? "No Prebid wins matched in this session." : "No served creatives in this session."}>
+                <button type="button" className="cre-chip" onClick={() => setShow("all")}>
                   Show all {fmtInt(data.total)} creatives
                 </button>
               </EmptyState>

@@ -221,6 +221,14 @@ def capture(
         bool,
         typer.Option("--record", help="Also save raw CDP messages (~7 MB/min) for `winad verify`"),
     ] = False,
+    full: Annotated[
+        bool,
+        typer.Option(
+            "--full",
+            help="Also save bodies outside ad traffic, as DevTools shows them. Holds private"
+            " content (chats, account data) and makes sessions much larger",
+        ),
+    ] = False,
     on_exit: Annotated[
         str | None,
         typer.Option(help="When the app exits mid-capture: relaunch or stop (default: profile's)"),
@@ -289,7 +297,12 @@ def capture(
         close_app=not leave_app_running,
         out=out,
         verbose=verbose,
+        full=full,
     )
+    if full:
+        out.text(
+            "Full capture: bodies outside ad traffic are saved too. Keep it private.", "yellow"
+        )
     try:
         result = asyncio.run(session.run())
     except LaunchError as exc:
