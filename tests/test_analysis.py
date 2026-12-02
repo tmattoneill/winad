@@ -260,6 +260,22 @@ def test_inline_vast() -> None:
     assert ad["impressions"] == ["https://t.example/imp"]
 
 
+def test_vpaid_video_urls_come_from_ad_parameters() -> None:
+    base = "https://m.example/a.mp4/mp4_180p.mp4"
+    for params in (
+        f"<![CDATA[<videoUrl>{base}</videoUrl><img>https://m.example/x.jpg</img>]]>",
+        f"&lt;videoUrl&gt;{base}?a=1&lt;/videoUrl&gt;",
+        '{"url":"' + base.replace("/", "\\/") + '"}',
+    ):
+        v = parse_vast(
+            '<VAST version="4.2"><Ad id="1"><InLine><AdSystem>S</AdSystem><Creatives><Creative>'
+            f"<Linear><AdParameters>{params}</AdParameters></Linear></Creative></Creatives>"
+            "</InLine></Ad></VAST>"
+        )
+        assert v is not None and v["ads"][0]["parameter_media"] == [base]
+        assert v["ads"][0]["media_files"] == []
+
+
 def test_wrapper_empty_and_non_vast() -> None:
     wrapper = '<VAST version="3.0"><Ad><Wrapper><AdSystem>X</AdSystem><VASTAdTagURI>https://n.example/vast</VASTAdTagURI></Wrapper></Ad></VAST>'
     v = parse_vast(wrapper)

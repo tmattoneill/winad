@@ -236,6 +236,32 @@ def test_ad_videos_links_ads_only(tmp_path: Path) -> None:
     assert videos[0]["host"] == "gcdn.2mdn.net" and videos[0]["bytes"] == 900
 
 
+def test_vpaid_video_is_named_and_google_ids_stay_apart(tmp_path: Path) -> None:
+    """A VPAID VAST names its video in AdParameters; two /videoplayback?id= files are two videos."""
+    s = Store(tmp_path / "n.db")
+    sid = s.begin_session("medal", None)
+    run = s.begin_run(sid)
+    url = "https://m.example/a.mp4/mp4_180p.mp4"
+    vast = (
+        '<VAST version="4.2"><Ad id="1"><InLine><AdSystem>Sys</AdSystem><AdTitle>Desk</AdTitle>'
+        "<Creatives><Creative><Linear><Duration>00:00:20</Duration><AdParameters>"
+        f"<![CDATA[<videoUrl>{url}</videoUrl>]]></AdParameters></Linear></Creative></Creatives>"
+        "</InLine></Ad></VAST>"
+    )
+    tag = request("v0", "https://ads.example/vast", mime_type="text/xml")
+    tag.bodies = [BodyRecord("response", "text/xml", len(vast), "v0-s", vast.encode())]
+    google = "https://rr1---sn-x.googlevideo.com/videoplayback?expire=1&id="
+    kw = {"mime_type": "video/mp4", "status": 206, "ad_context": True}
+    videos = [request("v1", url, **kw), request("v2", google + "aa", **kw)]
+    videos += [request("v3", google + "bb", **kw), request("v4", google + "aa&range=2", **kw)]
+    s.write_batch([Item("request", run, r) for r in [tag, *videos]])
+    analyse_session(s, sid)
+    found = cr.ad_videos(s, sid)
+    s.close()
+    assert [(v["title"], v["duration"]) for v in found][0] == ("Desk", "00:00:20")
+    assert [len(v["request_rows"]) for v in found] == [1, 2, 1]
+
+
 def test_ad_video_found_by_its_vast(store) -> None:
     s, sid = store  # v.mp4 has no vendor and no ad context: only its VAST says it is an ad
     [v] = cr.ad_videos(s, sid)

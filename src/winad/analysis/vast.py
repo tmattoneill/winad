@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import html
 import re
 import xml.etree.ElementTree as ET
 from typing import Any
 
-VERSION = 1
+VERSION = 2
 
 _UNSAFE = re.compile(r"<!(DOCTYPE|ENTITY)", re.I)
 
@@ -44,6 +45,21 @@ def _find_all(el: ET.Element, name: str) -> list[ET.Element]:
 
 def _find(el: ET.Element, name: str) -> ET.Element | None:
     return next(iter(_find_all(el, name)), None)
+
+
+# A VPAID ad's MediaFile is a script; the video it plays is named in AdParameters, whose format
+# is the player's own (XML, JSON, ...), so video URLs are picked out of the text.
+_VIDEO_URL = re.compile(
+    r"""https?://[^\s"'<>\\]+?\.(?:mp4|webm|mov|m3u8|mpd)(?=[?#\s"'<>\\]|$)""", re.I
+)
+
+
+def _parameter_media(body: ET.Element) -> list[str]:
+    urls: dict[str, None] = {}
+    for el in _find_all(body, "AdParameters"):
+        text = html.unescape("".join(el.itertext())).replace("\\/", "/")
+        urls.update(dict.fromkeys(_VIDEO_URL.findall(text)))
+    return list(urls)
 
 
 def parse_vast(text: str | None) -> dict[str, Any] | None:
@@ -93,6 +109,7 @@ def parse_vast(text: str | None) -> dict[str, Any] | None:
                 ],
                 "durations": [d for d in (_text(e) for e in _find_all(body, "Duration")) if d],
                 "media_files": media,
+                "parameter_media": _parameter_media(body),
                 "impressions": [u for u in (_text(e) for e in _find_all(body, "Impression")) if u],
                 "errors": [u for u in (_text(e) for e in _find_all(body, "Error")) if u],
                 "clickthrough": _text(_find(body, "ClickThrough")),
