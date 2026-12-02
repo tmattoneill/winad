@@ -184,7 +184,12 @@ class Classifier:
         """DSPs whose hosts appear in a bid's markup or URLs, in rule order."""
         if not text:
             return []
-        return [b for b, pattern in self._buyer_patterns if pattern.search(text)]
+        lower = text.lower()  # the substring test is far cheaper than the pattern on long markup
+        return [
+            b
+            for b, pattern in self._buyer_patterns
+            if any(h in lower for h in self.buyers[b]) and pattern.search(text)
+        ]
 
     def is_ignored(self, host: str) -> bool:
         """First-party/app hosts that are never ads and shouldn't clutter reports."""

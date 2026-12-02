@@ -303,7 +303,13 @@ export default function Creatives() {
   // markup id -> the first image its bid drew, for markup thumbnails
   const drawnBy = useMemo(() => {
     const m = new Map<string, Creative>();
-    for (const c of data?.items ?? []) if (c.kind === "image" && c.markup_id && !m.has(c.markup_id)) m.set(c.markup_id, c);
+    for (const c of data?.items ?? []) {
+      if (c.kind !== "image") continue;
+      for (const id of c.markup_ids) {
+        const had = m.get(id); // the largest image: a bid may also draw logos
+        if (!had || (c.width ?? 0) * (c.height ?? 0) > (had.width ?? 0) * (had.height ?? 0)) m.set(id, c);
+      }
+    }
     return m;
   }, [data]);
   const selected = items.find((c) => c.id === selectedId) ?? items[0] ?? null;

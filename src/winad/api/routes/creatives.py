@@ -10,7 +10,7 @@ GET /api/sessions/{id}/creatives?group=advertiser|bidder|size|none&kind=&all=
     Creative: {id, kind, sha256, mime_type, width, height, size, bytes, served, first_seen,
     hosts, vendor, bidder, bid_vendor, bidder_vendor, buyer_seat, buyers, adomain,
     advertiser, price, currency, price_source: hook | bid response | null, crid, won, join:
-    markup | frame | bid | null, markup_id, request_rows, example_url, icon, group}. Images
+    markup | frame | likely | bid | null, markup_id, markup_ids, request_rows, example_url, icon, group}. Images
     are fetched only from /api/blobs/{sha256}; `id` is the blob sha256 for images and the
     markup's sha256 for HTML / VAST. `buyer_seat` is a client bidder's own buyer seat (Index
     Exchange's numeric seat), never a bidder code. A VAST bid that carried only a URL (Prebid
@@ -109,7 +109,7 @@ def creative_detail(request: Request) -> JSONResponse:
         }
     hook = data["hooks"].get(item["crid"]) if item["crid"] else None
     images = (
-        [i for i in data["items"] if i["kind"] == "image" and i["markup_id"] == sha]
+        [i for i in data["items"] if i["kind"] == "image" and sha in i["markup_ids"]]
         if item["kind"] != "image"
         else []
     )

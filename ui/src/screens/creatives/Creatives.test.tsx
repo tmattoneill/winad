@@ -16,7 +16,7 @@ function creative(over: Partial<Creative>): Creative {
     bytes: 1000, served: 2, first_seen: 1, hosts: ["s0.2mdn.net"], vendor: null, bidder: "pubmatic",
     bid_vendor: "Prebid Server", bidder_vendor: "PubMatic", buyers: [], adomain: ["ticketmaster.com"],
     advertiser: "ticketmaster.com", price: 1.4, currency: "USD", price_source: "hook", crid: "c-1", won: 1,
-    join: "markup", markup_id: HTML_ID, request_rows: [7, 8], example_url: null, icon: false,
+    join: "markup", markup_id: HTML_ID, markup_ids: [HTML_ID], request_rows: [7, 8], example_url: null, icon: false,
     group: "ticketmaster.com", ...over,
   };
 }
