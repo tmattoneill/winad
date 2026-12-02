@@ -27,6 +27,7 @@ GET /api/creatives/{sha256}?session=
 
 from __future__ import annotations
 
+import sqlite3
 from typing import Any
 
 from starlette.requests import Request
@@ -43,6 +44,35 @@ def _flag(value: str | None) -> bool:
     return value in ("1", "true", "yes")
 
 
+def _version(db: sqlite3.Connection, session_id: int) -> tuple[Any, ...]:
+    """Changes when the session gains rows, is re-analysed or has bodies removed."""
+    out: list[Any] = []
+    for query in (
+        "SELECT COUNT(*), MAX(q.id) FROM requests q JOIN runs u ON u.id = q.run_id",
+        "SELECT COUNT(*), MAX(e.id) FROM ad_events e JOIN runs u ON u.id = e.run_id",
+        """SELECT COUNT(*), SUM(p.version), SUM(length(p.data)) FROM parsed p
+           JOIN requests q ON q.id = p.request_row JOIN runs u ON u.id = q.run_id""",
+        """SELECT COUNT(b.codec), COUNT(b.blob_sha256), MAX(b.id) FROM bodies b
+           JOIN requests q ON q.id = b.request_row JOIN runs u ON u.id = q.run_id""",
+    ):
+        out += db.execute(f"{query} WHERE u.session_id = ?", (session_id,)).fetchone()
+    return tuple(out)
+
+
+def _built(request: Request, db: sqlite3.Connection, session_id: int) -> dict[str, Any]:
+    """Every creative of a session, icons included. The last answer is kept: it takes seconds
+    and each card click needs it again. Callers must not change it."""
+    state = request.app.state
+    classifier = state.classifier
+    key = (session_id, _version(db, session_id))
+    last = getattr(state, "creatives_built", None)
+    if last and last[0] == key and last[1] is classifier:
+        return last[2]
+    data = build(db, session_id, classifier, include_icons=True)
+    state.creatives_built = (key, classifier, data)
+    return data
+
+
 def list_creatives(request: Request) -> JSONResponse:
     params = request.query_params
     group = params.get("group") or "advertiser"
@@ -53,12 +83,11 @@ def list_creatives(request: Request) -> JSONResponse:
         raise BadRequest(f"kind takes {', '.join(KINDS)}.")
     with connect(request.app.state.db_path) as db:
         session_id = resolve_session(db, request.path_params["session"])
-        data = build(
-            db, session_id, request.app.state.classifier, include_icons=_flag(params.get("all"))
-        )
-    items = data["items"]
+        data = _built(request, db, session_id)
+    icons = _flag(params.get("all"))
+    items = [dict(i) for i in data["items"] if icons or not i["icon"]]
     counts = {k: sum(1 for i in items if i["kind"] == k) for k in KINDS}
-    counts["icons_hidden"] = data["icons_hidden"]
+    counts["icons_hidden"] = len(data["items"]) - len(items)
     if kinds:
         items = [i for i in items if i["kind"] in kinds]
     groups = grouped(items, group)
@@ -83,7 +112,7 @@ def creative_detail(request: Request) -> JSONResponse:
         raise BadRequest("Not a sha256.")
     with connect(request.app.state.db_path) as db:
         session_id = resolve_session(db, request.query_params.get("session"))
-        data = build(db, session_id, request.app.state.classifier, include_icons=True)
+        data = _built(request, db, session_id)
         item = next((i for i in data["items"] if i["id"] == sha), None)
         if item is None:
             raise NotFound(f"Creative {sha[:12]} not found in session {session_id}.")

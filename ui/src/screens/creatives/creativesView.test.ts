@@ -66,6 +66,8 @@ describe("creatives display logic", () => {
     expect(advertiserText(g)).toBe("shop.example (click destination, not declared)");
     expect(advertiserText(creative({ adomain: [] }))).toBe("unknown");
     expect(joinLabel("frame", "google")).toContain("Google-filled");
+    expect(joinLabel("nested", "google")).toContain("Google-filled");
+    expect(joinLabel("nested")).toContain("the bid's frame");
     expect(joinLabel(null, "google")).toContain("wasn't saved");
     expect([creative(), g].filter(compileCreativeFilter("is:google").test)).toEqual([g]);
     expect([creative(), g].filter(compileCreativeFilter("shop.example").test)).toEqual([g]);
