@@ -34,7 +34,7 @@ const GROUPS: { key: CreativeGroup; label: string }[] = [
   { key: "size", label: "Size" },
   { key: "none", label: "None" },
 ];
-const KINDS: CreativeKind[] = ["image", "html", "vast"];
+const KINDS: CreativeKind[] = ["image", "video", "html", "vast"];
 const HEAVY_BYTES = 300 * 1024; // flagged on the card (IAB's display guideline is far lower)
 type Tab = "preview" | "markup" | "bids" | "requests";
 
@@ -70,7 +70,41 @@ function copy(text: string): void {
   void copyText(text);
 }
 
-function Detail({ c, session }: { c: Creative; session: number | string }) {
+const adName = (v: AdVideo) => v.advertiser ?? v.title ?? v.ad_system ?? v.vendor ?? "unknown";
+
+/** An ad video from its CDN: nothing is requested until Play is pressed. */
+function Player({ v }: { v: AdVideo }) {
+  const [playing, setPlaying] = useState(false);
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="cre-player">
+      {failed ? (
+        <div className="dim cre-note">This video can't play here: the CDN may have removed it, or the format needs another player. Try the new tab.</div>
+      ) : (
+        playing && <video src={v.url} controls autoPlay playsInline onError={() => setFailed(true)} aria-label={`Ad video: ${adName(v)}`} />
+      )}
+      <div className="cre-player-head">
+        {/^https:\/\//i.test(v.url) && !playing && (
+          <button type="button" className="btn primary" onClick={() => setPlaying(true)} title={v.url}>
+            ▶ Play
+          </button>
+        )}
+        {/^https?:\/\//i.test(v.url) && (
+          <>
+            <a href={v.url} target="_blank" rel="noopener noreferrer">
+              Open in new tab ↗
+            </a>
+            <button type="button" className="cre-chip" onClick={() => copyText(v.url)}>
+              Copy link
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Detail({ c, video, session }: { c: Creative; video: AdVideo | null; session: number | string }) {
   const [tab, setTab] = useState<Tab>("preview");
   const [copied, setCopied] = useState(false);
   const detail = useCreative(session === "latest" ? "latest" : Number(session), c.id);
@@ -90,7 +124,10 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
     ["outcome", c.filled === "google" ? "Google filled the slot itself (isBackfill); what it paid isn't visible" : c.won ? `won ${c.won} Prebid auction${c.won === 1 ? "" : "s"} (bidWon matched to this bid)` : "no Prebid win matched to this bid"],
     ["crid", c.crid ?? "–"],
     ["joined", joinLabel(c.join, c.filled)],
-    ["file", `${c.mime_type ?? "?"}, ${fmtBytes(c.bytes)}, sha256 ${c.sha256.slice(0, 6)}…${c.sha256.slice(-2)}`],
+    ...(video
+      ? ([["video", [video.title ?? "untitled", video.duration, video.host, "from the ad's CDN, not stored"].filter(Boolean).join(", ")]] as [string, string][])
+      : []),
+    ["file", c.kind === "video" ? `${c.mime_type ?? "?"}, largest response ${fmtBytes(c.bytes)}` : `${c.mime_type ?? "?"}, ${fmtBytes(c.bytes)}, sha256 ${c.sha256.slice(0, 6)}…${c.sha256.slice(-2)}`],
     ["first seen", fmtClock(c.first_seen)],
     ["served", `${fmtInt(c.served)} time${c.served === 1 ? "" : "s"}`],
   ];
@@ -104,7 +141,7 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
   return (
     <aside className="panel cre-detail" aria-label="Creative">
       <div className="panel-head">
-        <span className="mono cre-detail-title">{c.advertiser ?? "unknown advertiser"}</span>
+        <span className="mono cre-detail-title">{c.advertiser ?? c.video?.title ?? "unknown advertiser"}</span>
         <span className="mono dim">
           {c.size ?? ""} {c.kind}, served {fmtInt(c.served)} time{c.served === 1 ? "" : "s"}
         </span>
@@ -120,9 +157,13 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
         {detail.isError && <ErrorState error={detail.error} />}
         {tab === "preview" && (
           <>
-            <div className="cre-preview">
-              <Thumb c={c} drawn={d?.images[0]} large />
-            </div>
+            {video ? (
+              <Player v={video} />
+            ) : (
+              <div className="cre-preview">
+                <Thumb c={c} drawn={d?.images[0]} large />
+              </div>
+            )}
             <dl className="cre-kv">
               {rows.map(([k, v]) => (
                 <div key={k}>
@@ -229,98 +270,13 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
 
 type Show = "served" | "won" | "all";
 const SHOWS: { key: Show; label: string; title: string }[] = [
-  { key: "served", label: "Served", title: "Images the app loaded for ads, ads Google filled itself, and the markup of bids that won in Prebid" },
+  { key: "served", label: "Served", title: "Images and videos the app loaded for ads, ads Google filled itself, and the markup of bids that won in Prebid" },
   { key: "won", label: "Won in Prebid", title: "Only creatives whose bid won a Prebid auction (bidWon matched to the exact bid)" },
   { key: "all", label: "All", title: "Every stored image and every bid's markup, losing bids included" },
 ];
-const shows = (show: Show, c: Creative) => show === "all" || c.won > 0 || (show === "served" && (c.kind === "image" || c.filled === "google"));
-
-const adName = (v: AdVideo) => v.advertiser ?? v.title ?? v.ad_system ?? v.vendor ?? "unknown";
-
-function Player({ v, onClose }: { v: AdVideo; onClose: () => void }) {
-  const [failed, setFailed] = useState(false);
-  return (
-    <div className="cre-player">
-      <div className="cre-player-head">
-        <span className="mono cre-player-name" title={adName(v)}>
-          {adName(v)}
-        </span>
-        <a href={v.url} target="_blank" rel="noopener noreferrer">
-          Open in new tab ↗
-        </a>
-        <button type="button" className="cre-chip" onClick={onClose}>
-          Close
-        </button>
-      </div>
-      {failed ? (
-        <div className="dim cre-note">This video can't play here: the CDN may have removed it, or the format needs another player. Try the new tab.</div>
-      ) : (
-        <video src={v.url} controls autoPlay playsInline onError={() => setFailed(true)} aria-label={`Ad video: ${adName(v)}`} />
-      )}
-    </div>
-  );
-}
-
-function AdVideos({ videos, onOpenRequest }: { videos: AdVideo[]; onOpenRequest: (row: number) => void }) {
-  const [playing, setPlaying] = useState<string | null>(null);
-  const current = videos.find((v) => v.url === playing);
-  return (
-    <section className="cre-section" aria-label="Ad videos">
-      <h3 className="cre-section-head">
-        <span>Ad videos</span>
-        <span className="dim">played from the ad's CDN when you press Play; WinAd doesn't keep the video</span>
-      </h3>
-      {current && <Player key={current.url} v={current} onClose={() => setPlaying(null)} />}
-      <table className="cre-table">
-        <thead>
-          <tr>
-            <th>Video</th>
-            <th>Ad</th>
-            <th>Length</th>
-            <th>Host</th>
-            <th>First seen</th>
-            <th className="right">Requests</th>
-            <th className="cre-vid-actions" />
-          </tr>
-        </thead>
-        <tbody>
-          {videos.map((v) => (
-            <tr key={v.url}>
-              <td>
-                {/^https:\/\//i.test(v.url) ? (
-                  <button type="button" className={`cre-chip${playing === v.url ? " on" : ""}`} onClick={() => setPlaying(v.url)} title={v.url}>
-                    ▶ Play
-                  </button>
-                ) : /^http:\/\//i.test(v.url) ? (
-                  <a href={v.url} target="_blank" rel="noopener noreferrer" title={v.url}>
-                    Watch ↗
-                  </a>
-                ) : (
-                  "no link"
-                )}
-              </td>
-              <td title={v.title ?? undefined}>{adName(v)}</td>
-              <td className="mono">{v.duration ?? ""}</td>
-              <td className="mono">{v.host}</td>
-              <td className="mono">{fmtClock(v.first_seen)}</td>
-              <td className="mono right">{fmtInt(v.request_rows.length)}</td>
-              <td>
-                <button type="button" className="cre-chip" onClick={() => copyText(v.url)}>
-                  Copy link
-                </button>{" "}
-                {v.request_rows[0] !== undefined && (
-                  <button type="button" className="cre-chip" onClick={() => onOpenRequest(v.request_rows[0]!)}>
-                    Request
-                  </button>
-                )}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </section>
-  );
-}
+// A VAST whose video has a card of its own isn't listed twice under Served.
+const shows = (show: Show, c: Creative) => (show === "served" && c.has_video ? false : showsAs(show, c));
+const showsAs = (show: Show, c: Creative) => show === "all" || c.won > 0 || (show === "served" && (c.kind === "image" || c.kind === "video" || c.filled === "google"));
 
 export default function Creatives() {
   const session = useScope((s) => s.session);
@@ -331,7 +287,6 @@ export default function Creatives() {
   const [kinds, setKinds] = useState<CreativeKind[]>(KINDS);
   const [icons, setIcons] = useState(false);
   const [show, setShow] = useState<Show>("served");
-  const [showVideos, setShowVideos] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
@@ -353,6 +308,11 @@ export default function Creatives() {
         if (!had || (c.width ?? 0) * (c.height ?? 0) > (had.width ?? 0) * (had.height ?? 0)) m.set(id, c);
       }
     }
+    return m;
+  }, [data]);
+  const videoOf = useMemo(() => {
+    const m = new Map<string, AdVideo>();
+    for (const c of data?.items ?? []) if (c.video) for (const id of [c.id, ...c.markup_ids]) if (!m.has(id)) m.set(id, c.video);
     return m;
   }, [data]);
   const selected = items.find((c) => c.id === selectedId) ?? items[0] ?? null;
@@ -420,15 +380,6 @@ export default function Creatives() {
       >
         Icons {!icons && data ? <span className="mono">{fmtInt(data.counts.icons_hidden)} hidden</span> : null}
       </button>
-      <button
-        type="button"
-        className={`cre-chip${showVideos ? " on" : ""}`}
-        aria-pressed={showVideos}
-        onClick={() => setShowVideos(!showVideos)}
-        title="Ad videos the app loaded, won or not (never its own clips). The other filters don't apply to them."
-      >
-        Ad videos <span className="mono">{fmtInt(data ? data.ad_videos.length : null)}</span>
-      </button>
       <span className="spacer" />
       {data && (
         <span className="mono dim cre-summary">
@@ -455,7 +406,7 @@ export default function Creatives() {
       </>
     );
   }
-  if (!data || (data.total === 0 && data.ad_videos.length === 0)) {
+  if (!data || data.total === 0) {
     return (
       <>
         {toolbar}
@@ -472,7 +423,6 @@ export default function Creatives() {
       {toolbar}
       <div className="cre-body">
         <div className="cre-grid-wrap" ref={gridRef} tabIndex={0} onKeyDown={onGridKey} aria-label="Creatives gallery">
-          {showVideos && data.ad_videos.length > 0 && <AdVideos videos={data.ad_videos} onOpenRequest={openRequest} />}
           {items.length === 0 &&
             (show !== "all" && count(show) === 0 ? (
               <EmptyState title={show === "won" ? "No Prebid wins matched in this session." : "No served creatives in this session."}>
@@ -511,7 +461,7 @@ export default function Creatives() {
                     </div>
                     <div className="cre-meta">
                       <div className="cre-line1">
-                        <span className="mono cre-adv">{c.advertiser ?? (c.price === null ? "unpriced" : "unknown advertiser")}</span>
+                        <span className="mono cre-adv">{c.advertiser ?? c.video?.title ?? (c.price === null ? "unpriced" : "unknown advertiser")}</span>
                         <span className="mono" title={c.price === null ? undefined : `${priceName(c.price_source)}; a bid, not what was paid`}>
                           {priceText(c)}
                         </span>
@@ -540,7 +490,7 @@ export default function Creatives() {
             </section>
           ))}
         </div>
-        {selected && <Detail key={selected.id} c={selected} session={data.session_id} />}
+        {selected && <Detail key={selected.id} c={selected} video={videoOf.get(selected.id) ?? null} session={data.session_id} />}
       </div>
     </>
   );

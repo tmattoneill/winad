@@ -138,7 +138,7 @@ def by_sha(items: list[dict], data: bytes) -> dict:
 def test_counts_and_icons(syn: tuple[TestClient, int, int]) -> None:
     c, sid, _ = syn
     d = get(c, sid)
-    assert d["counts"] == {"image": 3, "html": 1, "vast": 1, "icons_hidden": 1}
+    assert d["counts"] == {"image": 3, "video": 0, "html": 1, "vast": 1, "icons_hidden": 1}
     assert d["total"] == 5
     assert get(c, sid, all="1")["counts"]["image"] == 4
     assert get(c, sid, kind="image")["total"] == 3
@@ -233,7 +233,7 @@ def test_empty_session(syn: tuple[TestClient, int, int]) -> None:
     c, _, empty = syn
     d = get(c, empty)
     assert d["total"] == 0 and d["items"] == [] and d["groups"] == []
-    assert d["counts"] == {"image": 0, "html": 0, "vast": 0, "icons_hidden": 0}
+    assert d["counts"] == {"image": 0, "video": 0, "html": 0, "vast": 0, "icons_hidden": 0}
 
 
 def test_ix_client_bid_is_index_exchange_with_buyer_seat(tmp_path: Path, dist: Path) -> None:

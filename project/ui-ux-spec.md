@@ -349,7 +349,9 @@ A gallery of stored images (from `blobs`) with size, bidder, buyer, advertiser d
 times served; grouping by advertiser, bidder or size. Ad HTML is shown as escaped text only
 and VAST as a parsed tree; the UI never renders markup or plays media from the network.
 Stored media files may be played from the blob store, since that fires nothing. Ad videos the
-app loaded are listed and play in place from their CDN file, requested only on a click on Play
+app loaded are cards too (kind `video`), linked to the winning VAST that led to the file; they
+play in the detail panel from their CDN file, requested only on a click on Play. Under Served a
+VAST with such a card is not listed again
 (`media-src https:` is the CSP's one remote exception). Ads Google filled itself (GPT
 `isBackfill`, no Prebid rendering code) are HTML creatives under Served, taken from the GAM
 response, with the click destination in place of an advertiser domain and labelled as such.
