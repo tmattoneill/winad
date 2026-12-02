@@ -2,7 +2,10 @@
 
 GET /api/sessions/{id}/creatives?group=advertiser|bidder|size|none&kind=&all=
     {session_id, group, total, items: [creative], groups: [{key, count, served, unknown}],
-     counts: {image, html, vast, icons_hidden}, video_media: [...], rendered_wins, note}
+     counts: {image, html, vast, icons_hidden}, video_media: [...], ad_videos: [...]}
+    `ad_videos` lists the ad videos the app loaded, each with a link to its CDN file: {url,
+    host, type, vendor, ad_system, title, advertiser, duration, first_seen, bytes,
+    request_rows}. The UI links to them and never loads them itself.
     `kind` limits to image, html or vast (commas OR); `all=1` includes icons under 50 px.
     Creative: {id, kind, sha256, mime_type, width, height, size, bytes, served, first_seen,
     hosts, vendor, bidder, bid_vendor, bidder_vendor, buyer_seat, buyers, adomain,
@@ -67,6 +70,7 @@ def list_creatives(request: Request) -> JSONResponse:
             "counts": counts,
             "unpriced": unpriced,
             "video_media": data["video_media"],
+            "ad_videos": data["ad_videos"],
         }
     )
 

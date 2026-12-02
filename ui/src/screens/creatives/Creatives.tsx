@@ -1,10 +1,11 @@
 // Creatives screen (spec 5.9): what ads were served, by whom, for which advertiser. Images
 // load only from the local blob store (/api/blobs/{sha256}); bid markup and VAST are shown as
-// escaped text. Nothing here renders ad HTML, loads a remote resource or plays network media.
+// escaped text. Nothing here renders ad HTML, loads a remote resource or plays network media:
+// ad videos are links that open in a new tab, only when clicked.
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { blobUrl } from "../../api/client";
-import { useCreative, useCreatives, type Creative, type CreativeGroup, type CreativeKind } from "../../api/creatives";
+import { useCreative, useCreatives, type AdVideo, type Creative, type CreativeGroup, type CreativeKind } from "../../api/creatives";
 import { copyText } from "../../app/clipboard";
 import { useScope } from "../../app/store";
 import ClearFilter from "../../components/ClearFilter";
@@ -224,6 +225,60 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
   );
 }
 
+function AdVideos({ videos, onOpenRequest }: { videos: AdVideo[]; onOpenRequest: (row: number) => void }) {
+  return (
+    <section className="cre-section" aria-label="Ad videos">
+      <h3 className="cre-section-head">
+        <span>Ad videos</span>
+        <span className="dim">links open the file on the ad's CDN in a new tab; WinAd doesn't keep the video</span>
+      </h3>
+      <table className="cre-table">
+        <thead>
+          <tr>
+            <th>Video</th>
+            <th>Ad</th>
+            <th>Length</th>
+            <th>Host</th>
+            <th>First seen</th>
+            <th className="right">Requests</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody>
+          {videos.map((v) => (
+            <tr key={v.url}>
+              <td>
+                {/^https?:\/\//i.test(v.url) ? (
+                  <a href={v.url} target="_blank" rel="noopener noreferrer" title={v.url}>
+                    Watch ↗
+                  </a>
+                ) : (
+                  "no link"
+                )}
+              </td>
+              <td title={v.title ?? undefined}>{v.advertiser ?? v.title ?? v.ad_system ?? v.vendor ?? "unknown"}</td>
+              <td className="mono">{v.duration ?? ""}</td>
+              <td className="mono">{v.host}</td>
+              <td className="mono">{fmtClock(v.first_seen)}</td>
+              <td className="mono right">{fmtInt(v.request_rows.length)}</td>
+              <td>
+                <button type="button" className="cre-chip" onClick={() => copyText(v.url)}>
+                  Copy link
+                </button>{" "}
+                {v.request_rows[0] !== undefined && (
+                  <button type="button" className="cre-chip" onClick={() => onOpenRequest(v.request_rows[0]!)}>
+                    Request
+                  </button>
+                )}
+              </td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </section>
+  );
+}
+
 export default function Creatives() {
   const session = useScope((s) => s.session);
   const q = useScope((s) => s.q);
@@ -233,6 +288,7 @@ export default function Creatives() {
   const [kinds, setKinds] = useState<CreativeKind[]>(KINDS);
   const [icons, setIcons] = useState(false);
   const [wonOnly, setWonOnly] = useState(true);
+  const [showVideos, setShowVideos] = useState(true);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const gridRef = useRef<HTMLDivElement>(null);
 
@@ -319,6 +375,15 @@ export default function Creatives() {
       >
         Icons {!icons && data ? <span className="mono">{fmtInt(data.counts.icons_hidden)} hidden</span> : null}
       </button>
+      <button
+        type="button"
+        className={`cre-chip${showVideos ? " on" : ""}`}
+        aria-pressed={showVideos}
+        onClick={() => setShowVideos(!showVideos)}
+        title="Ad videos the app loaded, won or not (never its own clips). The other filters don't apply to them."
+      >
+        Ad videos <span className="mono">{fmtInt(data ? data.ad_videos.length : null)}</span>
+      </button>
       <span className="spacer" />
       {data && (
         <span className="mono dim cre-summary">
@@ -345,7 +410,7 @@ export default function Creatives() {
       </>
     );
   }
-  if (!data || data.total === 0) {
+  if (!data || (data.total === 0 && data.ad_videos.length === 0)) {
     return (
       <>
         {toolbar}
@@ -362,6 +427,7 @@ export default function Creatives() {
       {toolbar}
       <div className="cre-body">
         <div className="cre-grid-wrap" ref={gridRef} tabIndex={0} onKeyDown={onGridKey} aria-label="Creatives gallery">
+          {showVideos && data.ad_videos.length > 0 && <AdVideos videos={data.ad_videos} onOpenRequest={openRequest} />}
           {items.length === 0 &&
             (wonOnly && wonCount === 0 ? (
               <EmptyState title="No Prebid wins matched in this session.">

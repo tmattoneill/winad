@@ -353,6 +353,7 @@ def build(
     images = cr.images(store, session_id, include_icons=True)
     marks = cr.markup(store, session_id, classifier)
     media = cr.video_media(store, session_id)
+    videos = cr.ad_videos(store, session_id)
     hooks = _hook_bids(db, session_id)
     won = _won_counts(db, session_id, marks, classifier)
     requests = _image_requests(db, session_id)
@@ -442,6 +443,7 @@ def build(
         "texts": texts,
         "hooks": hooks,
         "video_media": media,
+        "ad_videos": videos,
         "icons_hidden": icons_hidden,
     }
 

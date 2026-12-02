@@ -25,7 +25,7 @@ const list: CreativesResponse = {
   session_id: 3, group: "advertiser", total: 2,
   items: [creative({}), creative({ id: HTML_ID, sha256: HTML_ID, kind: "html", mime_type: "text/html", markup_id: null, request_rows: [5] })],
   groups: [{ key: "ticketmaster.com", count: 2, served: 4, unknown: false }],
-  counts: { image: 1, html: 1, vast: 0, icons_hidden: 3 }, unpriced: 0, video_media: [],
+  counts: { image: 1, html: 1, vast: 0, icons_hidden: 3 }, unpriced: 0, video_media: [], ad_videos: [],
 };
 const detail: CreativeDetail = {
   session_id: 3, item: list.items[0]!, requests: [{ id: 7, method: "GET", url: "https://s0.2mdn.net/simgad/1", host: "s0.2mdn.net", status: 200, wall_time: 1, resource_type: "Image", vendor: null }],
@@ -121,6 +121,21 @@ describe("Creatives screen", () => {
     expect(alts.length).toBeGreaterThan(0);
     expect(alts.every((i) => i.getAttribute("src") === `/api/blobs/${SHA}`)).toBe(true);
     expect(container.querySelector("script, iframe")).toBeNull();
+  });
+
+  it("links to ad videos without loading them", async () => {
+    const url = "https://gcdn.2mdn.net/videoplayback/id/abc/file/file.mp4";
+    const video = { url, host: "gcdn.2mdn.net", type: "video/mp4", vendor: "Google video media", ad_system: "DCM", title: "Spot", advertiser: null, duration: "00:00:15", first_seen: 1, bytes: 900, request_rows: [9] };
+    override = { ...list, total: 0, items: [], ad_videos: [video, { ...video, url: "javascript:alert(1)" }] };
+    const { container } = mount();
+    const links = await screen.findAllByRole("link", { name: /Watch/ });
+    expect(links.map((a) => a.getAttribute("href"))).toEqual([url]); // http(s) only
+    expect(links[0]!.getAttribute("rel")).toBe("noopener noreferrer");
+    expect(container.querySelector("video, iframe, source")).toBeNull();
+    fireEvent.click(screen.getAllByRole("button", { name: "Request" })[0]!);
+    expect(useScope.getState().drawer.row).toBe(9);
+    fireEvent.click(screen.getByRole("button", { name: /^Ad videos/ }));
+    expect(screen.queryByRole("link", { name: /Watch/ })).toBeNull();
   });
 
   it("offers every creative when no win was matched", async () => {

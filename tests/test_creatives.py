@@ -202,11 +202,51 @@ def test_video_media_matched_by_host_and_path(store) -> None:
     assert not media["video/webm"]["requested"]
 
 
+def test_ad_videos_links_ads_only(tmp_path: Path) -> None:
+    """Ad page, ad vendor or VAST videos, once each; never the app's own clips."""
+    s = Store(tmp_path / "v.db")
+    sid = s.begin_session("medal", None)
+    run = s.begin_run(sid)
+    edge = "https://rr3---sn-x.c.2mdn.net/videoplayback/id/abc/itag/342/file/file.mp4"
+    stable = "https://gcdn.2mdn.net/videoplayback/id/abc/itag/342/file/file.mp4"
+    cdn = "https://cdn.ads.example/a.mp4"
+
+    def video(rid: str, url: str, **kw) -> RequestRecord:
+        return request(rid, url, **{"mime_type": "video/mp4", "status": 206, **kw})
+
+    items = [
+        video("g0", edge, category="video", vendor="Google video media", encoded_data_length=900),
+        request("g1", stable, status=302, outcome="redirected", mime_type="text/html"),
+        video("g1", edge, seq=1, hop=1, category="video", vendor="Google video media"),
+        # A tracker's redirect: link to the file, so opening it fires no tracking.
+        request("t1", "https://track.example2.com/imp", status=302, outcome="redirected"),
+        video("t1", cdn, seq=1, hop=1, ad_context=True),
+        video("c1", "https://cdn.medal.tv/clip.mp4"),
+        video("c2", "https://cdn.medal.tv/clip/1.ts", mime_type="video/mp2t"),
+        video("j1", "https://x.jwpsrv.com/own.mp4", category="video", vendor="JW Player"),
+        video("h1", "https://cdn.hls.example/s/1.ts", mime_type="video/mp2t", ad_context=True),
+        video("h2", "https://cdn.hls.example/s/2.ts", mime_type="video/mp2t", ad_context=True),
+        video("e1", "https://cdn.ads.example/gone.mp4", status=404, ad_context=True),
+    ]
+    s.write_batch([Item("request", run, r) for r in items])
+    videos = cr.ad_videos(s, sid)
+    s.close()
+    assert [v["url"] for v in videos] == [stable, cdn, "https://cdn.hls.example/s/1.ts"]
+    assert [len(v["request_rows"]) for v in videos] == [2, 1, 2]
+    assert videos[0]["host"] == "gcdn.2mdn.net" and videos[0]["bytes"] == 900
+
+
+def test_ad_video_found_by_its_vast(store) -> None:
+    s, sid = store  # v.mp4 has no vendor and no ad context: only its VAST says it is an ad
+    [v] = cr.ad_videos(s, sid)
+    assert v["url"] == "https://media.example/v.mp4?cb=2" and v["ad_system"] == "DBM"
+
+
 def test_export_writes_images_and_markup_as_text(store, tmp_path: Path) -> None:
     s, sid = store
     out = tmp_path / "creatives"
     counts = cr.export(s, sid, out)
-    assert counts == {"images": 1, "markup": 1, "video_media": 2}
+    assert counts == {"images": 1, "markup": 1, "video_media": 2, "ad_videos": 1}
     files = sorted(p.name for p in out.iterdir())
     [image] = [f for f in files if f.endswith(".png")]
     assert (out / image).read_bytes().startswith(PNG_SIG)
