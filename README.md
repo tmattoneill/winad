@@ -225,11 +225,13 @@ uv run winad creatives --out ads           # and export them to a folder
 - **HTML and VAST creatives** carried inside bids are listed with price, size, advertiser
   domain and buying DSP.
 - **VAST media files** are listed, with whether the player requested each one.
-- **Ad videos** the app loaded are listed once each with a link to the file on its CDN. The
-  Creatives screen plays them in place, loading a video only when you press Play. Ads only, never the app's own clips. WinAd keeps
+- **Ad videos** the app loaded are listed once each with a link to the file on its CDN. On the
+  Creatives screen each is a card showing the advertiser, bidder and Prebid CPM of the win that
+  played it, where WinAd can follow the winning VAST to the file. Select it and press Play:
+  nothing loads before that. Ads only, never the app's own clips. WinAd keeps
   the link, not the video, so a link stops working if the CDN removes the file.
 - **On the Creatives screen**, images are linked to the bid that drew them. **Served** (the
-  default) shows the ad images that loaded, including ads Google filled itself, and the markup
+  default) shows the ad images and videos that loaded, including ads Google filled itself, and the markup
   of winning bids; **Won in Prebid** shows Prebid wins only; **All** adds losing bids. A dashed box is an ad with no image WinAd could link to
   it; unclear evidence links nothing, and "likely" marks a match by size and time only.
 - **Ads Google filled itself** (GAM backfill) are listed too, one per slot, with the ad unit,

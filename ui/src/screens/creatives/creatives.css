@@ -305,17 +305,9 @@
   align-items: center;
   margin-bottom: 8px;
 }
-.cre-player-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
 .cre-player-head a,
 .cre-player-head button {
   flex: none;
-}
-.cre-vid-actions {
-  width: 190px;
 }
 .cre-player video {
   display: block;

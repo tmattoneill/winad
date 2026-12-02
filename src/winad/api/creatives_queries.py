@@ -19,12 +19,18 @@ text for display only: never rendered.
 
     bid id   the win's requestId (or adId) is the bid's impid / requestId / bidId: client
              adapters answer Prebid's own bidId
-    PBS      Prebid Server answers the ad unit code as impid: same seat, ad unit and creative
-             id, the latest response at or before the win
+    request  the response answers the request that sent the win's bid id, and holds its creative
+             id (Vidazoo and Kueez answer with no bid id)
+    PBS      Prebid Server answers the ad unit code as impid ("ad-3", or "ad-3-2" when asked
+             twice): same seat, ad unit and creative id, from the win's auction if known, else
+             the latest at or before the bid came back. The unit is the one bid for, which may
+             not be where the ad was shown
     cache    a video win carrying only a vastUrl (Prebid cache): the VAST that URL returned
              becomes a creative of its own (kind vast, mime_type text/xml)
 
-An image's wins are those of the markups it is joined to.
+An image's wins are those of the markups it is joined to. So are an ad video's (kind `video`,
+its file's link in `video`): analysis/video_links.py follows winning VASTs to the file played.
+A creative that won shows the bidder and Prebid CPM of its own win.
 
 Ads Google filled itself (`filled: "google"`, analysis/google_fill.py) are HTML creatives of
 their own, from the GAM response: no bid, price or win, and a click `destination` instead of an
@@ -35,12 +41,14 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 import sqlite3
 from collections import Counter
 from typing import Any, cast
 
 from winad.analysis import creatives as cr
 from winad.analysis.google_fill import google_filled
+from winad.analysis.video_links import link_videos
 from winad.api.creative_joins import AD_SIZES, Joiner, Sighting
 from winad.core.classifier import Classifier
 from winad.storage.codec import decompress
@@ -147,7 +155,12 @@ def _image_requests(db: sqlite3.Connection, session_id: int) -> dict[str, list[d
     return out
 
 
-def _apply_bid(item: dict[str, Any], m: dict[str, Any] | None, hooks: dict[str, Any]) -> None:
+def _apply_bid(
+    item: dict[str, Any],
+    m: dict[str, Any] | None,
+    hooks: dict[str, Any],
+    win: dict[str, Any] | None = None,
+) -> None:
     """Fill bidder, advertiser, price and buyer fields from a markup bid and hook events."""
     if m is not None:
         item["bidder"] = m["seat"] or None
@@ -169,6 +182,11 @@ def _apply_bid(item: dict[str, Any], m: dict[str, Any] | None, hooks: dict[str, 
             item["price_source"] = "hook"
         if not item["adomain"]:
             item["adomain"] = list(hook["adomain"])
+    if win:  # the exact event: several bidders can offer the same creative id
+        item["bidder"] = _s(win.get("bidder")) or item["bidder"]
+        if win.get("cpm") is not None:
+            item["price"], item["currency"] = win["cpm"], win.get("currency")
+            item["price_source"] = "hook"
     item["advertiser"] = item["adomain"][0] if item["adomain"] else None
 
 
@@ -193,28 +211,76 @@ def _s(value: Any) -> str | None:
     return str(value) if value is not None and str(value) else None
 
 
-def _match_win(win: dict[str, Any], marks: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The markup that won: by bid id, else Prebid Server's (seat, ad unit, creative id)."""
+class _BidTrail:
+    """What ties a bidWon event to the response that carried its bid: the ids each bid request
+    sent, and where and when each bid first came back (Medal shows a winning video bid in
+    whichever slot is free, so the win's own ad unit may not be the one bid for)."""
+
+    def __init__(self, db: sqlite3.Connection, session_id: int):
+        self.by_bid_id: dict[str, set[int]] = {}
+        self.by_auction: dict[str, set[int]] = {}
+        for r in db.execute(
+            """SELECT p.request_row, p.data FROM parsed p JOIN requests q ON q.id = p.request_row
+               JOIN runs u ON u.id = q.run_id
+               WHERE u.session_id = ? AND p.parser = 'bid_request'""",
+            (session_id,),
+        ):
+            data = json.loads(r["data"])
+            for key, index in (("bid_ids", self.by_bid_id), ("auction_ids", self.by_auction)):
+                for value in data.get(key) or []:
+                    index.setdefault(value, set()).add(r["request_row"])
+        self.answered: dict[str, tuple[float, str]] = {}
+        for r in db.execute(
+            """SELECT e.wall_time, json_extract(e.payload, '$.data.adId') AS ad_id,
+                      json_extract(e.payload, '$.data.adUnitCode') AS unit
+               FROM ad_events e JOIN runs u ON u.id = e.run_id
+               WHERE u.session_id = ? AND e.type = 'bidResponse' AND json_valid(e.payload)
+               ORDER BY e.wall_time, e.id""",
+            (session_id,),
+        ):
+            if r["ad_id"] and r["unit"]:
+                self.answered.setdefault(str(r["ad_id"]), (r["wall_time"] or 0.0, str(r["unit"])))
+
+
+def _match_win(
+    win: dict[str, Any], marks: list[dict[str, Any]], trail: _BidTrail
+) -> dict[str, Any] | None:
+    """The markup that won: by bid id, by the request that sent its bid id, else Prebid
+    Server's (seat, ad unit, creative id)."""
     ids = {x for x in (_s(win.get("requestId")), _s(win.get("adId"))) if x}
     if ids:
         for m in marks:
             if any(b["bid_id"] in ids for b in m["bids"]):
                 return m
-    unit, crid = _s(win.get("adUnitCode")), _s(win.get("creativeId"))
-    bidder = _s(win.get("bidder"))
-    if not (unit and crid):
+    crid = _s(win.get("creativeId"))
+    if not crid:
         return None
-    t = win.get("_t")
-    best: tuple[float, dict[str, Any]] | None = None
+    sent = trail.by_bid_id.get(_s(win.get("requestId")) or "", set())
+    found = [m for m in marks if any(b["row"] in sent and b["crid"] == crid for b in m["bids"])]
+    if len(found) == 1:
+        return found[0]
+    bidder = _s(win.get("bidder"))
+    t, unit = trail.answered.get(_s(win.get("adId")) or "", (win.get("_t"), None))
+    unit = unit or _s(win.get("adUnitCode"))
+    if not unit:
+        return None
+    auction = trail.by_auction.get(_s(win.get("auctionId")) or "", set())
+    # A unit asked for twice in one call comes back as "unit" and "unit-2".
+    again = re.compile(re.escape(unit) + r"-\d+")
+    best: tuple[tuple[bool, bool, float], dict[str, Any]] | None = None
     for m in marks:
         for b in m["bids"]:
-            if b["bid_id"] != unit or b["crid"] != crid or (bidder and b["seat"] != bidder):
+            if b["crid"] != crid or (bidder and b["seat"] != bidder):
                 continue
-            bt = b["t"] or 0
+            exact = b["bid_id"] == unit
+            if not exact and not (b["bid_id"] and again.fullmatch(b["bid_id"])):
+                continue
+            bt = b["t"] or 0.0
             if t is not None and bt > t:
                 continue
-            if best is None or bt > best[0]:
-                best = (bt, m)
+            rank = (b["row"] in auction, exact, bt)
+            if best is None or rank > best[0]:
+                best = (rank, m)
     return best[1] if best else None
 
 
@@ -264,11 +330,14 @@ def _cached_vast(
 
 def _won_times(
     db: sqlite3.Connection, session_id: int, marks: list[dict[str, Any]], classifier: Classifier
-) -> dict[str, list[float]]:
-    """Times of the bidWon events per markup sha256. Adds the cached VAST of video wins to `marks`."""
+) -> tuple[dict[str, list[float]], dict[str, dict[str, Any]]]:
+    """Times of the bidWon events, and the first of those events, per markup sha256. Adds the
+    cached VAST of video wins to `marks`."""
     won: dict[str, list[float]] = {}
+    events: dict[str, dict[str, Any]] = {}
+    trail = _BidTrail(db, session_id)
     for win in _wins(db, session_id):
-        m = _match_win(win, marks)
+        m = _match_win(win, marks, trail)
         if m is None:
             cached = _cached_vast(db, session_id, win, classifier)
             if cached is not None:
@@ -278,7 +347,8 @@ def _won_times(
                     m = cached
         if m is not None:
             won.setdefault(m["sha256"], []).append(win["_t"] or 0.0)
-    return won
+            events.setdefault(m["sha256"], win)
+    return won, events
 
 
 def _blank(kind: str) -> dict[str, Any]:
@@ -317,6 +387,8 @@ def _blank(kind: str) -> dict[str, Any]:
         "filled": None,
         "destination": None,
         "ad_unit": None,
+        "video": None,
+        "has_video": False,
     }
 
 
@@ -359,7 +431,7 @@ def build(
     media = cr.video_media(store, session_id)
     videos = cr.ad_videos(store, session_id)
     hooks = _hook_bids(db, session_id)
-    won = _won_times(db, session_id, marks, classifier)
+    won, events = _won_times(db, session_id, marks, classifier)
     by_sha = {m["sha256"]: m for m in marks}
     joiner = Joiner(db, session_id, marks, won)
     joins = _join_images(joiner, images, _image_requests(db, session_id))
@@ -406,8 +478,38 @@ def build(
                 # A badge or logo several advertisers' ads drew belongs to none of them.
                 item["destination"] = item["advertiser"] = None
         else:
-            _apply_bid(item, by_sha[first] if first else None, hooks)
+            _apply_bid(item, by_sha[first] if first else None, hooks, events.get(first or ""))
         item["won"] = sum(len(won.get(m, [])) for m in item["markup_ids"])
+        items.append(item)
+    links = link_videos(store, session_id, [m for m in marks if m["sha256"] in won], videos)
+    played = {sha for shas in links.values() for sha in shas}
+    for v in videos:
+        item = _blank("video")
+        shas = sorted(links.get(v["url"], []), key=lambda x: min(won[x]))
+        sha = hashlib.sha256(v["url"].encode("utf-8")).hexdigest()
+        item.update(
+            id=sha,
+            sha256=sha,
+            mime_type=v["type"],
+            bytes=v["bytes"],
+            served=max(1, sum(len(won[x]) for x in shas)),  # a replay may come from cache
+            first_seen=v["first_seen"],
+            hosts=[v["host"]] if v["host"] else [],
+            vendor=v["vendor"],
+            example_url=v["url"],
+            request_rows=v["request_rows"],
+            video={k: x for k, x in v.items() if k not in ("keys", "request_rows")},
+            join="vast" if shas else None,
+            markup_ids=shas,
+        )
+        _apply_bid(
+            item, by_sha[shas[0]] if shas else None, hooks, events[shas[0]] if shas else None
+        )
+        item["adomain"] = list(
+            dict.fromkeys(d for x in shas for d in by_sha[x]["adomain"] if isinstance(d, str))
+        )
+        item["advertiser"] = next(iter(item["adomain"]), None) or v["advertiser"]
+        item["won"] = sum(len(won[x]) for x in shas)
         items.append(item)
     texts: dict[str, dict[str, Any]] = {}
     for m in marks:
@@ -432,7 +534,8 @@ def build(
             a, _, b = m["size"].partition("x")
             item["width"] = int(a) if a.isdigit() else None
             item["height"] = int(b) if b.isdigit() else None
-        _apply_bid(item, m, hooks)
+        item["has_video"] = m["sha256"] in played
+        _apply_bid(item, m, hooks, events.get(m["sha256"]))
         item["won"] = len(won.get(m["sha256"], []))
         item["markup_id"] = None
         items.append(item)
@@ -466,7 +569,6 @@ def build(
         "texts": texts,
         "hooks": hooks,
         "video_media": media,
-        "ad_videos": videos,
         "icons_hidden": icons_hidden,
     }
 

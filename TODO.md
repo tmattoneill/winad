@@ -30,6 +30,8 @@ Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](pr
 - [ ] Ad bodies lost when a frame closes first (32, 46 and 15 per native session, mostly HTML documents): left alone, since pausing responses would break "observe, never modify"; look at session 2's 0.3-0.6 s losses if the number grows
 - [x] Ad videos showed "unknown": VPAID VASTs name the video in `AdParameters`, now read (2 Dec; all 14 Amazon videos in the three native sessions named after a re-analysis)
 - [ ] Ad videos still poorly named: Google Campaign Manager files are all titled "In-Stream Video"; YouTube ads in GAM responses (one seen) sit in undocumented escaped JavaScript
+- [x] Creatives matched 5 of 45 wins in a video-heavy session (8): all 45 now match, and ad videos are cards linked to the win that played them (2 Dec). Sessions captured before today need `winad analyse` for their Amazon videos
+- [ ] Creatives: winning VASTs not yet linked to a video: 4 Intuit (Index Exchange via Amazon, session 1), 1 Kueez and 1 ASML (session 8); wins with no matching bid: TripleLift (2, session 2), Rubicon (1, session 3)
 - [x] Google-filled ads missing from Creatives (2 Dec): now listed from GPT's `isBackfill` renders and the GAM response; works on stored sessions without re-analysis
 - [ ] Creatives: filled GAM line items that aren't Prebid (direct or house ads, the 1x1s) are still not listed
 - [ ] Creatives: images inside ad HTML as `data:` URIs are counted, not saved

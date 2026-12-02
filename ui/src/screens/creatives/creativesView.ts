@@ -23,10 +23,11 @@ export function isInlineImage(c: Pick<Creative, "kind" | "mime_type">): boolean 
   return c.kind === "image" && !!c.mime_type && INLINE_IMAGE.has(c.mime_type.toLowerCase());
 }
 
-export const KIND_LABEL: Record<CreativeKind, string> = { image: "Images", html: "HTML", vast: "VAST" };
+export const KIND_LABEL: Record<CreativeKind, string> = { image: "Images", video: "Videos", html: "HTML", vast: "VAST" };
 
 /** The placeholder text in a thumbnail that is not shown as an image: "[HTML] 300x250". */
-export function placeholder(c: Pick<Creative, "kind" | "mime_type" | "size">): string[] {
+export function placeholder(c: Pick<Creative, "kind" | "mime_type" | "size" | "video">): string[] {
+  if (c.kind === "video") return ["▶ VIDEO", c.video?.duration ?? "length unknown"];
   const kind = c.kind === "image" ? (c.mime_type?.replace("image/", "").replace("+xml", "").toUpperCase() ?? "IMAGE") : c.kind.toUpperCase();
   return [`[${kind}]`, c.size ?? "size unknown"];
 }
@@ -70,6 +71,8 @@ export function joinLabel(join: Creative["join"], filled?: Creative["filled"]): 
       return "drawn by a frame whose request is in the bid markup";
     case "likely":
       return "likely: the only image of this size loaded just after the win";
+    case "vast":
+      return "the winning bid's VAST leads to this file";
     case "bid":
       return "markup from a bid response";
     default:
@@ -106,7 +109,7 @@ function fieldTest(field: Field, value: string): ((c: Creative) => boolean) | st
     case "vendor":
       return (c) => has(c.vendor, v) || has(c.bid_vendor, v) || has(c.bidder_vendor, v);
     case "kind":
-      return v === "image" || v === "html" || v === "vast" ? (c) => c.kind === v : `kind takes image, html or vast, not ${value}`;
+      return v === "image" || v === "video" || v === "html" || v === "vast" ? (c) => c.kind === v : `kind takes image, video, html or vast, not ${value}`;
     case "host":
       return (c) => c.hosts.some((h) => has(h, v));
     case "crid":
@@ -159,6 +162,8 @@ export function compileCreativeFilter(q: string): CreativeFilter {
       test = (c) =>
         c.adomain.some((d) => has(d, needle)) ||
         has(c.destination, needle) ||
+        has(c.video?.title, needle) ||
+        has(c.video?.advertiser, needle) ||
         has(c.bidder, needle) ||
         has(c.bidder_vendor, needle) ||
         has(c.bid_vendor, needle) ||
@@ -191,6 +196,6 @@ export function creativeAsNote(c: Creative, sessionId: number | string): string 
     `buyer: ${c.buyers.join(", ") || "unknown"}`,
     `${priceName(c.price_source)}: ${priceText(c)}`,
     `crid: ${c.crid ?? "–"}`,
-    `sha256: ${c.sha256}`,
+    c.video ? `video: ${c.video.title ?? "untitled"} ${c.video.url}` : `sha256: ${c.sha256}`,
   ].join("\n");
 }

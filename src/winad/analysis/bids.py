@@ -43,7 +43,7 @@ from urllib.parse import parse_qs, urlsplit
 from winad.analysis.ids import find_id_sources
 from winad.core.classifier import Classifier
 
-VERSION = 3  # v3: bid_request auction_ids / transaction_ids / bid_ids
+VERSION = 4  # v4: advertiser domains in `metaData` (Vidazoo, Kueez)
 
 _PRICE_KEYS = ("price", "cpm", "CPM", "bidPrice", "bid_price")
 _MEDIA_KEYS = ("banner", "video", "native", "audio")
@@ -288,7 +288,10 @@ def _bid_from(
     is_video = (
         vast or obj.get("mediaType") == "video" or obj.get("mtype") == 2 or pbs_type == "video"
     )
-    adomain = obj.get("adomain") or (obj.get("meta") or {}).get("advertiserDomains") or []
+    metas = [m for m in (obj.get("meta"), obj.get("metaData")) if isinstance(m, dict)]
+    adomain = obj.get("adomain") or next(
+        (m["advertiserDomains"] for m in metas if m.get("advertiserDomains")), []
+    )
     buyers = classifier.buyers_in(json.dumps(obj)) if classifier else []
     size = _size(obj.get("w") or obj.get("width"), obj.get("h") or obj.get("height"))
     if not size and sizes and obj.get("impid") is not None:

@@ -2,15 +2,15 @@
 
 GET /api/sessions/{id}/creatives?group=advertiser|bidder|size|none&kind=&all=
     {session_id, group, total, items: [creative], groups: [{key, count, served, unknown}],
-     counts: {image, html, vast, icons_hidden}, video_media: [...], ad_videos: [...]}
-    `ad_videos` lists the ad videos the app loaded, each with a link to its CDN file: {url,
-    host, type, vendor, ad_system, title, advertiser, duration, first_seen, bytes,
-    request_rows}. The UI links to them and never loads them itself.
-    `kind` limits to image, html or vast (commas OR); `all=1` includes icons under 50 px.
+     counts: {image, video, html, vast, icons_hidden}, video_media: [...]}
+    Kind `video` is an ad video the app loaded; `video` links to its CDN file: {url, host,
+    type, vendor, ad_system, title, advertiser, duration, first_seen, bytes}. The UI loads it
+    only when Play is pressed. `has_video` marks a VAST that led to one of them.
+    `kind` limits to image, video, html or vast (commas OR); `all=1` includes icons under 50 px.
     Creative: {id, kind, sha256, mime_type, width, height, size, bytes, served, first_seen,
     hosts, vendor, bidder, bid_vendor, bidder_vendor, buyer_seat, buyers, adomain,
     advertiser, price, currency, price_source: hook | bid response | null, crid, won, join:
-    markup | frame | likely | bid | gam | null, markup_id, markup_ids, request_rows, example_url, icon, group}. Images
+    markup | frame | likely | vast | bid | gam | null, markup_id, markup_ids, request_rows, example_url, icon, group}. Images
     are fetched only from /api/blobs/{sha256}; `id` is the blob sha256 for images and the
     markup's sha256 for HTML / VAST. `buyer_seat` is a client bidder's own buyer seat (Index
     Exchange's numeric seat), never a bidder code. A VAST bid that carried only a URL (Prebid
@@ -36,7 +36,7 @@ from starlette.routing import BaseRoute, Route
 from winad.api.creatives_queries import GROUPS, MARKUP_CAP, build, grouped
 from winad.api.store import BadRequest, NotFound, connect, resolve_session
 
-KINDS = ("image", "html", "vast")
+KINDS = ("image", "video", "html", "vast")
 
 
 def _flag(value: str | None) -> bool:
@@ -73,7 +73,6 @@ def list_creatives(request: Request) -> JSONResponse:
             "counts": counts,
             "unpriced": unpriced,
             "video_media": data["video_media"],
-            "ad_videos": data["ad_videos"],
         }
     )
 
@@ -98,7 +97,7 @@ def creative_detail(request: Request) -> JSONResponse:
                 rows,
             )
         ]
-    markup_id = sha if item["kind"] != "image" else item["markup_id"]
+    markup_id = sha if item["kind"] not in ("image", "video") else item["markup_id"]
     markup: dict[str, Any] | None = None
     if markup_id and markup_id in data["texts"]:
         text = data["texts"][markup_id]["markup"]

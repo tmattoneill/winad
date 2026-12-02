@@ -5,7 +5,7 @@ import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { apiGet } from "./client";
 import type { SessionRef } from "./core";
 
-export type CreativeKind = "image" | "html" | "vast";
+export type CreativeKind = "image" | "video" | "html" | "vast";
 export type CreativeGroup = "advertiser" | "bidder" | "size" | "none";
 
 export interface Creative {
@@ -32,7 +32,7 @@ export interface Creative {
   price_source: "hook" | "bid response" | null;
   crid: string | null;
   won: number;
-  join: "markup" | "frame" | "likely" | "bid" | "gam" | null;
+  join: "markup" | "frame" | "likely" | "vast" | "bid" | "gam" | null;
   markup_id: string | null;
   markup_ids: string[];
   request_rows: number[];
@@ -44,6 +44,10 @@ export interface Creative {
   /** Host the ad's click URL leads to; not a declared advertiser domain. */
   destination?: string | null;
   ad_unit?: string | null;
+  /** Kind "video": the file on its CDN (WinAd stores no video). */
+  video?: AdVideo | null;
+  /** A VAST that led to a video the app played (the video has its own card). */
+  has_video?: boolean;
 }
 
 export interface CreativeGroupSummary {
@@ -75,7 +79,6 @@ export interface AdVideo {
   duration: string | null;
   first_seen: number | null;
   bytes: number | null;
-  request_rows: number[];
 }
 
 export interface CreativesResponse {
@@ -87,7 +90,6 @@ export interface CreativesResponse {
   counts: Record<CreativeKind, number> & { icons_hidden: number };
   unpriced: number;
   video_media: VideoMedia[];
-  ad_videos: AdVideo[];
 }
 
 export interface CreativeRequest {

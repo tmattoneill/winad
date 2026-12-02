@@ -103,6 +103,7 @@ def markup(
                 "seat": bid["seat"],
                 "crid": str(bid["crid"]) if bid["crid"] is not None else None,
                 "t": row["wall_time"],
+                "row": row["id"],
             }
             if sha in seen:
                 seen[sha]["seen"] += 1
@@ -220,10 +221,14 @@ def ad_videos(store: Store, session_id: int) -> list[dict[str, Any]]:
                 "first_seen": r["wall_time"],
                 "bytes": None,
                 "request_rows": [],
+                "keys": [],
             }
         elif first and not item["stable"]:
             item["url"], item["stable"] = first, True
         item["request_rows"].append(r["id"])
+        for k in (key, _video_key(r["first_url"]) if r["first_url"] else key):
+            if k not in item["keys"]:
+                item["keys"].append(k)
         if r["bytes"]:
             item["bytes"] = max(item["bytes"] or 0, r["bytes"])  # largest single response
     for item in out.values():

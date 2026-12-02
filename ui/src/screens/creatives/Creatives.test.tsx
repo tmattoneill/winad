@@ -25,7 +25,7 @@ const list: CreativesResponse = {
   session_id: 3, group: "advertiser", total: 2,
   items: [creative({}), creative({ id: HTML_ID, sha256: HTML_ID, kind: "html", mime_type: "text/html", markup_id: null, request_rows: [5] })],
   groups: [{ key: "ticketmaster.com", count: 2, served: 4, unknown: false }],
-  counts: { image: 1, html: 1, vast: 0, icons_hidden: 3 }, unpriced: 0, video_media: [], ad_videos: [],
+  counts: { image: 1, video: 0, html: 1, vast: 0, icons_hidden: 3 }, unpriced: 0, video_media: [],
 };
 const detail: CreativeDetail = {
   session_id: 3, item: list.items[0]!, requests: [{ id: 7, method: "GET", url: "https://s0.2mdn.net/simgad/1", host: "s0.2mdn.net", status: 200, wall_time: 1, resource_type: "Image", vendor: null }],
@@ -42,7 +42,7 @@ beforeEach(() => {
     "fetch",
     vi.fn(async (url: string) => {
       if (url.startsWith("/api/creatives/")) return new Response(JSON.stringify(detail), { status: 200 });
-      const body = empty ? { ...list, total: 0, items: [], groups: [], counts: { image: 0, html: 0, vast: 0, icons_hidden: 0 } } : (override ?? list);
+      const body = empty ? { ...list, total: 0, items: [], groups: [], counts: { image: 0, video: 0, html: 0, vast: 0, icons_hidden: 0 } } : (override ?? list);
       return new Response(JSON.stringify(body), { status: 200 });
     }),
   );
@@ -90,7 +90,7 @@ describe("Creatives screen", () => {
 
   it("shows SVG creatives as an <img> from the blob store, never as markup", async () => {
     const svg = creative({ mime_type: "image/svg+xml", width: 15, height: 15, size: "15x15" });
-    override = { ...list, total: 1, items: [svg], counts: { image: 1, html: 0, vast: 0, icons_hidden: 0 } };
+    override = { ...list, total: 1, items: [svg], counts: { image: 1, video: 0, html: 0, vast: 0, icons_hidden: 0 } };
     const { container } = mount();
     await screen.findAllByAltText(/image\/svg\+xml creative/);
     const srcs = Array.from(container.querySelectorAll("img")).map((i) => i.getAttribute("src"));
@@ -104,7 +104,7 @@ describe("Creatives screen", () => {
     const lostId = "ef".repeat(32);
     const lost = creative({ id: lostId, sha256: lostId, kind: "html", mime_type: "text/html", markup_id: null, won: 0, advertiser: "lost.example" });
     const google = creative({ id: "0f".repeat(32), kind: "html", mime_type: "text/html", filled: "google", join: "gam", markup_id: null, markup_ids: [], won: 0, advertiser: "google-filled.example" });
-    override = { ...list, total: 4, items: [...list.items, lost, google], counts: { image: 1, html: 3, vast: 0, icons_hidden: 0 } };
+    override = { ...list, total: 4, items: [...list.items, lost, google], counts: { image: 1, video: 0, html: 3, vast: 0, icons_hidden: 0 } };
     mount();
     const chip = await screen.findByRole("button", { name: /^Served/ });
     expect(chip.getAttribute("aria-pressed")).toBe("true");
@@ -129,24 +129,33 @@ describe("Creatives screen", () => {
 
   it("plays an ad video only after Play is clicked", async () => {
     const url = "https://gcdn.2mdn.net/videoplayback/id/abc/file/file.mp4";
-    const video = { url, host: "gcdn.2mdn.net", type: "video/mp4", vendor: "Google video media", ad_system: "DCM", title: "Spot", advertiser: null, duration: "00:00:15", first_seen: 1, bytes: 900, request_rows: [9] };
-    override = { ...list, total: 0, items: [], ad_videos: [video, { ...video, url: "javascript:alert(1)" }, { ...video, url: "http://cdn.example/a.mp4" }] };
+    const video = { url, host: "gcdn.2mdn.net", type: "video/mp4", vendor: "Google video media", ad_system: "DCM", title: "Spot", advertiser: null, duration: "00:00:15", first_seen: 1, bytes: 900 };
+    const id = "1a".repeat(32);
+    const vastId = "2b".repeat(32);
+    const card = creative({ id, sha256: id, kind: "video", mime_type: "video/mp4", video, join: "vast", markup_id: null, markup_ids: [vastId], advertiser: "brand.example", adomain: ["brand.example"], request_rows: [9] });
+    const vast = creative({ id: vastId, sha256: vastId, kind: "vast", mime_type: "text/xml", has_video: true, markup_id: null, markup_ids: [] });
+    override = { ...list, total: 2, items: [card, vast] };
     const { container } = mount();
-    const plays = await screen.findAllByRole("button", { name: /Play/ });
-    expect(plays.length).toBe(1); // https only: http opens in a tab, anything else has no link
-    expect(screen.getAllByRole("link", { name: /Watch/ }).map((a) => a.getAttribute("href"))).toEqual(["http://cdn.example/a.mp4"]);
+    const play = await screen.findByRole("button", { name: /^▶ Play/ });
+    expect(useScope.getState().feedback.text).toBe("1 creative"); // the VAST is folded into its video
     expect(container.querySelector("video, iframe, source")).toBeNull();
-    fireEvent.click(plays[0]!);
+    fireEvent.click(play);
     expect(container.querySelector("video")?.getAttribute("src")).toBe(url);
     expect(screen.getByRole("link", { name: /new tab/ }).getAttribute("rel")).toBe("noopener noreferrer");
     fireEvent.error(container.querySelector("video")!);
     expect(screen.getByText(/can't play here/)).toBeTruthy();
-    fireEvent.click(screen.getByRole("button", { name: "Close" }));
-    expect(container.querySelector("video")).toBeNull();
-    fireEvent.click(screen.getAllByRole("button", { name: "Request" })[0]!);
-    expect(useScope.getState().drawer.row).toBe(9);
-    fireEvent.click(screen.getByRole("button", { name: /^Ad videos/ }));
-    expect(screen.queryByRole("button", { name: /Play/ })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: /^Won in Prebid/ }));
+    await waitFor(() => expect(useScope.getState().feedback.text).toBe("2 creatives"));
+  });
+
+  it.each([["javascript:alert(1)", 0], ["http://cdn.example/a.mp4", 1]])("never plays %s", async (url, links) => {
+    const id = "1a".repeat(32);
+    const video = { url, host: null, type: "video/mp4", vendor: null, ad_system: null, title: "Spot", advertiser: null, duration: null, first_seen: 1, bytes: 900 };
+    override = { ...list, total: 1, items: [creative({ id, sha256: id, kind: "video", video, markup_id: null, markup_ids: [] })] };
+    mount();
+    expect((await screen.findAllByText(/Spot/)).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: /^▶ Play/ })).toBeNull();
+    expect(screen.queryAllByRole("link", { name: /new tab/ }).length).toBe(links);
   });
 
   it("offers every creative when no win was matched", async () => {
