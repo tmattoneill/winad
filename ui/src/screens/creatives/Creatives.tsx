@@ -1,7 +1,7 @@
 // Creatives screen (spec 5.9): what ads were served, by whom, for which advertiser. Images
 // load only from the local blob store (/api/blobs/{sha256}); bid markup and VAST are shown as
-// escaped text. Nothing here renders ad HTML, loads a remote resource or plays network media:
-// ad videos are links that open in a new tab, only when clicked.
+// escaped text. Nothing here renders ad HTML or loads a remote resource, with one exception: an
+// ad video plays from its CDN after a click on Play (no <video> exists before that).
 
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import { blobUrl } from "../../api/client";
@@ -233,13 +233,42 @@ const SHOWS: { key: Show; label: string; title: string }[] = [
 ];
 const shows = (show: Show, c: Creative) => show === "all" || c.won > 0 || (show === "served" && c.kind === "image");
 
+const adName = (v: AdVideo) => v.advertiser ?? v.title ?? v.ad_system ?? v.vendor ?? "unknown";
+
+function Player({ v, onClose }: { v: AdVideo; onClose: () => void }) {
+  const [failed, setFailed] = useState(false);
+  return (
+    <div className="cre-player">
+      <div className="cre-player-head">
+        <span className="mono cre-player-name" title={adName(v)}>
+          {adName(v)}
+        </span>
+        <a href={v.url} target="_blank" rel="noopener noreferrer">
+          Open in new tab ↗
+        </a>
+        <button type="button" className="cre-chip" onClick={onClose}>
+          Close
+        </button>
+      </div>
+      {failed ? (
+        <div className="dim cre-note">This video can't play here: the CDN may have removed it, or the format needs another player. Try the new tab.</div>
+      ) : (
+        <video src={v.url} controls autoPlay playsInline onError={() => setFailed(true)} aria-label={`Ad video: ${adName(v)}`} />
+      )}
+    </div>
+  );
+}
+
 function AdVideos({ videos, onOpenRequest }: { videos: AdVideo[]; onOpenRequest: (row: number) => void }) {
+  const [playing, setPlaying] = useState<string | null>(null);
+  const current = videos.find((v) => v.url === playing);
   return (
     <section className="cre-section" aria-label="Ad videos">
       <h3 className="cre-section-head">
         <span>Ad videos</span>
-        <span className="dim">links open the file on the ad's CDN in a new tab; WinAd doesn't keep the video</span>
+        <span className="dim">played from the ad's CDN when you press Play; WinAd doesn't keep the video</span>
       </h3>
+      {current && <Player key={current.url} v={current} onClose={() => setPlaying(null)} />}
       <table className="cre-table">
         <thead>
           <tr>
@@ -249,14 +278,18 @@ function AdVideos({ videos, onOpenRequest }: { videos: AdVideo[]; onOpenRequest:
             <th>Host</th>
             <th>First seen</th>
             <th className="right">Requests</th>
-            <th />
+            <th className="cre-actions" />
           </tr>
         </thead>
         <tbody>
           {videos.map((v) => (
             <tr key={v.url}>
               <td>
-                {/^https?:\/\//i.test(v.url) ? (
+                {/^https:\/\//i.test(v.url) ? (
+                  <button type="button" className={`cre-chip${playing === v.url ? " on" : ""}`} onClick={() => setPlaying(v.url)} title={v.url}>
+                    ▶ Play
+                  </button>
+                ) : /^http:\/\//i.test(v.url) ? (
                   <a href={v.url} target="_blank" rel="noopener noreferrer" title={v.url}>
                     Watch ↗
                   </a>
@@ -264,7 +297,7 @@ function AdVideos({ videos, onOpenRequest }: { videos: AdVideo[]; onOpenRequest:
                   "no link"
                 )}
               </td>
-              <td title={v.title ?? undefined}>{v.advertiser ?? v.title ?? v.ad_system ?? v.vendor ?? "unknown"}</td>
+              <td title={v.title ?? undefined}>{adName(v)}</td>
               <td className="mono">{v.duration ?? ""}</td>
               <td className="mono">{v.host}</td>
               <td className="mono">{fmtClock(v.first_seen)}</td>

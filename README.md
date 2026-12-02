@@ -164,8 +164,8 @@ uv run winad creatives --out C:\temp\ads     # and export them to a folder
 - **HTML and VAST creatives** carried inside bids are listed with price, size, advertiser
   domain and buying DSP.
 - **VAST media files** are listed, with whether the player requested each one.
-- **Ad videos** the app loaded are listed once each with a link to the file on its CDN, to
-  watch later (also on the Creatives screen). Ads only, never the app's own clips. WinAd keeps
+- **Ad videos** the app loaded are listed once each with a link to the file on its CDN. The
+  Creatives screen plays them in place, loading a video only when you press Play. Ads only, never the app's own clips. WinAd keeps
   the link, not the video, so a link stops working if the CDN removes the file.
 - **On the Creatives screen**, images are linked to the bid that drew them. **Served** (the
   default) shows the ad images that loaded, including ads Google filled itself, and the markup

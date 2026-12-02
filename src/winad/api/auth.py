@@ -21,10 +21,12 @@ HEADER = "x-winad-token"
 TOKEN_ENV = "WINAD_UI_TOKEN"  # fixes the token, for `npm run dev` against a running server
 
 # The UI shows captured traffic as text and stored images only: no remote resources, no
-# frames, no plugins. This policy makes that a browser rule as well as a code rule.
+# frames, no plugins. This policy makes that a browser rule as well as a code rule. The one
+# exception is media over https: an ad video plays from its CDN, only after a click on Play.
 CSP = (
     "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; "
     "img-src 'self' data: blob:; connect-src 'self'; font-src 'self' data:; "
+    "media-src 'self' https:; "
     "frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'"
 )
 

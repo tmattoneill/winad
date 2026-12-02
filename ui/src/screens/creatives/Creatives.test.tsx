@@ -127,19 +127,26 @@ describe("Creatives screen", () => {
     expect(container.querySelector("script, iframe")).toBeNull();
   });
 
-  it("links to ad videos without loading them", async () => {
+  it("plays an ad video only after Play is clicked", async () => {
     const url = "https://gcdn.2mdn.net/videoplayback/id/abc/file/file.mp4";
     const video = { url, host: "gcdn.2mdn.net", type: "video/mp4", vendor: "Google video media", ad_system: "DCM", title: "Spot", advertiser: null, duration: "00:00:15", first_seen: 1, bytes: 900, request_rows: [9] };
-    override = { ...list, total: 0, items: [], ad_videos: [video, { ...video, url: "javascript:alert(1)" }] };
+    override = { ...list, total: 0, items: [], ad_videos: [video, { ...video, url: "javascript:alert(1)" }, { ...video, url: "http://cdn.example/a.mp4" }] };
     const { container } = mount();
-    const links = await screen.findAllByRole("link", { name: /Watch/ });
-    expect(links.map((a) => a.getAttribute("href"))).toEqual([url]); // http(s) only
-    expect(links[0]!.getAttribute("rel")).toBe("noopener noreferrer");
+    const plays = await screen.findAllByRole("button", { name: /Play/ });
+    expect(plays.length).toBe(1); // https only: http opens in a tab, anything else has no link
+    expect(screen.getAllByRole("link", { name: /Watch/ }).map((a) => a.getAttribute("href"))).toEqual(["http://cdn.example/a.mp4"]);
     expect(container.querySelector("video, iframe, source")).toBeNull();
+    fireEvent.click(plays[0]!);
+    expect(container.querySelector("video")?.getAttribute("src")).toBe(url);
+    expect(screen.getByRole("link", { name: /new tab/ }).getAttribute("rel")).toBe("noopener noreferrer");
+    fireEvent.error(container.querySelector("video")!);
+    expect(screen.getByText(/can't play here/)).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(container.querySelector("video")).toBeNull();
     fireEvent.click(screen.getAllByRole("button", { name: "Request" })[0]!);
     expect(useScope.getState().drawer.row).toBe(9);
     fireEvent.click(screen.getByRole("button", { name: /^Ad videos/ }));
-    expect(screen.queryByRole("link", { name: /Watch/ })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Play/ })).toBeNull();
   });
 
   it("offers every creative when no win was matched", async () => {

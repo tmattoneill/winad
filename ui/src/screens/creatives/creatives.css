@@ -296,6 +296,34 @@
   border-top: var(--border-hair);
 }
 
+.cre-player {
+  margin: 8px 0 12px;
+}
+.cre-player-head {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.cre-player-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cre-player-head a,
+.cre-player-head button {
+  flex: none;
+}
+.cre-actions {
+  width: 190px;
+}
+.cre-player video {
+  display: block;
+  max-width: 100%;
+  max-height: 360px;
+  background: #000;
+}
+
 @media (max-width: 1100px) {
   .cre-body {
     grid-template-columns: minmax(0, 1fr);
