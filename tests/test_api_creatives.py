@@ -30,7 +30,7 @@ def png(width: int, height: int, salt: int = 0) -> bytes:
 
 
 IMG_DIRECT = png(300, 250, 1)  # its URL is in the markup
-IMG_FRAMED = png(728, 90, 2)  # drawn by a script whose URL is in the markup
+IMG_FRAMED = png(300, 250, 2)  # drawn by a script whose URL is in the markup
 IMG_LONE = png(160, 600, 3)  # no join
 ICON = png(16, 16, 4)
 MARKUP = (
@@ -197,7 +197,7 @@ def test_grouping(syn: tuple[TestClient, int, int]) -> None:
     assert [i["group"] for i in d["items"]][:3] == ["ticketmaster.com"] * 3
     assert d["items"][0]["served"] == 2  # most served first within a group
     sizes = {g["key"] for g in get(c, sid, group="size")["groups"]}
-    assert {"300x250", "728x90", "160x600", "unknown size"} <= sizes
+    assert {"300x250", "160x600", "unknown size"} <= sizes
     assert [g["key"] for g in get(c, sid, group="bidder")["groups"]][0] == "PubMatic"
     assert get(c, sid, group="none")["groups"] == []
     assert c.get(f"/api/sessions/{sid}/creatives?group=x", headers=H).status_code == 400

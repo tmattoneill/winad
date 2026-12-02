@@ -56,6 +56,8 @@ export function joinLabel(join: Creative["join"]): string {
       return "its URL is in the bid markup";
     case "frame":
       return "drawn by a frame whose request is in the bid markup";
+    case "likely":
+      return "likely: the only image of this size loaded just after the win";
     case "bid":
       return "markup from a bid response";
     default:

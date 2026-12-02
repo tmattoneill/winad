@@ -29,6 +29,7 @@ function creative(over: Partial<Creative> = {}): Creative {
     won: 11,
     join: "markup",
     markup_id: null,
+    markup_ids: [],
     request_rows: [3],
     example_url: null,
     icon: false,

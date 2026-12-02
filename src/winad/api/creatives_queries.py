@@ -4,12 +4,9 @@ Read-only helpers for `api/routes/creatives.py`. The lists come from `analysis/c
 (images from `blobs` via `bodies`, HTML and VAST markup inside parsed bid responses, video
 media named in VAST), run over a read-only connection.
 
-How an image is joined to a bid, most certain first (`join`):
-
-    markup   the image's own URL (without its query) appears in a bid's markup
-    frame    another request made by the same frame (the creative's iframe) appears in a
-             bid's markup: the ad script or tag that drew the image
-    (none)   no join; bidder, buyer and advertiser stay empty rather than guessed
+How an image is joined to a bid (`join`: markup, frame, likely or none) is in
+`creative_joins.py`. An image one or more bids drew lists them in `markup_ids`, winners first;
+`markup_id` is the first, whose bidder, advertiser and price the image shows.
 
 A joined bid gives the bidder (PBS seat or the bid response's vendor), advertiser domains
 (adomain), creative id, price and DSP (buyers recognised from hosts in the markup). Where a
@@ -27,7 +24,7 @@ text for display only: never rendered.
     cache    a video win carrying only a vastUrl (Prebid cache): the VAST that URL returned
              becomes a creative of its own (kind vast, mime_type text/xml)
 
-An image is won when the markup it is joined to won.
+An image's wins are those of the markups it is joined to.
 """
 
 from __future__ import annotations
@@ -36,16 +33,15 @@ import hashlib
 import json
 import sqlite3
 from typing import Any, cast
-from urllib.parse import urlsplit
 
 from winad.analysis import creatives as cr
+from winad.api.creative_joins import AD_SIZES, Joiner, Sighting
 from winad.core.classifier import Classifier
 from winad.storage.codec import decompress
 from winad.storage.db import Store
 
 GROUPS = ("advertiser", "bidder", "size", "none")
 MARKUP_CAP = 256 * 1024  # characters of markup sent to the browser
-_MIN_KEY = 16  # shortest URL (host + path) used to look for a frame request in markup
 
 
 class _ReadOnlyStore:
@@ -73,19 +69,6 @@ class _ReadOnlyStore:
 def _store(db: sqlite3.Connection) -> Store:
     # analysis/creatives.py only reads `store.db` and `store.parsed`; it never writes.
     return cast(Store, _ReadOnlyStore(db))
-
-
-def _url_key(url: str | None) -> str | None:
-    """host + path of a URL, the part that survives cache busters."""
-    if not url:
-        return None
-    try:
-        parts = urlsplit(url)
-    except ValueError:
-        return None
-    if not parts.hostname:
-        return None
-    return f"{parts.hostname.lower()}{parts.path}"
 
 
 def _hook_bids(db: sqlite3.Connection, session_id: int) -> dict[str, dict[str, Any]]:
@@ -156,23 +139,6 @@ def _image_requests(db: sqlite3.Connection, session_id: int) -> dict[str, list[d
     ):
         out.setdefault(r["sha"], []).append(dict(r))
     return out
-
-
-def _pick_markup(cands: list[dict[str, Any]], t: float | None) -> dict[str, Any]:
-    """Of several matching bids, the latest one seen before the image; else the first."""
-    before = [m for m in cands if t is None or (m["first_seen"] or 0) <= t]
-    return max(before, key=lambda m: m["first_seen"] or 0) if before else cands[0]
-
-
-def _frame_keys(db: sqlite3.Connection, run_id: int, frame_id: str) -> set[str]:
-    keys = set()
-    for (url,) in db.execute(
-        "SELECT url FROM requests WHERE run_id = ? AND frame_id = ?", (run_id, frame_id)
-    ):
-        key = _url_key(url)
-        if key and len(key) >= _MIN_KEY:
-            keys.add(key)
-    return keys
 
 
 def _apply_bid(item: dict[str, Any], m: dict[str, Any] | None, hooks: dict[str, Any]) -> None:
@@ -290,11 +256,11 @@ def _cached_vast(
     }
 
 
-def _won_counts(
+def _won_times(
     db: sqlite3.Connection, session_id: int, marks: list[dict[str, Any]], classifier: Classifier
-) -> dict[str, int]:
-    """bidWon events per markup sha256. Adds the cached VAST of video wins to `marks`."""
-    won: dict[str, int] = {}
+) -> dict[str, list[float]]:
+    """Times of the bidWon events per markup sha256. Adds the cached VAST of video wins to `marks`."""
+    won: dict[str, list[float]] = {}
     for win in _wins(db, session_id):
         m = _match_win(win, marks)
         if m is None:
@@ -305,7 +271,7 @@ def _won_counts(
                     marks.append(cached)
                     m = cached
         if m is not None:
-            won[m["sha256"]] = won.get(m["sha256"], 0) + 1
+            won.setdefault(m["sha256"], []).append(win["_t"] or 0.0)
     return won
 
 
@@ -337,11 +303,40 @@ def _blank(kind: str) -> dict[str, Any]:
         "won": 0,
         "join": None,
         "markup_id": None,
+        "markup_ids": [],
         "request_rows": [],
         "example_url": None,
         "icon": False,
         "group": None,
     }
+
+
+def _join_images(
+    joiner: Joiner, images: list[dict[str, Any]], requests: dict[str, list[dict[str, Any]]]
+) -> dict[str, tuple[str | None, list[str]]]:
+    """(join, markup ids) per image sha256: direct and frame evidence first, then "likely"."""
+    out: dict[str, tuple[str | None, list[str]]] = {}
+    left: dict[str, tuple[tuple[int, int] | None, list[Sighting], set[str]]] = {}
+    for img in images:
+        sha = img["sha256"]
+        rows = requests.get(sha, [])
+        size = (img["width"], img["height"]) if img["width"] and img["height"] else None
+        seen: list[Sighting] = [(r["run_id"], r["frame_id"], r["wall_time"] or 0.0) for r in rows]
+        out[sha] = joiner.join({r["url"] for r in rows}, seen, size)
+        left[sha] = (size, seen, {r["host"] for r in rows})
+    for sha, (size, seen, _) in list(left.items()):
+        kind, marks = out[sha]
+        if kind == "frame" and size in AD_SIZES:
+            marks = [m for m in marks if joiner.keeps(m, seen)]
+            out[sha] = (kind if marks else None, marks)
+        if marks:
+            del left[sha]
+    # An icon or logo joined to a bid doesn't explain it: only an ad-size image does.
+    full = {i["sha256"] for i in images if (i["width"], i["height"]) in AD_SIZES}
+    drawn = {m for sha, (_, marks) in out.items() if sha in full for m in marks}
+    for sha, marks in joiner.likely(left, drawn).items():
+        out[sha] = ("likely", marks)
+    return out
 
 
 def build(
@@ -355,9 +350,11 @@ def build(
     media = cr.video_media(store, session_id)
     videos = cr.ad_videos(store, session_id)
     hooks = _hook_bids(db, session_id)
-    won = _won_counts(db, session_id, marks, classifier)
+    won = _won_times(db, session_id, marks, classifier)
+    by_sha = {m["sha256"]: m for m in marks}
+    joiner = Joiner(db, session_id, marks, won)
+    joins = _join_images(joiner, images, _image_requests(db, session_id))
     requests = _image_requests(db, session_id)
-    frame_cache: dict[tuple[int, str], set[str]] = {}
     items: list[dict[str, Any]] = []
     icons_hidden = 0
     for img in images:
@@ -383,26 +380,10 @@ def build(
             icon=img["icon"],
             request_rows=[r["id"] for r in rows],
         )
-        t = img["first_seen"]
-        match: dict[str, Any] | None = None
-        own = {k for k in (_url_key(r["url"]) for r in rows) if k}
-        direct = [m for m in marks if any(k in m["markup"] for k in own)]
-        if direct:
-            match, item["join"] = _pick_markup(direct, t), "markup"
-        else:
-            keys: set[str] = set()
-            for r in rows:
-                if r["frame_id"]:
-                    fk = (r["run_id"], r["frame_id"])
-                    if fk not in frame_cache:
-                        frame_cache[fk] = _frame_keys(db, *fk)
-                    keys |= frame_cache[fk]
-            framed = [m for m in marks if any(k in m["markup"] for k in keys)] if keys else []
-            if framed:
-                match, item["join"] = _pick_markup(framed, t), "frame"
+        item["join"], item["markup_ids"] = joins[img["sha256"]]
         item["buyers"] = classifier.buyers_in(" ".join(r["url"] for r in rows))
-        _apply_bid(item, match, hooks)
-        item["won"] = won.get(match["sha256"], 0) if match else 0
+        _apply_bid(item, by_sha[item["markup_ids"][0]] if item["markup_ids"] else None, hooks)
+        item["won"] = sum(len(won.get(m, [])) for m in item["markup_ids"])
         items.append(item)
     texts: dict[str, dict[str, Any]] = {}
     for m in marks:
@@ -428,7 +409,7 @@ def build(
             item["width"] = int(a) if a.isdigit() else None
             item["height"] = int(b) if b.isdigit() else None
         _apply_bid(item, m, hooks)
-        item["won"] = won.get(m["sha256"], 0)
+        item["won"] = len(won.get(m["sha256"], []))
         item["markup_id"] = None
         items.append(item)
         texts[m["sha256"]] = m

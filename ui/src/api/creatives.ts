@@ -32,8 +32,9 @@ export interface Creative {
   price_source: "hook" | "bid response" | null;
   crid: string | null;
   won: number;
-  join: "markup" | "frame" | "bid" | null;
+  join: "markup" | "frame" | "likely" | "bid" | null;
   markup_id: string | null;
+  markup_ids: string[];
   request_rows: number[];
   example_url: string | null;
   icon: boolean;
