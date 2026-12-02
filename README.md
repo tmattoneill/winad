@@ -13,11 +13,12 @@ adds are read-only listeners.
 
 It covers Prebid.js and Prebid Server, Google Ad Manager, SSP bidder endpoints, instream and
 outstream video (VAST, IMA, JW Player), ID and cookie syncs (ID5, RampID, UID2 and others),
-measurement pixels and consent. Medal is the first app profile.
+measurement pixels and consent. Medal is the first app profile; Chrome is the second.
 
 **Status:** Phase 0 (probe) and Phase 1 (capture core, 2-hour soak passed) are done. Phase 2
 (checks, Prebid/GPT hooks, creatives, HAR, report) is built and awaiting its live acceptance
-run; see [project/phase-2-explore.md](project/phase-2-explore.md).
+run; see [project/phase-2-explore.md](project/phase-2-explore.md). The browser UI (`winad ui`,
+first five screens plus the Admin panel) and Chrome capture are built too.
 
 ## Quick start
 
@@ -46,6 +47,24 @@ You don't need to close Medal first: WinAd closes it (tray icon included) and re
 with the debug port. **Press Ctrl+C in the WinAd window to stop**: the session is saved and
 analysed, and Medal is closed. Clicking X in Medal doesn't stop anything; Medal keeps running
 in the tray.
+
+### Optional: a `winad` command and desktop icon (Windows)
+
+To type `winad` from any folder instead of `uv run winad` in the repo, save this as `winad.cmd`
+in a folder on your PATH, such as `%USERPROFILE%\.local\bin`:
+
+```bat
+@echo off
+if "%~1"=="" (
+  uv run --project C:\dev\winad winad ui
+) else (
+  uv run --project C:\dev\winad winad %*
+)
+```
+
+`winad` alone opens the UI; anything after it is passed on (`winad sessions`). For a desktop
+icon, make a shortcut to `winad.cmd`. It runs whatever branch is checked out in `C:\dev\winad`.
+In Git Bash, type `winad.cmd`.
 
 ## What can I ask it?
 
@@ -148,6 +167,10 @@ uv run winad creatives --out C:\temp\ads     # and export them to a folder
 - **Ad videos** the app loaded are listed once each with a link to the file on its CDN, to
   watch later (also on the Creatives screen). Ads only, never the app's own clips. WinAd keeps
   the link, not the video, so a link stops working if the CDN removes the file.
+- **On the Creatives screen**, images are linked to the bid that drew them, and the **Won** chip
+  (on by default) shows only creatives whose bid won in Prebid. Turn it off to see the rest,
+  including ads Google filled itself. A dashed box is an ad with no image WinAd could link to
+  it; unclear evidence links nothing, and "likely" marks a match by size and time only.
 
 Exported markup is written as `.html.txt` / `.xml.txt` on purpose: opening ad HTML in a
 browser would fire its impression and tracking pixels.
@@ -192,6 +215,15 @@ A capture stores:
 - the ad images;
 - console messages, JS errors and browser log entries;
 - every Prebid and GPT event from the page: bids, no-bids, timeouts, wins, GAM renders.
+
+What it doesn't store:
+- bodies outside ad traffic (the request itself is stored, with headers and timings);
+- the contents of video and audio, fonts, ad libraries such as Prebid.js, and images under 200
+  bytes (size and type only, plus a hash for fonts and libraries);
+- some ad bodies whose frame closed before WinAd could fetch them (the error is recorded);
+- `data:`, `blob:` and `file:` requests, which are only counted.
+
+DevTools doesn't show traffic from an Electron app's main process, so WinAd can't see it either.
 
 If Medal quits, crashes or restarts to update mid-session, WinAd waits for any update to
 finish, relaunches Medal with the debug port and carries on. When the capture ends it
@@ -406,6 +438,15 @@ uv run ruff format .    # format
 uv run pyright          # type check
 ```
 
+When `ui/` changes, run these there too (needs Node), and commit the rebuilt `src/winad/ui_dist/`:
+
+```powershell
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
 Layout:
 
 ```
@@ -423,12 +464,19 @@ src/winad/
   capture/console.py     console, exception and log records
   capture/pipeline.py    everything attached to one connection; live output
   capture/session.py     a capture session: launch, capture, relaunch on exit/update
-  analysis/              parsers (bids, VAST, GAM, IDs), checks, creatives
+  analysis/              parsers (bids, VAST, GAM, IDs), checks, findings, auctions, creatives
+  api/                   `winad ui` server: routes/, auth, Admin panel
+  api/creative_joins.py  which bid drew which image
+  enrich/                optional reference data (`winad enrich`)
   export/                HAR 1.2 and the HTML report
   storage/db.py          SQLite schema, single writer, queries, retention
   launcher.py            find / close / launch the app, wait for DevTools
   core/classifier.py     URL -> vendor + category; bidder codes; buyers
-  config/                rules.yaml, profiles/medal.yaml
+  core/outcome.py        what counts as a failed request
+  config/                rules.yaml, profiles/medal.yaml, profiles/chrome.yaml
+  ui_dist/               the built front end (committed)
+ui/                      front end source (TypeScript, React)
+tools/winad_capture.py   what the Medal and Chrome desktop shortcuts run
 tools/make_fixture.py    cut and redact a test fixture from a recording
 tools/dashboard_export.py summary CSVs for the WinAd Run Review dashboard
 tests/                   pytest suite; fixtures/ holds redacted recordings

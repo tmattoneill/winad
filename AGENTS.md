@@ -39,7 +39,9 @@ Unix/macOS experience; Windows is the new part.
 - Packaging-friendly (an `.exe` comes later): config and JS ship as package data, paths resolve
   through `winad.paths`, no dynamic imports.
 - Data lives in `%LOCALAPPDATA%\WinAd\` (override with `WINAD_HOME`).
-- Dev box: Windows 11 ARM64 VM (Parallels on an M4 Mac). Medal runs as x64 under emulation.
+- Dev box: Windows 11 ARM64 VM (Parallels on an M4 Mac); Medal runs as x64 under emulation, so
+  don't report its timings as Medal's own. Second box: native x64 Windows 10. Chrome capture
+  also runs on macOS.
 
 ## Where things are
 
@@ -50,6 +52,7 @@ Unix/macOS experience; Windows is the new part.
 | `project/decisions.md` | Decisions log, newest first |
 | `project/phase-0-probe.md` | Phase 0 results: what the first Medal probe showed |
 | `project/phase-1-capture-core.md` | Phase 1 spec: design, modules, schema, tests, done criteria |
+| `project/phase-2-explore.md` | Phase 2 spec and status: checks, hooks, parsers, creatives, HAR, report |
 | `project/ui-phase-1.md` | UI Phase I build plan, file ownership, U0 as built (API, adding routes/screens) |
 | `project/ui-ux-spec.md` | UI/UX spec for the WinAd terminal; Phase I mockups in `project/ui/canvases/` |
 | `project/enrichment.md` | Optional enrichment (Sincera, wrapper baselines): scope rules, name mapping, milestones |
@@ -61,11 +64,13 @@ Unix/macOS experience; Windows is the new part.
 Code map: `src/winad/cli/` (commands), `probe.py` (Phase 0), `cdp/` (DevTools client,
 session manager, replay, fixture redaction), `capture/` (network tracker, bodies, console,
 pipeline, capture session), `storage/` (SQLite store, codec), `launcher.py`
-(find/close/launch the app), `core/classifier.py` + `config/rules.yaml` (vendor rules),
+(find/close/launch the app), `analysis/` (parsers, checks, findings, auctions, creatives and ad
+video links), `core/outcome.py` (what counts as a failed request), `core/classifier.py` + `config/rules.yaml` (vendor rules),
 `config/profiles/` (app profiles), `core/rules_overlay.py` (`rules.local.yaml` over the
 shipped rules), `secrets.py` (API keys: env > `secrets.env` > dev `.env.local`), `api/`
 (`winad ui` server: Starlette app, token auth, read-only store access, query language,
-`routes/`, Admin panel `routes/admin.py`), `ui/` (React front end, builds to
+`routes/`, Admin panel `routes/admin.py`, `creative_joins.py` which links images to bids),
+`enrich/` (optional reference data), `ui/` (React front end, builds to
 `src/winad/ui_dist/`), `tools/make_fixture.py` (redacted test fixtures),
 `tools/dashboard_export.py` (summary CSVs for the WinAd Run Review dashboard).
 
