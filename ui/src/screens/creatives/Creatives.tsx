@@ -278,7 +278,7 @@ function AdVideos({ videos, onOpenRequest }: { videos: AdVideo[]; onOpenRequest:
             <th>Host</th>
             <th>First seen</th>
             <th className="right">Requests</th>
-            <th className="cre-actions" />
+            <th className="cre-vid-actions" />
           </tr>
         </thead>
         <tbody>
