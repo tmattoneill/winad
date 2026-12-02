@@ -26,13 +26,19 @@ def test_only_a_capture_counts_as_winad() -> None:
 
 
 def test_summary_gives_the_median_per_label() -> None:
-    def run(label: str, cpu: float) -> dict:
-        return {"label": label, "app_cpu_s": cpu, "app_peak_mb": 1.0, "winad_cpu_s": 0.0,
+    def run(label: str, cpu: float, seconds: float = 240.4) -> dict:
+        return {"label": label, "seconds": seconds, "app_cpu_s": cpu, "app_peak_mb": 1.0, "winad_cpu_s": 0.0,
                 "system_cpu_percent": 5.0, "addresses": 9}  # fmt: skip
 
-    lines = slowcheck.summarise([run("with", 10), run("without", 4), run("with", 20)])
+    lines = slowcheck.summarise(
+        [run("with", 10), run("without", 4), run("with", 20), run("with", 1, 20.2)]
+    )
     medians = lines[lines.index("median per label:") + 1 :]
-    assert [m.split()[:3] for m in medians] == [["with", "2", "15.0"], ["without", "1", "4.0"]]
+    assert [m.split()[:4] for m in medians] == [
+        ["with", "20s", "1", "1.0"],
+        ["with", "240s", "2", "15.0"],
+        ["without", "240s", "1", "4.0"],
+    ]
 
 
 def test_versions_agree() -> None:
