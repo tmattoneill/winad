@@ -26,7 +26,7 @@ Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](pr
 - [ ] Ask Medal whether LaunchDarkly flags control ad settings (the main process fetches them, so WinAd doesn't see them)
 - [ ] Check WinAd isn't slowing Medal: compare CPU and hosts with and without WinAd over a few repeats (attach pause median 54-88 ms on the native box)
 - [x] DevTools parity (2 Dec, Chrome with `--full`, one news page, about 50 s): all 1,072 requests in the DevTools HAR were in WinAd, with every POST body; 33 more were only in WinAd (31 outside the HAR's time span, 2 unfinished). Not yet compared for Medal itself, or for pages with much video; `data:`, `blob:` and `file:` requests are only counted
-- [ ] Two failed requests had an HTTP status in DevTools but none in WinAd (403 blocked by ORB, 200 aborted): probably known only from `responseReceivedExtraInfo`; check `extra_info_unmatched` (2 in that run)
+- [x] Two failed requests had an HTTP status in DevTools but none in WinAd (403 blocked by ORB, 200 aborted): the status arrives in `responseReceivedExtraInfo` just after `loadingFailed`; a failed request that reached the network now waits up to 1 s for it
 - [ ] Ad bodies lost when a frame closes first (32, 46 and 15 per native session, mostly HTML documents): left alone, since pausing responses would break "observe, never modify"; look at session 2's 0.3-0.6 s losses if the number grows
 - [x] Ad videos showed "unknown": VPAID VASTs name the video in `AdParameters`, now read (2 Dec; all 14 Amazon videos in the three native sessions named after a re-analysis)
 - [ ] Ad videos still poorly named: Google Campaign Manager files are all titled "In-Stream Video"; YouTube ads in GAM responses (one seen) sit in undocumented escaped JavaScript

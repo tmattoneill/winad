@@ -431,6 +431,32 @@ def test_failed_request_gets_its_network_status_from_extra_info() -> None:
     assert second.status == 401 and second.outcome == "failed" and second.cors_error is not None
 
 
+def test_failed_request_waits_briefly_for_a_status_that_follows() -> None:
+    def fail(h: Harness, rid: str) -> None:
+        error = {"requestId": rid, "timestamp": 3.0, "errorText": "net::ERR_BLOCKED_BY_ORB"}
+        h.emit("loadingFailed", error)
+
+    h = Harness()
+    h.request("1")
+    h.req_extra("1")
+    fail(h, "1")
+    assert h.records == []
+    h.resp_extra("1", status=403)  # seen in Chrome: the status comes after loadingFailed
+    assert [(r.status, r.outcome) for r in h.records] == [(403, "failed")]
+
+    h = Harness()
+    h.request("2")  # never reached the network (no request ExtraInfo): nothing to wait for
+    fail(h, "2")
+    assert len(h.records) == 1
+    h.request("3")
+    h.req_extra("3")
+    fail(h, "3")
+    h.clock.now = 1.1
+    h.tracker.tick()
+    assert [r.status for r in h.records] == [None, None]
+    assert h.tracker.counters["extra_info_missing"] == 0  # none was promised
+
+
 def test_revalidation_304_is_not_a_mismatch() -> None:
     h = Harness()
     h.request("1")

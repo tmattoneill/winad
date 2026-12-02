@@ -41,6 +41,7 @@ from winad.core.classifier import Classifier
 log = logging.getLogger(__name__)
 
 WEB_SCHEMES = ("http", "https", "ws", "wss")
+FAILED_STATUS_GRACE = 1.0  # s a failed request waits for the ExtraInfo that holds its status
 SECURITY_FIELDS = (
     "protocol",
     "keyExchange",
@@ -160,7 +161,8 @@ class NetworkTracker(TargetListener):
         self._last_flush = now
         for entry in [e for e in self._open.values() if e.deadline is not None]:
             if entry.deadline is not None and now >= entry.deadline:
-                self.counters["extra_info_missing"] += 1
+                if not self._has_promised(entry):
+                    self.counters["extra_info_missing"] += 1
                 self._emit(entry)
         for rid in [r for r, buf in self._early.items() if now - buf.created > self.orphan_ttl]:
             del self._early[rid]
@@ -492,8 +494,22 @@ class NetworkTracker(TargetListener):
     def _ready(self, entry: _Open) -> bool:
         if not entry.terminal or entry.holds > 0:
             return False
+        return self._has_promised(entry) and not self._status_may_follow(entry)
+
+    @staticmethod
+    def _has_promised(entry: _Open) -> bool:
         expected = sum(1 for h in entry.hops if h.expects_extra_info)
         return len(entry.resp_extra) >= expected and len(entry.req_extra) >= expected
+
+    @staticmethod
+    def _status_may_follow(entry: _Open) -> bool:
+        """The last hop went to the network (it has request ExtraInfo) and failed without a
+        response: ORB blocks and aborts can send the real status just after loadingFailed."""
+        last = entry.current
+        if last.outcome != FAILED or last.status is not None:
+            return False
+        expected = sum(1 for h in entry.hops if h.expects_extra_info)
+        return len(entry.req_extra) > expected and len(entry.resp_extra) <= expected
 
     def _try_emit(self, entry: _Open) -> None:
         if not entry.terminal:
@@ -501,7 +517,9 @@ class NetworkTracker(TargetListener):
         if self._ready(entry):
             self._emit(entry)
         elif entry.holds == 0 and entry.deadline is None:
-            entry.deadline = self._clock() + self.extra_info_grace
+            promised = self._has_promised(entry)
+            grace = FAILED_STATUS_GRACE if promised else self.extra_info_grace
+            entry.deadline = self._clock() + grace
 
     def _close_incomplete(self, entry: _Open, reason: str) -> None:
         record = entry.current
