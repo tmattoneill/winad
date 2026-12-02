@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { Creative } from "../../api/creatives";
-import { bidderLine, compileCreativeFilter, creativeAsNote, isInlineImage, placeholder, priceText, sections } from "./creativesView";
+import { advertiserText, bidderLine, compileCreativeFilter, creativeAsNote, isInlineImage, joinLabel, placeholder, priceText, sections } from "./creativesView";
 
 function creative(over: Partial<Creative> = {}): Creative {
   return {
@@ -58,6 +58,17 @@ describe("creatives display logic", () => {
     expect(priceText(creative())).toBe("$1.84");
     expect(priceText(creative({ price: 0.06999999999999999 }))).toBe("$0.070");
     expect(priceText(creative({ price: null }))).toBe("–");
+  });
+
+  it("names a Google-filled ad's click destination without calling it an advertiser domain", () => {
+    const g = creative({ filled: "google", destination: "shop.example", adomain: [], bidder: null, bidder_vendor: null, price: null, won: 0, join: "gam" });
+    expect(bidderLine(g)).toBe("Google-filled (no Prebid bid)");
+    expect(advertiserText(g)).toBe("shop.example (click destination, not declared)");
+    expect(advertiserText(creative({ adomain: [] }))).toBe("unknown");
+    expect(joinLabel("frame", "google")).toContain("Google-filled");
+    expect(joinLabel(null, "google")).toContain("wasn't saved");
+    expect([creative(), g].filter(compileCreativeFilter("is:google").test)).toEqual([g]);
+    expect([creative(), g].filter(compileCreativeFilter("shop.example").test)).toEqual([g]);
   });
 
   it("filters with the creatives subset of the query language", () => {

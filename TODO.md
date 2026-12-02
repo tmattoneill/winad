@@ -30,6 +30,9 @@ Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](pr
 - [ ] Ad bodies lost when a frame closes first (32, 46 and 15 per native session, mostly HTML documents): left alone, since pausing responses would break "observe, never modify"; look at session 2's 0.3-0.6 s losses if the number grows
 - [x] Ad videos showed "unknown": VPAID VASTs name the video in `AdParameters`, now read (2 Dec; all 14 Amazon videos in the three native sessions named after a re-analysis)
 - [ ] Ad videos still poorly named: Google Campaign Manager files are all titled "In-Stream Video"; YouTube ads in GAM responses (one seen) sit in undocumented escaped JavaScript
+- [x] Google-filled ads missing from Creatives (2 Dec): now listed from GPT's `isBackfill` renders and the GAM response; works on stored sessions without re-analysis
+- [ ] Creatives: filled GAM line items that aren't Prebid (direct or house ads, the 1x1s) are still not listed
+- [ ] Creatives: images inside ad HTML as `data:` URIs are counted, not saved
 - [ ] Creatives: winning ads built from many pieces (Post Office) have no single image; show the pieces or a clear label
 - [x] **Chrome capture** (`winad capture chrome`, Chrome - WebAds shortcut, Live screen app picker); sessions record the app and the sites visited. Smoke-tested: 45 s on medal.tv logged out, consent not given: page traffic only, no Prebid/GAM
 - [ ] Capture medal.tv in Chrome signed in with consent given, and compare with a Medal app session (bidders, IDs, the LiveRamp pid 13310 call)

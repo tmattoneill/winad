@@ -33,6 +33,7 @@ export function placeholder(c: Pick<Creative, "kind" | "mime_type" | "size">): s
 
 /** "PubMatic via Prebid Server", "Index Exchange", or the image's host vendor. */
 export function bidderLine(c: Creative): string {
+  if (c.filled === "google") return "Google-filled (no Prebid bid)";
   const bidder = c.bidder_vendor ?? c.bidder;
   if (bidder && c.bid_vendor && c.bid_vendor !== bidder) return `${bidder} via ${c.bid_vendor}`;
   if (bidder) return bidder;
@@ -50,8 +51,19 @@ export function priceText(c: Pick<Creative, "price" | "currency">): string {
   return c.price === null ? "–" : fmtMoney(c.price, c.currency);
 }
 
-export function joinLabel(join: Creative["join"]): string {
+/** Advertiser line: declared domains, else where a Google-filled ad's click leads. */
+export function advertiserText(c: Creative): string {
+  if (c.adomain.length) return `${c.adomain.join(", ")} (adomain)`;
+  return c.destination ? `${c.destination} (click destination, not declared)` : "unknown";
+}
+
+export function joinLabel(join: Creative["join"], filled?: Creative["filled"]): string {
+  if (filled === "google" && join === "markup") return "its URL is in a Google-filled ad's HTML";
+  if (filled === "google" && join === "frame") return "drawn by a frame whose request is in a Google-filled ad's HTML";
+  if (filled === "google" && join === null) return "Google's response for this slot wasn't saved";
   switch (join) {
+    case "gam":
+      return "the ad's HTML in Google's GAM response (backfill)";
     case "markup":
       return "its URL is in the bid markup";
     case "frame":
@@ -84,7 +96,7 @@ function fieldTest(field: Field, value: string): ((c: Creative) => boolean) | st
   switch (field) {
     case "adomain":
     case "advertiser":
-      return (c) => c.adomain.some((d) => has(d, v));
+      return (c) => c.adomain.some((d) => has(d, v)) || has(c.destination, v);
     case "size":
       return (c) => (c.size ?? "").toLowerCase() === v;
     case "buyer":
@@ -103,13 +115,14 @@ function fieldTest(field: Field, value: string): ((c: Creative) => boolean) | st
       if (v === "priced") return (c) => c.price !== null;
       if (v === "unpriced") return (c) => c.price === null;
       if (v === "won") return (c) => c.won > 0;
+      if (v === "google") return (c) => c.filled === "google";
       if (v === "joined") return (c) => c.join !== null;
-      return `is: takes priced, unpriced, won or joined here, not ${value}`;
+      return `is: takes priced, unpriced, won, joined or google here, not ${value}`;
   }
 }
 
 /** The query bar applied to creatives: free text (advertiser, bidder, vendor, host, buyer),
- * adomain:, size:, buyer:, bidder:, vendor:, kind:, host:, crid:, is:priced|unpriced|won|joined;
+ * adomain:, size:, buyer:, bidder:, vendor:, kind:, host:, crid:, is:priced|unpriced|won|joined|google;
  * "-" negates, commas OR. Unknown fields come back as errors. */
 export function compileCreativeFilter(q: string): CreativeFilter {
   const tests: ((c: Creative) => boolean)[] = [];
@@ -145,6 +158,7 @@ export function compileCreativeFilter(q: string): CreativeFilter {
       const needle = (negate ? t.slice(1) : t).toLowerCase();
       test = (c) =>
         c.adomain.some((d) => has(d, needle)) ||
+        has(c.destination, needle) ||
         has(c.bidder, needle) ||
         has(c.bidder_vendor, needle) ||
         has(c.bid_vendor, needle) ||
@@ -172,7 +186,7 @@ export function sections(items: Creative[]): { key: string | null; items: Creati
 export function creativeAsNote(c: Creative, sessionId: number | string): string {
   return [
     `Creative ${c.kind} ${c.size ?? ""} served ${c.served}x (WinAd session ${sessionId})`.replace(/\s+/g, " "),
-    `advertiser: ${c.adomain.join(", ") || "unknown"}`,
+    `advertiser: ${advertiserText(c)}`,
     `bidder: ${bidderLine(c)}`,
     `buyer: ${c.buyers.join(", ") || "unknown"}`,
     `${priceName(c.price_source)}: ${priceText(c)}`,

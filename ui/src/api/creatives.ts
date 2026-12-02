@@ -32,13 +32,18 @@ export interface Creative {
   price_source: "hook" | "bid response" | null;
   crid: string | null;
   won: number;
-  join: "markup" | "frame" | "likely" | "bid" | null;
+  join: "markup" | "frame" | "likely" | "bid" | "gam" | null;
   markup_id: string | null;
   markup_ids: string[];
   request_rows: number[];
   example_url: string | null;
   icon: boolean;
   group: string | null;
+  /** "google": Google filled the slot itself (or drew this image for such an ad); no bid. */
+  filled?: "google" | null;
+  /** Host the ad's click URL leads to; not a declared advertiser domain. */
+  destination?: string | null;
+  ad_unit?: string | null;
 }
 
 export interface CreativeGroupSummary {

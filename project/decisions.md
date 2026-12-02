@@ -4,6 +4,7 @@ Newest first. One line each, with the reason. Link a project doc when there's mo
 
 | Date | Decision | Why |
 | --- | --- | --- |
+| 2026-12-02 | Google-filled ads are creatives of their own (`analysis/google_fill.py`): a filled `isBackfill` slot, matched to the GAM response for its ad unit whose header holds the same advertiser and order IDs and that ended last before the render; HTML holding Prebid's rendering code is left out; the click URL's host is shown as "click destination", never as `adomain` | Matt saw ads in Medal that Creatives didn't list: 34, 18 and 3 in the three native sessions. Time alone gave slots loading together each other's ads, and The Sun rendered a Prebid bid in a backfill slot |
 | 2026-12-02 | Ad videos play inside the Creatives screen from their CDN, after a click on Play; the UI's CSP allows `media-src https:` and nothing else remote | Matt asked for an embedded player instead of a bare tab; a media file fires no trackers by itself, and no `<video>` exists until the click |
 | 2026-12-02 | `winad capture --full` saves bodies outside ad traffic, off by default; the app's own images are stored as plain bodies, never as blobs | Matt wants DevTools parity when needed; full sessions hold chats and account data, and blobs are what the Creatives screen lists |
 | 2026-12-02 | Creatives opens on Served (loaded ad images plus winning markup), with Won in Prebid and All beside it; replaces won-only (30 Nov) | Google-filled ads never fire `bidWon`, so won-only hid 63 of 67 images in session 1 of the native box |

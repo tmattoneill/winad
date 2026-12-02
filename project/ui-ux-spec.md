@@ -350,7 +350,9 @@ times served; grouping by advertiser, bidder or size. Ad HTML is shown as escape
 and VAST as a parsed tree; the UI never renders markup or plays media from the network.
 Stored media files may be played from the blob store, since that fires nothing. Ad videos the
 app loaded are listed and play in place from their CDN file, requested only on a click on Play
-(`media-src https:` is the CSP's one remote exception).
+(`media-src https:` is the CSP's one remote exception). Ads Google filled itself (GPT
+`isBackfill`, no Prebid rendering code) are HTML creatives under Served, taken from the GAM
+response, with the click destination in place of an advertiser domain and labelled as such.
 
 ### 5.10 Console, Sessions, Compare, Capture health, Rules
 

@@ -15,6 +15,7 @@ import { fmtBytes, fmtClock, fmtInt, fmtMoney } from "../../components/format";
 import { PRICE_HELP } from "../../components/prices";
 import {
   KIND_LABEL,
+  advertiserText,
   bidderLine,
   compileCreativeFilter,
   creativeAsNote,
@@ -76,7 +77,7 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
   const openRequest = useScope((s) => s.openRequest);
   const d = detail.data; // the parent keys this component by creative, so state resets
   const rows: [string, string][] = [
-    ["advertiser", c.adomain.length ? `${c.adomain.join(", ")} (adomain)` : "unknown"],
+    ["advertiser", advertiserText(c)],
     ["bidder", bidderLine(c)],
     ["buyer", c.buyers.length ? `${c.buyers.join(", ")}, recognised from hosts` : "unknown"],
     [
@@ -85,9 +86,10 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
         ? "unpriced (no bid joined)"
         : `${fmtMoney(c.price, c.currency)} (${c.price_source === "hook" ? "Prebid hook" : "the bidder's response"}); a bid, not what was paid`,
     ],
-    ["outcome", c.won ? `won ${c.won} Prebid auction${c.won === 1 ? "" : "s"} (bidWon matched to this bid)` : "no Prebid win matched to this bid"],
+    ...(c.ad_unit ? ([["ad unit", c.ad_unit]] as [string, string][]) : []),
+    ["outcome", c.filled === "google" ? "Google filled the slot itself (isBackfill); what it paid isn't visible" : c.won ? `won ${c.won} Prebid auction${c.won === 1 ? "" : "s"} (bidWon matched to this bid)` : "no Prebid win matched to this bid"],
     ["crid", c.crid ?? "–"],
-    ["joined", joinLabel(c.join)],
+    ["joined", joinLabel(c.join, c.filled)],
     ["file", `${c.mime_type ?? "?"}, ${fmtBytes(c.bytes)}, sha256 ${c.sha256.slice(0, 6)}…${c.sha256.slice(-2)}`],
     ["first seen", fmtClock(c.first_seen)],
     ["served", `${fmtInt(c.served)} time${c.served === 1 ? "" : "s"}`],
@@ -131,7 +133,7 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
             </dl>
             {markup && (
               <>
-                <h4>{markup.kind === "vast" ? "VAST, shown as text" : "Bid markup, shown as text"}</h4>
+                <h4>{c.filled === "google" ? "Ad HTML from Google's response, shown as text" : markup.kind === "vast" ? "VAST, shown as text" : "Bid markup, shown as text"}</h4>
                 <pre className="code cre-markup">{markup.text.slice(0, 4000)}{markup.text.length > 4000 ? "\n…" : ""}</pre>
               </>
             )}
@@ -227,11 +229,11 @@ function Detail({ c, session }: { c: Creative; session: number | string }) {
 
 type Show = "served" | "won" | "all";
 const SHOWS: { key: Show; label: string; title: string }[] = [
-  { key: "served", label: "Served", title: "Images the app loaded for ads, Google-filled ones included, and the markup of bids that won in Prebid" },
+  { key: "served", label: "Served", title: "Images the app loaded for ads, ads Google filled itself, and the markup of bids that won in Prebid" },
   { key: "won", label: "Won in Prebid", title: "Only creatives whose bid won a Prebid auction (bidWon matched to the exact bid)" },
   { key: "all", label: "All", title: "Every stored image and every bid's markup, losing bids included" },
 ];
-const shows = (show: Show, c: Creative) => show === "all" || c.won > 0 || (show === "served" && c.kind === "image");
+const shows = (show: Show, c: Creative) => show === "all" || c.won > 0 || (show === "served" && (c.kind === "image" || c.filled === "google"));
 
 const adName = (v: AdVideo) => v.advertiser ?? v.title ?? v.ad_system ?? v.vendor ?? "unknown";
 

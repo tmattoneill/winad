@@ -103,8 +103,8 @@ describe("Creatives screen", () => {
   it("opens on served creatives; Won in Prebid narrows and All shows losing bids", async () => {
     const lostId = "ef".repeat(32);
     const lost = creative({ id: lostId, sha256: lostId, kind: "html", mime_type: "text/html", markup_id: null, won: 0, advertiser: "lost.example" });
-    const google = creative({ id: "0f".repeat(32), join: null, markup_id: null, markup_ids: [], won: 0, advertiser: "google-filled.example" });
-    override = { ...list, total: 4, items: [...list.items, lost, google], counts: { image: 2, html: 2, vast: 0, icons_hidden: 0 } };
+    const google = creative({ id: "0f".repeat(32), kind: "html", mime_type: "text/html", filled: "google", join: "gam", markup_id: null, markup_ids: [], won: 0, advertiser: "google-filled.example" });
+    override = { ...list, total: 4, items: [...list.items, lost, google], counts: { image: 1, html: 3, vast: 0, icons_hidden: 0 } };
     mount();
     const chip = await screen.findByRole("button", { name: /^Served/ });
     expect(chip.getAttribute("aria-pressed")).toBe("true");
