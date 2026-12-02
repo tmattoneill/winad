@@ -745,6 +745,13 @@ def creatives(
     if media:
         played = sum(1 for m in media if m["requested"])
         console.print(Text(f"Video media files in VAST: {len(media)} ({played} requested)"))
+    videos = cr.ad_videos(store, session_id)
+    if videos:
+        console.print(Text(f"Ad videos loaded: {len(videos)} (open a link to watch)"))
+        for v in videos:
+            name = v["title"] or v["advertiser"] or v["vendor"] or v["host"]
+            console.print(Text(f"  {name} {v['duration'] or ''}".rstrip()))
+            console.print(Text(f"    {v['url']}", style="dim"), soft_wrap=True)
     if out is not None:
         counts = cr.export(store, session_id, out, include_icons=all_images)
         console.print(Text(

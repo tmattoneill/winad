@@ -348,7 +348,8 @@ HAR, "add host to rules".
 A gallery of stored images (from `blobs`) with size, bidder, buyer, advertiser domain, CPM and
 times served; grouping by advertiser, bidder or size. Ad HTML is shown as escaped text only
 and VAST as a parsed tree; the UI never renders markup or plays media from the network.
-Stored media files may be played from the blob store, since that fires nothing.
+Stored media files may be played from the blob store, since that fires nothing. Ad videos the
+app loaded are listed with a link to their CDN file, opened in a new tab only when clicked.
 
 ### 5.10 Console, Sessions, Compare, Capture health, Rules
 

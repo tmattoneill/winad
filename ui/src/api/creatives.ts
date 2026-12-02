@@ -57,6 +57,21 @@ export interface VideoMedia {
   requested: boolean;
 }
 
+/** An ad video the app loaded, with a link to its file on the CDN (WinAd stores no video). */
+export interface AdVideo {
+  url: string;
+  host: string | null;
+  type: string | null;
+  vendor: string | null;
+  ad_system: string | null;
+  title: string | null;
+  advertiser: string | null;
+  duration: string | null;
+  first_seen: number | null;
+  bytes: number | null;
+  request_rows: number[];
+}
+
 export interface CreativesResponse {
   session_id: number;
   group: CreativeGroup;
@@ -66,6 +81,7 @@ export interface CreativesResponse {
   counts: Record<CreativeKind, number> & { icons_hidden: number };
   unpriced: number;
   video_media: VideoMedia[];
+  ad_videos: AdVideo[];
 }
 
 export interface CreativeRequest {

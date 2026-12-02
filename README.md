@@ -145,6 +145,9 @@ uv run winad creatives --out C:\temp\ads     # and export them to a folder
 - **HTML and VAST creatives** carried inside bids are listed with price, size, advertiser
   domain and buying DSP.
 - **VAST media files** are listed, with whether the player requested each one.
+- **Ad videos** the app loaded are listed once each with a link to the file on its CDN, to
+  watch later (also on the Creatives screen). Ads only, never the app's own clips. WinAd keeps
+  the link, not the video, so a link stops working if the CDN removes the file.
 
 Exported markup is written as `.html.txt` / `.xml.txt` on purpose: opening ad HTML in a
 browser would fire its impression and tracking pixels.
