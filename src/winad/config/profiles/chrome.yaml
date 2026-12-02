@@ -19,8 +19,10 @@ display_name: Chrome
 exe:
   root: '%ProgramFiles%\Google\Chrome\Application'
   name: chrome.exe
-  # Per-user installs live in %LOCALAPPDATA%\Google\Chrome\Application instead:
-  # path: '%LOCALAPPDATA%\Google\Chrome\Application\chrome.exe'
+  # Older installs and per-user installs, tried in this order.
+  other_roots:
+    - '%ProgramFiles(x86)%\Google\Chrome\Application'
+    - '%LOCALAPPDATA%\Google\Chrome\Application'
 
 # On a Mac this replaces exe above. A path may name the .app bundle; WinAd runs its binary.
 macos:

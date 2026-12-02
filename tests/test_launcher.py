@@ -1,9 +1,10 @@
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
 
 from winad.launcher import LaunchError, close_processes, find_processes, resolve_exe
-from winad.profiles import ExeSpec, Profile
+from winad.profiles import ExeSpec, Profile, load_profile
 
 
 def make_profile(root: Path, **exe_overrides) -> Profile:
@@ -47,6 +48,19 @@ def test_windows_variables_in_root(tmp_path: Path) -> None:
     exe = touch(tmp_path / "Medal" / "app-1.0.0" / "Medal.exe")
     profile = make_profile(Path("%LOCALAPPDATA%") / "Medal")
     assert resolve_exe(profile, env={"LOCALAPPDATA": str(tmp_path)}) == exe
+
+
+def test_chrome_is_found_in_any_usual_folder(tmp_path: Path) -> None:
+    profile = load_profile("chrome", "windows")
+    assert len(profile.exe.other_roots) == 2
+    roots = (tmp_path / "pf", tmp_path / "x86")
+    spec = ExeSpec(root=str(roots[0]), name="chrome.exe", other_roots=(str(roots[1]),))
+    found = replace(profile, exe=spec)
+    roots[0].mkdir()  # left behind by an old install, without chrome.exe
+    exe = touch(roots[1] / "chrome.exe")
+    assert resolve_exe(found) == exe
+    first = touch(roots[0] / "chrome.exe")
+    assert resolve_exe(found) == first
 
 
 def test_missing_root_explains_itself(tmp_path: Path) -> None:

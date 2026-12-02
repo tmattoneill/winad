@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any
 
 from winad.paths import data_dir
-from winad.profiles import Profile, expand_win_vars
+from winad.profiles import ExeSpec, Profile, expand_win_vars
 
 _VERSION_NUMBERS = re.compile(r"\d+")
 
@@ -80,13 +80,25 @@ def resolve_exe(profile: Profile, env: dict[str, str] | None = None) -> Path:
             f"{expand_win_vars(spec.path, env)}"
         )
 
-    root = Path(expand_win_vars(spec.root, env))
-    if not root.is_dir():
+    roots = [Path(expand_win_vars(r, env)) for r in (spec.root, *spec.other_roots)]
+    present = [r for r in roots if r.is_dir()]
+    if not present:
         raise LaunchError(
-            f"{profile.display_name} folder not found: {root}\n"
+            f"{profile.display_name} folder not found: {' or '.join(map(str, roots))}\n"
             f"Check where it is installed and set exe.root or exe.path in the profile."
         )
+    for root in present:
+        exe = _in_root(root, spec)
+        if exe is not None:
+            return exe
+    raise LaunchError(
+        f"Could not find {spec.name} in {' or '.join(map(str, present))}"
+        f" or its {spec.version_dirs} folders.\n"
+        f"Set exe.path in the {profile.name} profile to the full path."
+    )
 
+
+def _in_root(root: Path, spec: ExeSpec) -> Path | None:
     # Velopack installs (Medal today) keep the live version in current\.
     current = _executable(root / "current" / spec.name)
     if current is not None:
@@ -99,14 +111,7 @@ def resolve_exe(profile: Profile, env: dict[str, str] | None = None) -> Path:
         if exe is not None:
             return exe
 
-    direct = _executable(root / spec.name)
-    if direct is not None:
-        return direct
-
-    raise LaunchError(
-        f"Could not find {spec.name} in {root} or its {spec.version_dirs} folders.\n"
-        f"Set exe.path in the {profile.name} profile to the full path."
-    )
+    return _executable(root / spec.name)
 
 
 _PACKAGE_VERSION = re.compile(r"-(\d+(?:\.\d+)+)-full\.nupkg$", re.IGNORECASE)
