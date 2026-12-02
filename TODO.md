@@ -21,7 +21,13 @@ Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](pr
 
 - [x] LiveRamp 401s explained (LiveRamp, 30 Nov): PID 13310 is Amazon's RTIS, not Medal's ATS; WinAd now labels it "Amazon (LiveRamp RTIS)" and checks RampID coverage before calling an ID provider failure serious
 - [ ] Ask Amazon APS to approve medal.tv on its LiveRamp RTIS PID (APS bid requests carry no RampID)
-- [ ] Medal bid requests lose ~1.4 s client side (median 1,641 ms vs 205 ms for the same SSPs in Chrome; server wait equal at ~170 ms): rerun on the native box to tell x64 emulation from Medal's ad view (likely cause of the 60-87% timeouts)
+- [x] Medal bid requests lose ~1.4 s client side (median 1,641 ms vs 205 ms for the same SSPs in Chrome; server wait equal at ~170 ms): rerun on the native box to tell x64 emulation from Medal's ad view (likely cause of the 60-87% timeouts). Done 2 Dec: three native runs had median SSP POSTs of 126, 109 and 92 ms and 29, 0 and 1 timeout events, so Medal's ad view isn't slow by itself; the VM is the likely cause (emulation or CPU not told apart)
+- [x] Does Medal's main process carry ad traffic WinAd can't see? (2 Dec, `tools/netlog.py`, native session 2): no ad hosts found; main process reached medal.tv, LaunchDarkly and storage.googleapis.com. 7 Chromium addresses stayed unexplained; UDP and very short connections aren't covered
+- [ ] Ask Medal whether LaunchDarkly flags control ad settings (the main process fetches them, so WinAd doesn't see them)
+- [ ] Check WinAd isn't slowing Medal: compare CPU and hosts with and without WinAd over a few repeats (attach pause median 54-88 ms on the native box)
+- [ ] DevTools parity: compare WinAd and DevTools HARs of the same page; `data:`, `blob:` and `file:` requests are only counted
+- [ ] Ad bodies lost when a frame closes first (32, 46 and 15 per native session, mostly HTML documents): left alone, since pausing responses would break "observe, never modify"; look at session 2's 0.3-0.6 s losses if the number grows
+- [ ] Creatives: winning ads built from many pieces (Post Office) have no single image; show the pieces or a clear label
 - [x] **Chrome capture** (`winad capture chrome`, Chrome - WebAds shortcut, Live screen app picker); sessions record the app and the sites visited. Smoke-tested: 45 s on medal.tv logged out, consent not given: page traffic only, no Prebid/GAM
 - [ ] Capture medal.tv in Chrome signed in with consent given, and compare with a Medal app session (bidders, IDs, the LiveRamp pid 13310 call)
 - [ ] Try Discord and Twitch as profiles (Discord is Electron like Medal; Twitch on the web via Chrome)

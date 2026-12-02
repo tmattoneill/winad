@@ -87,6 +87,8 @@ def test_static_needs_no_token_and_has_a_strict_csp(client: TestClient) -> None:
     assert "<title>WinAd</title>" in r.text
     csp = r.headers["content-security-policy"]
     assert "default-src 'self'" in csp and "frame-src 'none'" in csp
+    # ad videos play from their CDN on a click; nothing else remote is allowed
+    assert [d.strip() for d in csp.split(";") if "https:" in d] == ["media-src 'self' https:"]
     assert client.get("/assets/app.js").text == "console.log(1)"
 
 

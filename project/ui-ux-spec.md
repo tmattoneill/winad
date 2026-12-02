@@ -349,7 +349,8 @@ A gallery of stored images (from `blobs`) with size, bidder, buyer, advertiser d
 times served; grouping by advertiser, bidder or size. Ad HTML is shown as escaped text only
 and VAST as a parsed tree; the UI never renders markup or plays media from the network.
 Stored media files may be played from the blob store, since that fires nothing. Ad videos the
-app loaded are listed with a link to their CDN file, opened in a new tab only when clicked.
+app loaded are listed and play in place from their CDN file, requested only on a click on Play
+(`media-src https:` is the CSP's one remote exception).
 
 ### 5.10 Console, Sessions, Compare, Capture health, Rules
 
