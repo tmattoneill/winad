@@ -82,13 +82,15 @@ claude.ai WinAd project; `project/plan.md` is the working summary.
 
 > **IMPORTANT:** When starting a new conversation, greet the user with a brief summary of the project context below — current focus, branch, and any active todos. Keep it to 2-3 sentences. Do not skip this greeting.
 
+**Current Focus:** Rerun the Medal capture on the native x64 box to find the cause of the ~1.4 s client-side bid delay (median 1,641 ms vs 205 ms in Chrome): x64 emulation or Medal's ad view
+
 **Branch:** `main`
-**Last Updated:** 01/12/2026, 14:17:42
+**Last Updated:** 03/12/2026, 07:14:25
 
 ### Active Todos
 - [ ] [high] Smoke-test macOS launch path end-to-end now that feat/macos is merged (`main`)
 - [ ] [medium] Review AGENTS.md and decide whether to commit it or add to .gitignore (`main`)
 - [ ] [medium] Verify price-label changes render correctly across existing recorded sessions (`main`)
-- [ ] [low] Fill in or remove the empty TODO.md:1 entry (`main`)
+- [ ] [medium] Review and commit uncommitted changes (`main`)
 
 <!-- DEVCTX:END -->
