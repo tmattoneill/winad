@@ -32,6 +32,7 @@ HEARTBEAT_FAILED = "heartbeat failed"
 DURATION = "duration reached"
 STOPPED = "stopped by user"
 RELAUNCH_WINDOW = 600.0
+NO_PAGES_AFTER = 30.0  # a browser capture with no website by then gets a warning
 
 
 class AppControl(Protocol):
@@ -71,6 +72,7 @@ class LiveApp:
 
     async def start(self, first: bool) -> dict[str, Any]:
         proc = None
+        launched_at = time.time()
         if self.launch_app:
             self.exe = self.exe_override or launcher.resolve_exe(self.profile)
             running = await asyncio.to_thread(launcher.find_processes, self.profile.close_first)
@@ -78,11 +80,31 @@ class LiveApp:
                 names = ", ".join(sorted({f"{p.info['name']} ({p.info['pid']})" for p in running}))
                 self._say(f"Closing running processes: {names}")
                 await asyncio.to_thread(launcher.close_processes, self.profile.close_first)
+            await launcher.ensure_port_free(self.port)
             self._say(f"Launching {self.exe} with --remote-debugging-port={self.port}")
+            launched_at = time.time()
             proc = self.proc = launcher.launch(self.exe, self.port, self.profile.launch_args)
         # Without launching, wait longer after an exit: someone has to restart it by hand.
         timeout = 60.0 if (self.launch_app or first) else 300.0
-        return await launcher.wait_for_devtools(self.port, timeout, proc)
+        info = await launcher.wait_for_devtools(self.port, timeout, proc)
+        await self._check_owner(launched_at)
+        return info
+
+    async def _check_owner(self, launched_at: float) -> None:
+        """Say which program we reached; refuse one that isn't the app WinAd launched."""
+        if self.launch_app and self.exe is not None:
+            try:
+                owner = await asyncio.to_thread(
+                    launcher.check_port_owner, self.port, self.exe, launched_at
+                )
+            except launcher.LaunchError:
+                if self.proc is not None and self.proc.poll() is None:
+                    await asyncio.to_thread(_end_process, self.proc)
+                raise
+        else:
+            owner = await asyncio.to_thread(launcher.port_owner, self.port)
+        if owner is not None:
+            self._say(f"DevTools on port {self.port} belongs to {owner}")
 
     async def after_exit(self) -> None:
         if self.profile.updaters:
@@ -147,6 +169,7 @@ class CaptureSession:
         health_every: float = 60.0,
         tick_every: float = 1.0,
         max_relaunches: int = 5,
+        no_pages_after: float = NO_PAGES_AFTER,
         clock: Callable[[], float] = time.monotonic,
         bus: LiveBus | None = None,
     ):
@@ -173,6 +196,7 @@ class CaptureSession:
         self.health_every = health_every
         self.tick_every = tick_every
         self.max_relaunches = max_relaunches
+        self.no_pages_after = no_pages_after
         self._clock = clock
 
     async def run(self) -> SessionResult:
@@ -301,7 +325,9 @@ class CaptureSession:
     async def _watch(
         self, conn: Any, pipeline: Pipeline, deadline: float | None, writer: StoreWriter
     ) -> str:
-        last_beat = last_health = self._clock()
+        last_beat = last_health = started = self._clock()
+        # Only browsers: an Electron app's own pages may all be file:// ones.
+        check_pages = self.profile.on_exit == "stop"
         while True:
             if conn.closed.is_set():
                 return APP_EXITED
@@ -309,6 +335,14 @@ class CaptureSession:
             if deadline is not None and now >= deadline:
                 return DURATION
             pipeline.tick()
+            if check_pages and now - started >= self.no_pages_after:
+                check_pages = False
+                if not _saw_website(pipeline):
+                    self._say(
+                        f"WARNING: no website seen yet in {self.profile.display_name}. If you are "
+                        "already browsing, WinAd is not capturing that window: stop and check.",
+                        "bold red",
+                    )
             if now - last_beat >= self.heartbeat_every:
                 try:
                     await conn.send("Browser.getVersion", timeout=10.0)
@@ -347,6 +381,12 @@ class CaptureSession:
     def _say(self, message: str, style: str = "") -> None:
         if self.out is not None:
             self.out.text(message, style)
+
+
+def _saw_website(pipeline: Pipeline) -> bool:
+    """True if any page target, now or earlier in this run, is an http(s) page."""
+    urls = [t.url for t in pipeline.sessions.targets.values() if t.type == "page"]
+    return any(url.startswith(("http://", "https://")) for url in urls)
 
 
 def _end_process(proc: subprocess.Popen, timeout: float = 8.0) -> None:

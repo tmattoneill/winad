@@ -345,6 +345,9 @@ IDs, consent, console, creatives).
 - **It starts clean:** no cookies, logins or consent choices until you make them in that
   window. They are kept for next time, so later captures can reuse that browser profile.
 - **Closing that Chrome window ends the capture** (`on_exit: stop` in the Chrome profile).
+- **The debug port must be free.** If another app holds it (often a Medal left running by an
+  earlier capture), WinAd stops and, where the OS allows, names that app. Quit it, or use
+  `--port 9333` on the command line. WinAd also warns if no website is seen within 30 seconds.
 - Edge can be captured with a custom profile that points to `msedge.exe` on Windows or its
   `.app` bundle on macOS.
 - The same command works on macOS; WinAd launches `/Applications/Google Chrome.app` by

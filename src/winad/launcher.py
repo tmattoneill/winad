@@ -8,12 +8,14 @@ import json
 import os
 import plistlib
 import re
+import socket
 import subprocess
 import time
 import urllib.error
 import urllib.request
 import xml.parsers.expat
 from collections.abc import Callable, Iterable
+from dataclasses import dataclass
 from glob import glob
 from pathlib import Path
 from typing import Any
@@ -256,6 +258,78 @@ def devtools_version(port: int, timeout: float = 1.0) -> dict[str, Any]:
     url = f"http://127.0.0.1:{port}/json/version"
     with _NO_PROXY_OPENER.open(url, timeout=timeout) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+def port_in_use(port: int, timeout: float = 0.5) -> bool:
+    """True if something already accepts connections on 127.0.0.1:port."""
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+@dataclass(frozen=True)
+class PortOwner:
+    """The process listening on the DevTools port."""
+
+    pid: int
+    name: str
+    started: float  # epoch seconds
+
+    def __str__(self) -> str:
+        return f"{self.name} ({self.pid})"
+
+
+def port_owner(port: int) -> PortOwner | None:
+    """Who listens on 127.0.0.1:port, or None if we can't tell (macOS hides it without root)."""
+    try:
+        import psutil
+
+        for conn in psutil.net_connections(kind="tcp"):
+            if conn.status != psutil.CONN_LISTEN or not conn.laddr or not conn.pid:
+                continue
+            if conn.laddr[1] == port and conn.laddr[0] in ("127.0.0.1", "0.0.0.0", "::"):
+                proc = psutil.Process(conn.pid)
+                return PortOwner(conn.pid, proc.name(), proc.create_time())
+    except Exception:  # AccessDenied, or the process just went
+        return None
+    return None
+
+
+def check_port_owner(port: int, exe: Path, launched_at: float) -> PortOwner | None:
+    """After a launch, make sure the DevTools we reached is the launched app's, not another's.
+
+    The port was free just before the launch, so a process started since then is ours (some
+    apps restart themselves, so the pid alone proves nothing). An older process is only
+    accepted if it is the same program. Returns the owner, or None if it can't be read.
+    """
+    owner = port_owner(port)
+    if owner is None:
+        return None
+    same_program = Path(owner.name).stem.lower() == exe.stem.lower()
+    if same_program or owner.started >= launched_at - 2.0:
+        return owner
+    raise LaunchError(
+        f"WinAd launched {exe.name}, but port {port} belongs to {owner}. Nothing was captured.\n"
+        f"Quit {owner.name} (check the system tray) and start the capture again."
+    )
+
+
+async def ensure_port_free(port: int, timeout: float = 5.0) -> None:
+    """Refuse to launch onto a taken port: we would attach to whatever already holds it (say,
+    a Medal left running with its debug port) and record the wrong app. Waits briefly, since an
+    app we just closed can take a moment to let go."""
+    deadline = time.monotonic() + timeout
+    while await asyncio.to_thread(port_in_use, port):
+        if time.monotonic() >= deadline:
+            owner = await asyncio.to_thread(port_owner, port) or "another program"
+            raise LaunchError(
+                f"Port {port} is already in use by {owner}, so WinAd would capture that "
+                "instead of the app you asked for.\n"
+                "Quit it (check the system tray), or on the command line use another port: --port 9333."
+            )
+        await asyncio.sleep(0.25)
 
 
 async def wait_for_devtools(
