@@ -338,3 +338,57 @@ def test_close_without_close_first_ends_only_own_process(monkeypatch) -> None:
     asyncio.run(app.close())
     assert proc.terminated
     assert by_name == []
+
+
+def test_live_app_refuses_to_launch_onto_a_taken_port(monkeypatch) -> None:
+    """A Medal left running on 9222 must not be captured as Chrome."""
+    import socket
+
+    import pytest
+
+    from winad import launcher
+
+    launched: list[int] = []
+    monkeypatch.setattr(launcher, "launch", lambda exe, port, args: launched.append(port))
+    monkeypatch.setattr(launcher, "find_processes", lambda patterns: [])
+    real = launcher.ensure_port_free
+    monkeypatch.setattr(launcher, "ensure_port_free", lambda port: real(port, timeout=0))
+    profile = Profile(name="chrome", display_name="Chrome", exe=ExeSpec(root="x", name="c.exe"))
+    with socket.create_server(("127.0.0.1", 0)) as server:
+        port = server.getsockname()[1]
+        app = LiveApp(profile, port, exe_override=Path("c.exe"))
+        with pytest.raises(launcher.LaunchError, match=f"Port {port} is already in use"):
+            asyncio.run(app.start(first=True))
+    assert launched == []
+    asyncio.run(real(port, timeout=0))  # free again: no error
+
+
+def test_browser_capture_warns_when_no_website_is_seen(tmp_path: Path) -> None:
+    from dataclasses import replace
+
+    class Out:
+        def __init__(self) -> None:
+            self.texts: list[str] = []
+
+        def line(self, tag: str, label: str, message: str, style: str = "") -> None: ...
+
+        def text(self, message: str, style: str = "") -> None:
+            self.texts.append(message)
+
+    def warned(name: str, url: str, on_exit: str) -> bool:
+        def plan(n: int, conn: ClosableConn) -> None:
+            event = attach_event(session="S1", type_="page")
+            event["targetInfo"]["url"] = url
+            asyncio.get_running_loop().call_later(0.01, conn.emit, "Target.attachedToTarget", event)
+
+        out = Out()
+        folder = tmp_path / name
+        folder.mkdir()
+        session, _, _ = make(folder, plan, duration=0.3, out=out, no_pages_after=0.1)
+        session.profile = replace(PROFILE, on_exit=on_exit)
+        asyncio.run(session.run())
+        return any("no website seen" in t for t in out.texts)
+
+    assert warned("wrong", "file:///C:/Medal/renderer.min.html", "stop")
+    assert not warned("site", "https://www.example.com/", "stop")
+    assert not warned("electron", "file:///C:/Medal/renderer.min.html", "relaunch")

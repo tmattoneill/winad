@@ -21,7 +21,9 @@ from winad.cdp.connection import Recorder, connect
 from winad.core.classifier import Classifier
 from winad.launcher import (
     LaunchError,
+    check_port_owner,
     close_processes,
+    ensure_port_free,
     find_processes,
     launch,
     resolve_exe,
@@ -125,6 +127,8 @@ async def _run_probe(
     prof = load_profile(profile_name)
     classifier = Classifier.load_default()
     proc = None
+    exe: Path | None = None
+    launched_at = time.time()
 
     if launch_app:
         exe = exe_override or resolve_exe(prof)
@@ -134,11 +138,15 @@ async def _run_probe(
             names = ", ".join(sorted({f"{p.info['name']} ({p.info['pid']})" for p in running}))
             out.text(f"Closing running processes: {names}")
             await asyncio.to_thread(close_processes, prof.close_first)
+        await ensure_port_free(port)
         out.text(f"Launching with --remote-debugging-port={port} ...")
+        launched_at = time.time()
         proc = launch(exe, port, prof.launch_args)
 
     out.text(f"Waiting for DevTools on 127.0.0.1:{port} ...")
     info = await wait_for_devtools(port, 60.0, proc)
+    if exe is not None:
+        await asyncio.to_thread(check_port_owner, port, exe, launched_at)
     out.text(f"Connected: {info.get('Browser')}", "bold green")
 
     run_dir = new_run_dir(data_dir())

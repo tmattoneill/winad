@@ -283,3 +283,23 @@ def test_launch_detaches_from_our_terminal(monkeypatch, tmp_path: Path) -> None:
     assert seen["args"] == [str(exe), "--remote-debugging-port=9222", "--x"]
     # Ctrl+C in our terminal must not reach the app: a new session on POSIX.
     assert seen["kwargs"]["start_new_session"] is (os.name != "nt")
+
+
+def test_port_owner_must_be_the_launched_app(monkeypatch) -> None:
+    from winad import launcher
+    from winad.launcher import PortOwner, check_port_owner
+
+    def owned_by(owner: PortOwner | None) -> None:
+        monkeypatch.setattr(launcher, "port_owner", lambda port: owner)
+
+    chrome = Path("chrome.exe")
+    owned_by(PortOwner(1, "Medal.exe", started=100.0))  # left running since yesterday
+    with pytest.raises(LaunchError, match="belongs to Medal.exe"):
+        check_port_owner(9222, chrome, launched_at=5000.0)
+    for fine in (
+        PortOwner(2, "Chrome.exe", started=100.0),  # same program
+        PortOwner(3, "Other.exe", started=5001.0),  # started by our launch (a launcher stub)
+        None,  # can't tell (macOS)
+    ):
+        owned_by(fine)
+        assert check_port_owner(9222, chrome, launched_at=5000.0) == fine
