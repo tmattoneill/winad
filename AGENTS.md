@@ -87,10 +87,16 @@ claude.ai WinAd project; `project/plan.md` is the working summary.
 **Project:** Observe, store and report advertising traffic from Electron desktop apps on Windows.
 
 **Branch:** `codereview`
-**Last Updated:** 05/12/2026, 16:08:52
+**Last Updated:** 05/12/2026, 16:34:18
 
 ### Active Todos
 - [ ] [high] Smoke-test macOS launch path end-to-end now that feat/macos is merged (`main`)
+- [ ] [high] Fix P1 findings 1-4 from project/code-review-2026-12-05.md (write_batch, locked DB, run() try/finally, heartbeat) (`codereview`)
+- [ ] [high] Fix P1 findings 5-9 (analysis) and 10-11 (redaction) from project/code-review-2026-12-05.md (`codereview`)
+- [ ] [high] Run the Medal capture on the native x64 box and compare bid-delay timings against the emulated run (`codereview`)
 - [ ] [medium] Verify price-label changes render correctly across existing recorded sessions (`main`)
+- [ ] [medium] Merge codereview branch into main now that the review commit is pushed (`codereview`)
+- [ ] [medium] Triage and prioritize the P2/P3 findings from code-review-2026-12-05.md not yet turned into todos (`codereview`)
+- [ ] [low] Populate TODO.md with concrete tasks derived from the P1/P2/P3 findings list (`codereview`)
 
 <!-- DEVCTX:END -->
