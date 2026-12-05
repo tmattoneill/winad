@@ -1,0 +1,245 @@
+# Ad-traffic classification rules. First match wins, so specific rules go first.
+#
+# Each rule has a vendor, a category and a match block. Within one match field any listed
+# value can match (OR); across fields all must match (AND).
+#   host_suffix:   host equals the value or ends with ".value"
+#   host_contains: substring of the host
+#   path_contains: substring of the URL path (no query string)
+#   path_regex:    regular expression searched in the URL path
+#   query_contains: substring of the query string (e.g. "pid=13310")
+#
+# Optional ads_txt: the seller domains this vendor uses in ads.txt files, which often differ
+# from its traffic hosts (indexexchange.com vs casalemedia.com). Used only by `winad enrich`
+# to join a publisher's ads.txt with what a session called; it never affects classification.
+# List the seller domain even when it equals the host: only a vendor with ads_txt set can be
+# reported as "not listed". Without it, the rule's hosts are tried as a weaker fallback.
+#
+# Categories: ad_server, ad_library, prebid_server, ssp, video, identity, measurement,
+#             consent, ad_tech
+#
+# This is a starter list. The Phase 0 probe prints the most common unclassified hosts so
+# Medal's real vendors can be added here.
+
+# First-party / app traffic: never classified as ads and left out of the "unclassified
+# hosts" list, so the probe summary shows only vendors worth adding. Host suffix match.
+ignore_hosts:
+  - medal.tv
+  - firestore.googleapis.com
+
+# Prebid bidder codes (and Prebid Server seat names) -> vendor name used in the rules below.
+# Lets `winad check ttd` find The Trade Desk, and maps Prebid hook events to vendors.
+# A code not listed here is matched to a vendor by name where it can be (e.g. "kueezrtb").
+bidder_codes:
+  ttd: The Trade Desk
+  rubicon: Magnite
+  ix: Index Exchange
+  pubmatic: PubMatic
+  openx: OpenX
+  criteo: Criteo
+  appnexus: Microsoft (Xandr)
+  msft: Microsoft (Xandr)
+  triplelift: TripleLift
+  sharethrough: Sharethrough
+  smartadserver: Equativ
+  equativ: Equativ
+  teads: Teads
+  sovrn: Sovrn
+  onetag: OneTag
+  yieldmo: Yieldmo
+  medianet: Media.net
+  adf: Adform
+  adform: Adform
+  pulsepoint: PulsePoint
+  sonobi: Sonobi
+  gumgum: GumGum
+  kargo: Kargo
+  unruly: Nexxen (Unruly)
+  rhythmone: Nexxen (Unruly)
+  inmobi: InMobi
+  kueezrtb: Kueez
+  vidazoo: Vidazoo
+  cpmstar: CPMStar
+  nobid: NoBid
+  nexx360: Nexx360
+  smilewanted: SmileWanted
+  smaato: Smaato
+  admatic: AdMatic
+  amx: AMX
+  rtbhouse: RTB House
+  33across: 33Across
+  sparteo: Sparteo
+  outbrain: Outbrain
+  eskimi: Eskimi
+  omnidex: Omnidex
+  # Seen as Prebid bidders in live sessions (29 Nov 2026); all three are DIRECT sellers in
+  # medal.tv/ads.txt (risecodes.com, teal.works, league-m.de). No traffic rule yet: their
+  # requests go through Prebid Server or hosts not yet observed.
+  rise: Rise
+  teal: Teal
+  league-m: LeagueM
+
+# Buyers (DSPs) recognised by hosts that appear inside a bid: its adm markup, nurl, burl or
+# tracking URLs. Answers "which DSP bought this impression through that SSP".
+buyers:
+  - { buyer: The Trade Desk, hosts: [adsrvr.org] }
+  - { buyer: Google DV360, hosts: [bid.g.doubleclick.net] }
+  - { buyer: Amazon DSP, hosts: [amazon-adsystem.com] }
+  - { buyer: Criteo, hosts: [criteo.com, criteo.net] }
+  - { buyer: Yahoo DSP, hosts: [ads.yahoo.com] }
+  - { buyer: MediaMath, hosts: [mathtag.com] }
+  - { buyer: StackAdapt, hosts: [stackadapt.com] }
+  - { buyer: Basis, hosts: [sitescout.com, centro.net] }
+  - { buyer: Simpli.fi, hosts: [simpli.fi] }
+  - { buyer: Zeta, hosts: [rfihub.com] }
+  - { buyer: Beeswax, hosts: [bidr.io] }
+  - { buyer: Viant, hosts: [adelphic.net] }
+  - { buyer: RTB House, hosts: [creativecdn.com] }
+
+rules:
+  # --- Prebid Server (any host) ---------------------------------------------------
+  # Medal's s2s traffic goes to several hosted Prebid Servers (Magnite's and others);
+  # this path rule catches all of them.
+  - vendor: Prebid Server
+    category: prebid_server
+    match: { path_regex: "/openrtb2/(auction|amp|video)" }
+  - vendor: Prebid Server user sync
+    category: identity
+    match: { path_regex: "/(cookie_sync|setuid)(/|$)" }
+
+  # --- Google ---------------------------------------------------------------------
+  - vendor: Google Ad Manager
+    category: ad_server
+    match: { host_suffix: [securepubads.g.doubleclick.net], path_contains: [/gampad/ads] }
+    ads_txt: [google.com]
+  - vendor: Google Ad Manager (video)
+    category: video
+    match: { host_suffix: [pubads.g.doubleclick.net], path_contains: [/gampad/] }
+  - vendor: Google DV360 (VAST)
+    category: video
+    match: { host_suffix: [bid.g.doubleclick.net], path_contains: [/vast] }
+  - vendor: Google Publisher Tag
+    category: ad_library
+    match: { host_suffix: [securepubads.g.doubleclick.net, googletagservices.com] }
+  - vendor: Google IMA SDK
+    category: video
+    match: { host_suffix: [imasdk.googleapis.com] }
+  - vendor: Google video media
+    category: video
+    match: { host_suffix: [2mdn.net] }
+  - vendor: Google cookie match
+    category: identity
+    match: { host_suffix: [cm.g.doubleclick.net] }
+  - vendor: Google ads
+    category: ad_server
+    match: { host_suffix: [doubleclick.net, googlesyndication.com, adservice.google.com, googleadservices.com] }
+
+  # --- Libraries / wrappers ---------------------------------------------------------
+  - vendor: Prebid.js
+    category: ad_library
+    match: { path_regex: "prebid[\\w.\\-]*\\.js$" }
+  - vendor: Aditude
+    category: ad_library
+    match: { host_contains: [aditude] }
+    ads_txt: [aditude.io]
+  - vendor: JW Player
+    category: video
+    match: { host_suffix: [jwpcdn.com, jwplayer.com, jwpsrv.com, jwpltx.com] }
+
+  # --- SSPs / exchanges -------------------------------------------------------------
+  - { vendor: Index Exchange, category: ssp, match: { host_suffix: [casalemedia.com, indexww.com] }, ads_txt: [indexexchange.com] }
+  - { vendor: Magnite, category: ssp, match: { host_suffix: [rubiconproject.com] }, ads_txt: [rubiconproject.com] }
+  - { vendor: Magnite (SpotX), category: video, match: { host_suffix: [spotxchange.com, spotx.tv] }, ads_txt: [spotx.tv, spotxchange.com] }
+  - { vendor: SpringServe, category: video, match: { host_suffix: [springserve.com] }, ads_txt: [springserve.com] }
+  - { vendor: FreeWheel, category: video, match: { host_suffix: [fwmrm.net] }, ads_txt: [freewheel.tv] }
+  - { vendor: PubMatic, category: ssp, match: { host_suffix: [pubmatic.com] }, ads_txt: [pubmatic.com] }
+  - { vendor: OpenX, category: ssp, match: { host_suffix: [openx.net] }, ads_txt: [openx.com] }
+  - { vendor: Criteo, category: ssp, match: { host_suffix: [criteo.com, criteo.net] }, ads_txt: [criteo.com] }
+  - { vendor: Amazon Publisher Services, category: ssp, match: { host_suffix: [amazon-adsystem.com] }, ads_txt: [aps.amazon.com, amazon-adsystem.com] }
+  - { vendor: Microsoft (Xandr), category: ssp, match: { host_suffix: [adnxs.com] }, ads_txt: [appnexus.com, xandr.com] }
+  - { vendor: TripleLift, category: ssp, match: { host_suffix: [3lift.com] }, ads_txt: [triplelift.com] }
+  - { vendor: Sharethrough, category: ssp, match: { host_suffix: [sharethrough.com] }, ads_txt: [sharethrough.com] }
+  - { vendor: Equativ, category: ssp, match: { host_suffix: [smartadserver.com] }, ads_txt: [smartadserver.com, equativ.com] }
+  - { vendor: Teads, category: ssp, match: { host_suffix: [teads.tv] }, ads_txt: [teads.tv] }
+  - { vendor: Sovrn, category: ssp, match: { host_suffix: [lijit.com] }, ads_txt: [lijit.com, sovrn.com] }
+  - { vendor: OneTag, category: ssp, match: { host_suffix: [onetag-sys.com] }, ads_txt: [onetag.com] }
+  - { vendor: Yieldmo, category: ssp, match: { host_suffix: [yieldmo.com] }, ads_txt: [yieldmo.com] }
+  - { vendor: Media.net, category: ssp, match: { host_suffix: [media.net] }, ads_txt: [media.net] }
+  - { vendor: Adform, category: ssp, match: { host_suffix: [adform.net] }, ads_txt: [adform.com] }
+  - { vendor: PulsePoint, category: ssp, match: { host_suffix: [contextweb.com] }, ads_txt: [pulsepoint.com, contextweb.com] }
+  - { vendor: Sonobi, category: ssp, match: { host_suffix: [sonobi.com] }, ads_txt: [sonobi.com] }
+  - { vendor: GumGum, category: ssp, match: { host_suffix: [gumgum.com] }, ads_txt: [gumgum.com] }
+  - { vendor: Kargo, category: ssp, match: { host_suffix: [kargo.com] }, ads_txt: [kargo.com] }
+  - { vendor: Nexxen (Unruly), category: ssp, match: { host_suffix: [unrulymedia.com, 1rx.io] }, ads_txt: [video.unrulymedia.com, unrulymedia.com, rhythmone.com, nexxen.com] }
+  - { vendor: InMobi, category: ssp, match: { host_suffix: [inmobi.com] }, ads_txt: [inmobi.com] }
+  # Seen in Medal's first probe (28 Nov 2026)
+  - { vendor: Kueez, category: ssp, match: { host_suffix: [kueezrtb.com] }, ads_txt: [kueez.com] }
+  - { vendor: Vidazoo, category: ssp, match: { host_suffix: [vidazoo.com] }, ads_txt: [vidazoo.com] }
+  - { vendor: Cootlogix, category: ssp, match: { host_suffix: [cootlogix.com] } }
+  - { vendor: CPMStar, category: ssp, match: { host_suffix: [cpmstar.com] }, ads_txt: [cpmstar.com] }
+  - { vendor: NoBid, category: ssp, match: { host_suffix: [servenobid.com] }, ads_txt: [nobid.io] }
+  - { vendor: Nexx360, category: ssp, match: { host_suffix: [nexx360.io] }, ads_txt: [nexx360.io] }
+  - { vendor: SmileWanted, category: ssp, match: { host_suffix: [smilewanted.com] }, ads_txt: [smilewanted.com] }
+  - { vendor: Smaato, category: ssp, match: { host_suffix: [smaato.net] }, ads_txt: [smaato.com] }
+  - { vendor: AdMatic, category: ssp, match: { host_suffix: [admatic.com.tr] }, ads_txt: [admatic.com.tr] }
+  - { vendor: AMX, category: ssp, match: { host_suffix: [a-mo.net] }, ads_txt: [amxrtb.com] }
+  - { vendor: RTB House, category: ssp, match: { host_suffix: [creativecdn.com] }, ads_txt: [rtbhouse.com] }
+  - { vendor: Bidswitch, category: ssp, match: { host_suffix: [bidswitch.net] }, ads_txt: [bidswitch.com] }
+  - { vendor: 33Across, category: ssp, match: { host_suffix: [33across.com] }, ads_txt: [33across.com] }
+  - { vendor: Sparteo, category: ssp, match: { host_suffix: [sparteo.com] }, ads_txt: [flashb.id, sparteo.com] }
+  - { vendor: Outbrain, category: ssp, match: { host_suffix: [outbrain.com] }, ads_txt: [outbrain.com] }
+  - { vendor: Eskimi, category: ssp, match: { host_suffix: [eskimi.com] }, ads_txt: [eskimi.com] }
+  - { vendor: Pubx.ai, category: ad_tech, match: { host_suffix: [pbxai.com, pubx.ai] }, ads_txt: [pubx.ai] }
+  - { vendor: Flashtalking, category: ad_server, match: { host_suffix: [flashtalking.com] } }
+  # Seen in the Phase 1 soak (28 Nov 2026). Names are from the endpoint host; the bid
+  # requests are Prebid OpenRTB-style POSTs from the ad page.
+  - { vendor: Omnidex, category: ssp, match: { host_suffix: [omni-dex.io] }, ads_txt: [omni-dex.io] }
+  - { vendor: Yellowblue, category: ssp, match: { host_suffix: [yellowblue.io] } }
+  - { vendor: Iion, category: ssp, match: { host_suffix: [iionads.com] }, ads_txt: [iion.io] }
+  # The Trade Desk's Prebid adapter bids direct; its win/loss feedback comes from *-bid hosts.
+  # Everything else on adsrvr.org is ID sync (see Identity).
+  - vendor: The Trade Desk
+    category: ssp
+    match: { host_suffix: [direct.adsrvr.org], path_contains: [/bid/bidder] }
+  - vendor: The Trade Desk (bid feedback)
+    category: ssp
+    match: { host_suffix: [adsrvr.org], path_contains: [/bid/feedback] }
+
+  # --- Identity -------------------------------------------------------------------
+  - { vendor: ID5, category: identity, match: { host_suffix: [id5-sync.com] } }
+  # Amazon's own LiveRamp integration (RTIS: identity from cookies, no hashed email), called by
+  # apstag with Amazon's PID 13310. It only answers on the domains Amazon has approved, so on
+  # other sites it fails with 401 "origin not allowed": that is Amazon's setup, not the
+  # publisher's ATS (LiveRamp, 30 Nov 2026).
+  - vendor: Amazon (LiveRamp RTIS)
+    category: identity
+    match: { host_suffix: [api.rlcdn.com], query_contains: ["pid=13310"] }
+  - { vendor: LiveRamp, category: identity, match: { host_suffix: [rlcdn.com] } }
+  - { vendor: LiveRamp (Launchpad / Privacy Manager), category: identity, match: { host_suffix: [privacymanager.io] } }
+  - { vendor: UID2, category: identity, match: { host_suffix: [uidapi.com] } }
+  - { vendor: EUID, category: identity, match: { host_suffix: [euid.eu] } }
+  - { vendor: SharedID, category: identity, match: { host_suffix: [sharedid.org] } }
+  - { vendor: Lotame, category: identity, match: { host_suffix: [crwdcntrl.net] } }
+  - { vendor: Yahoo ConnectID, category: identity, match: { host_suffix: [ups.analytics.yahoo.com] } }
+  - { vendor: The Trade Desk, category: identity, match: { host_suffix: [adsrvr.org] } }
+  - { vendor: Adobe Advertising, category: identity, match: { host_suffix: [everesttech.net] } }
+
+  # --- Measurement / verification ---------------------------------------------------
+  - { vendor: Integral Ad Science, category: measurement, match: { host_suffix: [adsafeprotected.com] } }
+  - { vendor: DoubleVerify, category: measurement, match: { host_suffix: [doubleverify.com, dv.tech] } }
+  - { vendor: Quantcast, category: measurement, match: { host_suffix: [quantserve.com, quantcount.com] } }
+  - { vendor: Google ad traffic quality, category: measurement, match: { host_suffix: [adtrafficquality.google] } }
+  - { vendor: Moat, category: measurement, match: { host_suffix: [moatads.com] } }
+  - { vendor: Comscore, category: measurement, match: { host_suffix: [scorecardresearch.com] } }
+
+  # --- Consent ----------------------------------------------------------------------
+  - { vendor: IAB CMP, category: consent, match: { host_suffix: [consensu.org] } }
+  - { vendor: OneTrust, category: consent, match: { host_suffix: [cookielaw.org, onetrust.com] } }
+  - { vendor: Sourcepoint, category: consent, match: { host_suffix: [sp-prod.net] } }
+  - { vendor: Didomi, category: consent, match: { host_suffix: [privacy-center.org] } }
+
+  # --- Catch-alls (keep last) -------------------------------------------------------
+  - { vendor: Unknown (VAST), category: video, match: { path_regex: "(/vast|vast[\\w\\-]*\\.xml)" } }
+  # Bidder endpoints often live on prebid.<vendor>.com; a new one lands here until named above.
+  - { vendor: Unknown Prebid bidder, category: ssp, match: { host_contains: [prebid] } }
+  # ... or on a Prebid-style path (/prebid/..., /hb, /hb-multi) of an unnamed host.
+  - { vendor: Unknown Prebid bidder, category: ssp, match: { path_regex: "^/(prebid|hb|hb-multi)(/|$)" } }

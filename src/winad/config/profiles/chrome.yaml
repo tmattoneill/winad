@@ -1,0 +1,49 @@
+# App profile for Google Chrome: capture what websites send and receive, the same way as an
+# Electron app. Browse to the site you want to check (e.g. medal.tv) in the window WinAd opens.
+#
+# Chrome ignores --remote-debugging-port on your normal profile (since Chrome 136), so WinAd
+# runs its own Chrome with a separate profile folder under the WinAd data folder. It starts
+# clean: no cookies, logins or consent choices until you make them there. They are kept
+# between sessions, so sign in to a site once and later captures see you signed in.
+#
+# Your everyday Chrome is never closed: close_first is empty on purpose. At the end of a
+# capture WinAd closes only the Chrome process it started.
+#
+# To override without editing the package, copy this file to profiles/chrome.yaml in WinAd's
+# data folder (%LOCALAPPDATA%\WinAd on Windows, ~/.local/share/winad on a Mac) and change it
+# there.
+
+name: chrome
+display_name: Chrome
+
+exe:
+  root: '%ProgramFiles%\Google\Chrome\Application'
+  name: chrome.exe
+  # Older installs and per-user installs, tried in this order.
+  other_roots:
+    - '%ProgramFiles(x86)%\Google\Chrome\Application'
+    - '%LOCALAPPDATA%\Google\Chrome\Application'
+
+# On a Mac this replaces exe above. A path may name the .app bundle; WinAd runs its binary.
+macos:
+  exe:
+    path: /Applications/Google Chrome.app
+    # Installed just for you? Use '~/Applications/Google Chrome.app' instead.
+
+# Never list chrome.exe here: it would close every Chrome window you have open.
+close_first: []
+
+# %WINAD_HOME% is WinAd's data folder (see above; WINAD_HOME overrides it). Forward slashes
+# work on Windows and macOS alike.
+launch_args:
+  - "--user-data-dir=%WINAD_HOME%/chrome-profile"
+  - "--no-first-run"
+  - "--no-default-browser-check"
+  - "--hide-crash-restore-bubble"
+
+# Closing the Chrome window ends the capture (an app like Medal is relaunched instead).
+on_exit: stop
+
+# Websites put ads inside ordinary pages, so no page is "the ad page": ad traffic is found by
+# the vendor rules alone. (Marking whole sites would flag every first-party request as ad.)
+ad_pages: []

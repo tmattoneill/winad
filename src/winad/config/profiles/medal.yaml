@@ -1,0 +1,44 @@
+# App profile for Medal (medal.tv desktop client).
+# Paths confirmed on the test VM (28 Nov 2026): Velopack install with a current folder.
+# To override without editing the package, copy this file to
+#   %LOCALAPPDATA%\WinAd\profiles\medal.yaml
+# and change it there.
+
+name: medal
+display_name: Medal
+
+exe:
+  # Folder that holds Update.exe and either current\ (Velopack, Medal today) or versioned
+  # app-x.y.z folders (Squirrel). current\ is tried first, then the newest app-x.y.z.
+  root: "%LOCALAPPDATA%\\Medal"
+  # Executable name inside current or the newest app-x.y.z folder (or directly in root).
+  name: Medal.exe
+  # Glob for the versioned folders; the highest version wins.
+  version_dirs: "app-*"
+  # Set this to a full path to skip discovery entirely.
+  # path: "C:\\Users\\you\\AppData\\Local\\Medal\\app-4.0.0\\Medal.exe"
+
+# Every process to close before relaunching, so Electron's single-instance lock
+# doesn't hand our launch (and its debug flag) to an already-running copy.
+# Case-insensitive glob patterns on the process name.
+close_first:
+  - "Medal*.exe"
+
+# Extra arguments added to every launch. WinAd adds --remote-debugging-port itself.
+launch_args: []
+
+# Processes that mean an update is being installed. When Medal exits during a capture,
+# WinAd waits for these to finish before relaunching it with the debug port.
+updaters:
+  - "Update.exe"
+
+# Medal's ads render in their own page target (an embedded view) at medal.tv/ads/...; the
+# creatives load in iframes beneath it. Everything in that tree counts as ad context.
+ad_pages:
+  - "medal.tv/ads/"
+
+# Fallback for `winad enrich`: domains whose ads.txt to fetch if a session's bid requests
+# declare no site or app domain. Medal's requests declare site.domain = medal.tv, so this
+# isn't needed today.
+# ads_txt_domains:
+#   - medal.tv

@@ -1,0 +1,36 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+dist/
+build/
+*.egg-info/
+
+# Recorded CDP sessions can be large and hold cookies/IDs.
+# Commit only small, curated fixtures by force-adding them.
+tests/fixtures/*.jsonl
+tests/fixtures/*.zip
+
+# Secrets: API keys live in .env / .env.local, never committed.
+.env
+.env.*
+!.env.example
+
+# Vendor reference PDFs: large, kept locally; the Markdown transcriptions are committed.
+project/reference/*.pdf
+
+# Editors / OS
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
+.devctx/
+
+# Front end (ui/): dependencies and caches. The build output in src/winad/ui_dist/ is
+# committed (it ships as package data); rebuild it with `cd ui && npm run build`.
+ui/node_modules/
+ui/dist/
+ui/coverage/
+ui/*.tsbuildinfo
