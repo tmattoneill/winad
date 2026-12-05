@@ -84,13 +84,13 @@ claude.ai WinAd project; `project/plan.md` is the working summary.
 
 **Current Focus:** Rerun the Medal capture on the native x64 box to find the cause of the ~1.4 s client-side bid delay (median 1,641 ms vs 205 ms in Chrome): x64 emulation or Medal's ad view
 
-**Branch:** `main`
-**Last Updated:** 03/12/2026, 07:14:25
+**Project:** Observe, store and report advertising traffic from Electron desktop apps on Windows.
+
+**Branch:** `codereview`
+**Last Updated:** 05/12/2026, 16:08:52
 
 ### Active Todos
 - [ ] [high] Smoke-test macOS launch path end-to-end now that feat/macos is merged (`main`)
-- [ ] [medium] Review AGENTS.md and decide whether to commit it or add to .gitignore (`main`)
 - [ ] [medium] Verify price-label changes render correctly across existing recorded sessions (`main`)
-- [ ] [medium] Review and commit uncommitted changes (`main`)
 
 <!-- DEVCTX:END -->
