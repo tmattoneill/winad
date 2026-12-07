@@ -285,6 +285,55 @@ def test_launch_detaches_from_our_terminal(monkeypatch, tmp_path: Path) -> None:
     assert seen["kwargs"]["start_new_session"] is (os.name != "nt")
 
 
+def test_launch_env_drops_winad_secrets_and_keeps_what_the_app_needs(
+    monkeypatch, tmp_path: Path
+) -> None:
+    from winad import launcher, secrets
+
+    monkeypatch.setenv("WINAD_HOME", str(tmp_path))
+    secrets.set_value("STORED_IN_ADMIN_KEY", "a-long-secret-value")  # saved in secrets.env
+    environ = {
+        "ADITUDE_API_KEY": "k1",
+        "ADITUDE_API_ENDPOINT": "https://insights.example",
+        "SINCERA_API_KEY": "k2",
+        "STORED_IN_ADMIN_KEY": "k3",
+        "WINAD_UI_TOKEN": "t",
+        "WINAD_HOME": str(tmp_path),
+        "PATH": "/usr/bin",
+        "HOME": "/home/matt",
+        "LOCALAPPDATA": r"C:\Users\matt\AppData\Local",
+        "HTTPS_PROXY": "http://proxy.example:3128",  # the app may need the user's proxy
+        "OPENAI_API_KEY": "not-winads",  # not WinAd's, so not WinAd's to take away
+    }
+    env = launcher.launch_env(environ)
+    assert env == {
+        "PATH": "/usr/bin",
+        "HOME": "/home/matt",
+        "LOCALAPPDATA": r"C:\Users\matt\AppData\Local",
+        "HTTPS_PROXY": "http://proxy.example:3128",
+        "OPENAI_API_KEY": "not-winads",
+    }
+    assert "ADITUDE_API_KEY" in environ  # the caller's environment is left alone
+
+
+def test_launched_app_gets_the_cleaned_environment(monkeypatch, tmp_path: Path) -> None:
+    import subprocess
+
+    from winad import launcher
+
+    seen: dict = {}
+
+    def fake_popen(args, **kwargs):
+        seen.update(kwargs)
+        return "proc"
+
+    monkeypatch.setattr(subprocess, "Popen", fake_popen)
+    monkeypatch.setenv("SINCERA_API_KEY", "k")
+    monkeypatch.setenv("PATH", "/usr/bin")
+    launcher.launch(touch(tmp_path / "App"), 9222)
+    assert "SINCERA_API_KEY" not in seen["env"] and seen["env"]["PATH"] == "/usr/bin"
+
+
 def test_port_owner_must_be_the_launched_app(monkeypatch) -> None:
     from winad import launcher
     from winad.launcher import PortOwner, check_port_owner

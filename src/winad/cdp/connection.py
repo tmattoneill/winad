@@ -44,6 +44,18 @@ class Transport(Protocol):
     async def close(self) -> None: ...
 
 
+def _open_new(path: Path) -> tuple[Path, TextIO]:
+    """Create `path` for writing; if it exists, `name-2.ext`, `name-3.ext` and so on.
+    Mode "x" fails rather than reuse a file, so two recorders can never share one."""
+    candidate, attempt = path, 1
+    while True:
+        try:
+            return candidate, candidate.open("x", encoding="utf-8")
+        except FileExistsError:
+            attempt += 1
+            candidate = path.with_name(f"{path.stem}-{attempt}{path.suffix}")
+
+
 class Recorder:
     """Writes every CDP message, both directions, to a JSON Lines file.
 
@@ -52,9 +64,14 @@ class Recorder:
     """
 
     def __init__(self, path: Path):
+        """Open a new file at `path`, or beside it under a numbered name if that one exists.
+
+        It never appends. A new database restarts its session numbers, so `session-1/run-1`
+        may be an older recording, and two runs in one file would corrupt both. Read the
+        real location from `.path`.
+        """
         path.parent.mkdir(parents=True, exist_ok=True)
-        self.path = path
-        self._fh: TextIO | None = path.open("a", encoding="utf-8")
+        self.path, self._fh = _open_new(path)
 
     def write(self, direction: str, raw_json: str) -> None:
         if self._fh is None:

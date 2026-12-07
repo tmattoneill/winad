@@ -205,6 +205,45 @@ def test_writer_drops_and_counts_when_full(tmp_path: Path) -> None:
     assert writer.dropped == 7 and writer.written == 3
 
 
+def with_body(rid: str, size: int) -> RequestRecord:
+    r = request(rid)
+    r.bodies = [BodyRecord("response", "application/json", size, "h", b"x" * size)]
+    return r
+
+
+def test_writer_bounds_the_queue_by_bytes_as_well_as_count(tmp_path: Path) -> None:
+    """Bodies dominate memory: 50,000 queued 2 MB bodies would be 100 GB."""
+
+    async def scenario():
+        writer = StoreWriter(tmp_path / "w.db", max_bytes=3_500_000)
+        await writer.start()
+        run = await writer.call("begin_run", await writer.call("begin_session", "medal", None))
+        for i in range(5):  # no await in between: the writer can't drain
+            writer.submit("request", run, with_body(str(i), 1_000_000))
+        await writer.flush()
+        assert writer.queued_bytes == 0  # released once written
+        writer.submit("request", run, with_body("later", 1_000_000))  # room again
+        await writer.close()
+        return writer
+
+    writer = asyncio.run(scenario())
+    assert writer.dropped == 2 and writer.written == 4 and writer.failed == 0
+
+
+def test_writer_takes_one_item_bigger_than_the_byte_bound(tmp_path: Path) -> None:
+    async def scenario():
+        writer = StoreWriter(tmp_path / "w.db", max_bytes=1000)
+        await writer.start()
+        run = await writer.call("begin_run", await writer.call("begin_session", "medal", None))
+        writer.submit("request", run, with_body("big", 100_000))  # alone: kept, not lost for good
+        writer.submit("request", run, request("small"))  # the queue is over its bound: dropped
+        await writer.close()
+        return writer
+
+    writer = asyncio.run(scenario())
+    assert writer.written == 1 and writer.dropped == 1
+
+
 @pytest.mark.skipif(not STARTUP.exists(), reason="fixture not generated")
 def test_replay_into_store_verifies_against_the_recording(tmp_path: Path) -> None:
     db = tmp_path / "w.db"

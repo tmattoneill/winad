@@ -41,9 +41,14 @@ Medal auto-update mid-session (crash and tray quit both relaunch correctly).
 | Writer queue max (of 50,000) | 94 | 273 |
 | WinAd memory (RSS) | 42–47 MB | 26–56 MB, no upward trend |
 
-- **Tray quit:** Medal stops answering over CDP rather than closing the socket. The
-  30 s heartbeat caught it within ~15 s (`heartbeat failed`), WinAd waited for Medal to exit,
-  relaunched it 5 s later and the ad page was back 23 s into the new run.
+- **Tray quit:** Medal stops answering over CDP rather than closing the socket. In the soak a
+  failed 30 s heartbeat ended the run, WinAd waited for Medal to exit, relaunched it 5 s later
+  and the ad page was back 23 s into the new run. That rule is gone, because one slow reply
+  (ordinary under x64 emulation) made WinAd close a healthy Medal. Now a slow heartbeat only
+  warns, after 3 missed in a row. A start-up step that stalls is retried at 30, 90 and 180 s,
+  then recorded in the run's `startup_errors`. Only a closed DevTools socket ends a run and
+  starts the relaunch. A tray quit that leaves the socket open has not been re-run under the
+  new rule.
 - **Traffic:** 1,500–3,000 requests per 10 minutes for 95 minutes. At 15:46 Medal's ad page
   target closed and none replaced it, so the last 18 minutes hold only Medal API traffic
   (Firestore, api-v2). WinAd kept running normally; the ad page closing was Medal's doing.
@@ -122,7 +127,7 @@ M4 console → M5 SQLite store → M6 capture session, relaunch and CLI → M7 2
 | `winad/capture/network.py` | Request tracker: correlates `requestWillBeSent`, `requestWillBeSentExtraInfo`, `responseReceived`, `responseReceivedExtraInfo`, `dataReceived`, `loadingFinished`, `loadingFailed` per `requestId` within an app run (events from any session merge). Each redirect hop becomes its own record linked to the next. ExtraInfo can arrive before or after its main event; handle both orders. Tracks WebSockets (created, frames, closed) for classified hosts. |
 | `winad/capture/bodies.py` | Body policy: fetch `Network.getResponseBody` immediately on `loadingFinished` for ad-classified requests; request bodies from `postData`, or `Network.getRequestPostData` when `hasPostData` is set without data. Cap 2 MB; images, video and fonts get size, MIME and SHA-256 only. |
 | `winad/capture/console.py` | Console API calls, exceptions and `Log.entryAdded` as records (level, text, source, stack, target). |
-| `winad/storage/db.py` | SQLite in WAL mode; one writer task fed by a bounded `asyncio.Queue`; batched inserts; schema migrations by version number. |
+| `winad/storage/db.py` | SQLite in WAL mode; one writer task fed by a queue bounded by item count and by approximate bytes (a full queue drops and counts); batched inserts; schema migrations by version number. |
 | `winad/storage/bodies.py` | Body compression: `compression.zstd` on Python 3.14, `zlib` fallback on 3.12–3.13. |
 | `winad/capture/session.py` | Orchestrates a capture session: profile → launch → connect → session manager → collectors → store; detects app exit or DevTools disconnect and reconnects. |
 | `winad/cli/main.py` | `winad capture <profile> [--label] [--duration]`, `winad sessions`, `winad requests --session --vendor --since` (minimal queries; the API is Phase 2). |

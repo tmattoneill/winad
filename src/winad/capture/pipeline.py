@@ -36,6 +36,13 @@ QUIET_TYPES = {"iframe", "worker", "service_worker", "shared_worker"}
 # with the next, longer timeout: under x64 emulation a browser can go quiet for a while.
 START_TIMEOUTS = (30.0, 90.0, 180.0)
 
+# How long shutdown waits for body fetches already under way. A healthy fetch answers in
+# milliseconds, but a busy app under x64 emulation can take a few seconds with 16 in flight.
+# A fetch still waiting after this gets an error on its body, so a short wait costs a
+# recorded gap, not a silent one.
+BODY_DRAIN_TIMEOUT = 5.0
+BODY_CUT_OFF = "capture ended before the body arrived"
+
 
 class Output(Protocol):
     def line(self, tag: str, label: str, message: str, style: str = "") -> None: ...
@@ -59,10 +66,12 @@ class Pipeline(TargetListener):
         bus: LiveBus | None = None,
         full: bool = False,
         start_timeouts: tuple[float, ...] = START_TIMEOUTS,
+        drain_timeout: float = BODY_DRAIN_TIMEOUT,
     ):
         self.writer = writer
         self.out = out
         self.start_timeouts = start_timeouts
+        self.drain_timeout = drain_timeout
         self.startup_errors: list[str] = []  # start-up steps that failed; the run went on
         # Live UI (U2): an observer only; publishing never blocks and is a no-op unsubscribed.
         self.bus = bus
@@ -177,7 +186,9 @@ class Pipeline(TargetListener):
     async def finish(self, reason: str, *, connected: bool) -> None:
         """Close out the run: wait briefly for body fetches, close open requests, write targets."""
         if connected:
-            await self.bodies.drain(timeout=2.0)
+            await self.bodies.drain(timeout=self.drain_timeout)
+        # Whatever is still waiting (slow answers, or a closed socket) is marked, not dropped.
+        self.bodies.abandon(BODY_CUT_OFF)
         if self.on_close is not None:
             self.on_close()
         self.tracker.close_all(reason)

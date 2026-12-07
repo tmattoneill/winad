@@ -249,6 +249,7 @@ class Item:
     kind: str  # "request", "frame", "console", "target", "ad_event"
     run_id: int
     record: Any
+    size: int = 0  # approximate bytes held while queued (see StoreWriter.submit)
 
 
 class Store:
@@ -775,6 +776,26 @@ def _statements(script: str) -> list[str]:
     return [s.strip() for s in script.split(";") if s.strip()]
 
 
+# What a queued record costs besides its payload (the record object, headers, timings), and what
+# an ad event costs (its payload is cut to 64 KB by the collector, and most are a few KB).
+ITEM_OVERHEAD = 4 * 1024
+AD_EVENT_BYTES = 8 * 1024
+
+
+def approximate_bytes(kind: str, record: Any) -> int:
+    """A cheap size estimate for the writer's memory bound. Bodies, frames and console text
+    dominate, so they are counted by length; the rest is a flat amount."""
+    if kind == "request":
+        return ITEM_OVERHEAD + sum(len(b.data) for b in record.bodies if b.data is not None)
+    if kind == "frame":
+        return ITEM_OVERHEAD + len(record.payload)
+    if kind == "console":
+        return ITEM_OVERHEAD + len(record.text)
+    if kind == "ad_event":
+        return AD_EVENT_BYTES
+    return ITEM_OVERHEAD
+
+
 class StoreWriter:
     """Async front end to a Store running on its own thread."""
 
@@ -783,6 +804,7 @@ class StoreWriter:
         path: Path,
         *,
         max_queue: int = 50_000,
+        max_bytes: int = 256 * 1024 * 1024,
         batch_size: int = 500,
         flush_interval: float = 0.25,
         codec: str = DEFAULT_CODEC,
@@ -797,10 +819,15 @@ class StoreWriter:
         self.batch_size = batch_size
         self.flush_interval = flush_interval
         self.queue: asyncio.Queue[Item | _Marker] = asyncio.Queue(maxsize=max_queue)
+        # Bodies dominate, so a count alone lets 50,000 items hold gigabytes. Items count
+        # against this from `submit` until their batch is written (or given up on).
+        self.max_bytes = max_bytes
+        self.queued_bytes = 0
         self.dropped = 0
         self.written = 0
         self.failed = 0
         self.max_depth = 0
+        self.max_queued_bytes = 0
         self._executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix="winad-db")
         self._store: Store | None = None
         self._task: asyncio.Task[None] | None = None
@@ -819,12 +846,21 @@ class StoreWriter:
         return await self._run(getattr(self._store, method), *args, **kwargs)
 
     def submit(self, kind: str, run_id: int, record: Any) -> None:
+        """Queue a record without waiting. A full queue, by count or by bytes, drops it and
+        counts the drop. A lone record over the byte bound is still taken: dropping it every
+        time would lose that kind of record for good."""
+        size = approximate_bytes(kind, record)
+        if self.queued_bytes and self.queued_bytes + size > self.max_bytes:
+            self.dropped += 1
+            return
         try:
-            self.queue.put_nowait(Item(kind, run_id, record))
+            self.queue.put_nowait(Item(kind, run_id, record, size))
         except asyncio.QueueFull:
             self.dropped += 1
             return
+        self.queued_bytes += size
         self.max_depth = max(self.max_depth, self.queue.qsize())
+        self.max_queued_bytes = max(self.max_queued_bytes, self.queued_bytes)
 
     async def _loop(self) -> None:
         # Markers (flush/stop) travel through the same queue, so everything submitted
@@ -847,6 +883,7 @@ class StoreWriter:
                 self._take(item, batch, markers)
             if batch:
                 await self._write(batch)
+                self.queued_bytes -= sum(item.size for item in batch)
             for marker in markers:
                 if not marker.done.done():
                     marker.done.set_result(None)
@@ -911,4 +948,5 @@ class StoreWriter:
             "failed": self.failed,
             "retries": self.retries,
             "max_queue_depth": self.max_depth,
+            "max_queued_bytes": self.max_queued_bytes,
         }
