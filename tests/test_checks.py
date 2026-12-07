@@ -163,6 +163,102 @@ def test_video_funnel(session: tuple[Store, int]) -> None:
     assert v["break"] is None
 
 
+GAM_INTERACTION = "https://pubads.g.doubleclick.net/pagead/interaction/?ai=SYNTHAI&sigh=SYNTHSIG"
+GAM_LABELS = {
+    "start": "part2viewed",
+    "firstQuartile": "videoplaytime25",
+    "midpoint": "videoplaytime50",
+    "thirdQuartile": "videoplaytime75",
+    "complete": "videoplaytime100",
+}
+
+
+def vast_with(impression: str, events: dict[str, str]) -> str:
+    tracking = "".join(
+        f'<Tracking event="{e}"><![CDATA[{u}]]></Tracking>' for e, u in events.items()
+    )
+    return ('<VAST version="4.2"><Ad id="a"><InLine><AdSystem>GDFP</AdSystem>'
+            f"<Impression><![CDATA[{impression}]]></Impression>"
+            f'<Creatives><Creative id="c"><Linear><TrackingEvents>{tracking}</TrackingEvents>'
+            "</Linear></Creative></Creatives></InLine></Ad></VAST>")  # fmt: skip
+
+
+def tracking_detail(tmp_path: Path, vast: str, fired: list[str]) -> dict[str, str]:
+    """Run the video check over one VAST response and the tracking URLs that fired after it."""
+    store = Store(tmp_path / "w.db")
+    try:
+        sid = store.begin_session("medal", "test")
+        run = store.begin_run(sid)
+        records = [
+            rec("v", "https://pubads.g.doubleclick.net/gampad/ads?output=vast", method="GET",
+                mime="text/xml", response=vast),
+            *[rec(f"f{i}", url, method="GET", mime="image/gif", ad_context=True)
+              for i, url in enumerate(fired)],
+        ]  # fmt: skip
+        store.write_batch([Item("request", run, r) for r in records])
+        analyse_session(store, sid)
+        steps = {s["step"]: s for s in checks.video(checks.SessionData.load(store, sid))["steps"]}
+        return steps["tracking fired"]["detail"]
+    finally:
+        store.close()
+
+
+def test_gam_tracking_events_share_a_path_and_differ_by_label(tmp_path: Path) -> None:
+    events = {e: f"{GAM_INTERACTION}&label={label}&cid=SYNTH1" for e, label in GAM_LABELS.items()}
+    vast = vast_with(
+        "https://securepubads.g.doubleclick.net/pagead/adview?ai=SYNTHAI&sigh=A", events
+    )
+    detail = tracking_detail(tmp_path, vast, [
+        "https://securepubads.g.doubleclick.net/pagead/adview?ai=SYNTHAI&sigh=B",
+        f"{GAM_INTERACTION}&label=part2viewed&cid=SYNTH2&cb=77",
+        f"{GAM_INTERACTION}&label=videoplaytime25&cid=SYNTH2&cb=78",
+    ])  # fmt: skip
+    assert detail == {
+        "impression": "1/1", "start": "1/1", "firstQuartile": "1/1",
+        "midpoint": "0/1", "thirdQuartile": "0/1", "complete": "0/1",
+    }  # fmt: skip
+
+
+def test_one_gam_event_does_not_mark_the_others_fired(tmp_path: Path) -> None:
+    events = {e: f"{GAM_INTERACTION}&label={label}" for e, label in GAM_LABELS.items()}
+    detail = tracking_detail(
+        tmp_path,
+        vast_with("https://t.example/imp", events),
+        [f"{GAM_INTERACTION}&label=part2viewed"],
+    )
+    assert detail["start"] == "1/1"
+    assert [detail[e] for e in GAM_LABELS if e != "start"] == ["0/1"] * 4
+
+
+@pytest.mark.parametrize("name", ["label", "event", "e"])
+def test_shared_path_is_told_apart_by_label_event_or_e(tmp_path: Path, name: str) -> None:
+    base = "https://t.example/px"
+    vast = vast_with(f"{base}?{name}=imp&cb=1", {
+        "start": f"{base}?{name}=start&cb=1", "complete": f"{base}?{name}=complete&cb=1",
+    })  # fmt: skip
+    detail = tracking_detail(
+        tmp_path, vast, [f"{base}?{name}=start&cb=2", f"{base}?{name}=imp&cb=3"]
+    )
+    assert detail == {"impression": "1/1", "start": "1/1", "complete": "0/1"}
+
+
+def test_distinct_paths_still_match_loosely_despite_cache_busters_and_macros(
+    tmp_path: Path,
+) -> None:
+    vast = vast_with("https://t.example/imp?cb=[CACHEBUSTER]&u=${USER}", {
+        "start": "https://t.example/start?cb=1", "complete": "https://t.example/complete?cb=1",
+    })  # fmt: skip
+    detail = tracking_detail(tmp_path, vast, ["https://t.example/imp?cb=998877&u=abc",
+                                              "https://t.example/start?cb=2&extra=1"])  # fmt: skip
+    assert detail == {"impression": "1/1", "start": "1/1", "complete": "0/1"}
+
+
+def test_shared_path_without_event_parameters_still_matches_loosely(tmp_path: Path) -> None:
+    vast = vast_with("https://t.example/p?cb=1", {"start": "https://t.example/p?cb=2"})
+    detail = tracking_detail(tmp_path, vast, ["https://t.example/p?cb=3"])
+    assert detail == {"impression": "1/1", "start": "1/1"}
+
+
 def test_ids_table(session: tuple[Store, int]) -> None:
     store, sid = session
     table = checks.ids(checks.SessionData.load(store, sid))

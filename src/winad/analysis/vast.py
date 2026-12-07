@@ -7,16 +7,21 @@ import re
 import xml.etree.ElementTree as ET
 from typing import Any
 
-VERSION = 2
-
-_UNSAFE = re.compile(r"<!(DOCTYPE|ENTITY)", re.I)
-
+VERSION = 3  # v3: a DOCTYPE inside CDATA (an HTML companion) no longer rejects the VAST
 
 # What may precede the <VAST> root: a byte-order mark, whitespace, an XML declaration,
-# comments, a DOCTYPE (parse_vast then refuses it).
-_LEADING = re.compile(
-    r"^(?:\ufeff|\s|<\?xml[^>]*\?>|<!--.*?-->|<!DOCTYPE[^>\[]*(?:\[.*?\])?\s*>)*", re.S | re.I
+# comments, a DOCTYPE (parse_vast then refuses it). Only the DOCTYPE piece is named, so the
+# prolog can be walked piece by piece to find one.
+_PROLOG_PIECE = re.compile(
+    r"\ufeff|\s|<\?xml[^>]*\?>|<!--.*?-->|(?P<doctype><!DOCTYPE[^>\[]*(?:\[.*?\])?\s*>)",
+    re.S | re.I,
 )
+_LEADING = re.compile(rf"^(?:{_PROLOG_PIECE.pattern})*", _PROLOG_PIECE.flags)
+
+
+def _prolog_end(text: str) -> int:
+    match = _LEADING.match(text)
+    return match.end() if match else 0
 
 
 def looks_like_vast(text: str | None) -> bool:
@@ -24,8 +29,7 @@ def looks_like_vast(text: str | None) -> bool:
     if not text:
         return False
     head = text[:4000]
-    rest = head[_LEADING.match(head).end() :]  # type: ignore[union-attr]
-    return rest.startswith("<VAST")
+    return head[_prolog_end(head) :].startswith("<VAST")
 
 
 def _text(el: ET.Element | None) -> str | None:
@@ -65,11 +69,14 @@ def _parameter_media(body: ET.Element) -> list[str]:
 def parse_vast(text: str | None) -> dict[str, Any] | None:
     if not looks_like_vast(text) or text is None:
         return None
-    if _UNSAFE.search(text):
+    # Only a declaration in the prolog can define entities (expat rejects one anywhere else), so
+    # that is the only place to look. A DOCTYPE inside CDATA is text: HTML companions carry one.
+    # The prolog is then dropped, so the parser never sees what was refused or ignored here.
+    root_start = _prolog_end(text)
+    if any(piece.group("doctype") for piece in _PROLOG_PIECE.finditer(text, 0, root_start)):
         return {"error": "DOCTYPE/ENTITY in VAST; not parsed"}
-    start = text.find("<VAST")
     try:
-        root = ET.fromstring(text[start:].strip())
+        root = ET.fromstring(text[root_start:].strip())
     except ET.ParseError as exc:
         return {"error": f"XML parse error: {exc}"}
     out: dict[str, Any] = {"version": root.get("version"), "ads": [], "errors": []}

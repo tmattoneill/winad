@@ -288,6 +288,86 @@ def test_wrapper_empty_and_non_vast() -> None:
     assert unsafe is not None and "error" in unsafe
 
 
+COMPANION_HTML = "<!DOCTYPE html><html><body><img src='https://c.example/banner.png'></body></html>"
+VAST_WITH_COMPANION = f"""<VAST version="4.2"><Ad id="a1"><InLine>
+  <AdSystem>GDFP</AdSystem>
+  <Impression><![CDATA[https://t.example/imp]]></Impression>
+  <Creatives>
+    <Creative id="c1"><Linear><Duration>00:00:15</Duration>
+      <TrackingEvents><Tracking event="start"><![CDATA[https://t.example/start]]></Tracking>
+      </TrackingEvents>
+      <MediaFiles><MediaFile delivery="progressive" type="video/mp4" width="1280" height="720">
+        <![CDATA[https://media.example/v.mp4]]></MediaFile></MediaFiles>
+    </Linear></Creative>
+    <Creative id="c2"><CompanionAds><Companion width="300" height="250">
+      <HTMLResource><![CDATA[{COMPANION_HTML}]]></HTMLResource>
+    </Companion></CompanionAds></Creative>
+  </Creatives></InLine></Ad></VAST>"""
+
+
+def test_html_companion_with_doctype_does_not_reject_the_vast() -> None:
+    v = parse_vast(VAST_WITH_COMPANION)
+    assert v is not None and "error" not in v
+    [ad] = v["ads"]
+    assert ad["media_files"][0]["url"] == "https://media.example/v.mp4"
+    assert ad["impressions"] == ["https://t.example/imp"]
+    assert ad["tracking"]["start"] == ["https://t.example/start"]
+    assert ad["creative_ids"] == ["c1", "c2"]
+
+
+@pytest.mark.parametrize(
+    "prolog",
+    [
+        "",
+        "\ufeff",
+        "  \n\t",
+        '<?xml version="1.0" encoding="UTF-8"?>',
+        '\ufeff <?xml version="1.0"?>\n<!-- served by an ad server -->\n',
+        "<!-- a comment that names <VAST> and <!DOCTYPE html> and <!ENTITY a 'b'> -->",
+    ],
+)
+def test_safe_prologs_before_the_vast_root(prolog: str) -> None:
+    v = parse_vast(prolog + VAST_WITH_COMPANION)
+    assert v is not None and "error" not in v
+    assert v["ads"][0]["media_files"][0]["url"] == "https://media.example/v.mp4"
+
+
+@pytest.mark.parametrize(
+    "prolog",
+    [
+        '<!DOCTYPE x [<!ENTITY a "b">]>',
+        '<!doctype x [<!entity a "b">]>',
+        '\ufeff  <?xml version="1.0"?>\n<!-- c -->\n<!DOCTYPE VAST SYSTEM "http://evil.example/x.dtd">',
+        # the XML declaration holds `<!--`, so removing comments first would hide the DOCTYPE
+        '<?xml version="1.0" x="<!--"?><!DOCTYPE x [<!ENTITY a "b">]><!-- -->',
+    ],
+)
+def test_doctype_or_entity_in_the_prolog_is_still_refused(prolog: str) -> None:
+    v = parse_vast(prolog + VAST_WITH_COMPANION)
+    assert v is not None and "DOCTYPE/ENTITY" in v["error"]
+    assert "ads" not in v
+
+
+def test_declarations_inside_the_vast_root_do_not_parse() -> None:
+    # Outside CDATA, expat rejects a DOCTYPE in element content, so no entity can be defined.
+    inside = '<VAST version="4.0"><!DOCTYPE x [<!ENTITY a "b">]><Ad/></VAST>'
+    v = parse_vast(inside)
+    assert v is not None and v["error"].startswith("XML parse error")
+    undefined = parse_vast('<VAST version="4.0"><Error>&a;</Error></VAST>')
+    assert undefined is not None and undefined["error"].startswith("XML parse error")
+
+
+def test_a_document_without_a_vast_root_is_not_vast() -> None:
+    for text in (
+        "<html><body>" + COMPANION_HTML + "</body></html>",
+        COMPANION_HTML,
+        '<!DOCTYPE x [<!ENTITY a "b">]><other/>',
+        "",
+        None,
+    ):
+        assert not looks_like_vast(text) and parse_vast(text) is None
+
+
 # -- GAM ---------------------------------------------------------------------------------
 
 
