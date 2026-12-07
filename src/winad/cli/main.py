@@ -384,6 +384,7 @@ def _describe_counts(counts: dict[str, int]) -> str:
     labels = {
         "bid_request": "bid requests",
         "bid_response": "bid responses",
+        "bid_unparsed": "bid responses not read (no body, or not JSON)",
         "gam_request": "GAM requests",
         "vast": "VAST responses",
         "reclassified": "re-labelled by current rules",

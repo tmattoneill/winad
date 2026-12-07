@@ -3,8 +3,9 @@
 OpenRTB 2.x (Prebid Server and about half of Medal's client bidders) is parsed exactly.
 Everything else (Kueez-style `results`, CPMStar `creatives`, OneTag `nobids`, Unruly `bids`,
 ...) goes through a generic walk that finds bid-like objects: anything with a positive price
-or CPM. A response with no bid-like object is a no-bid. The Prebid hooks are the source of
-truth for client-side bidders; this is what the network itself shows.
+or CPM, or an Amazon APS slot with an `amznbid`. A response with no bid-like object is a
+no-bid. The Prebid hooks are the source of truth for client-side bidders; this is what the
+network itself shows.
 
 `normalise_bids` is the one reading of a response's bids; `parse_bid_response` stores it and
 `analysis/creatives.py` takes the markup from it. Endpoint quirks it knows:
@@ -14,6 +15,9 @@ truth for client-side bidders; this is what the network itself shows.
   as IX's numeric buyer seat, not a bidder code. The price is divided by 100, the seat goes
   to `buyer_seat` and `seat` stays None (the bidder is the request's vendor). IX bids inside
   a Prebid Server response (`ix_s2s`) are already in dollars and are left alone.
+- Amazon APS (`slots[].amznbid`) encodes the price, so a slot with an `amznbid` is a bid with
+  an unknown price: `price` is None and `unpriced` is True. Treating it as a no-bid would make
+  APS look like it never bids.
 - Prebid Server video bids may carry no `adm`, only the cached VAST's URL in
   `ext.prebid.cache.vastXml.url`; that URL becomes the bid's markup (`markup_source`
   "vast_url").
@@ -43,12 +47,14 @@ from urllib.parse import parse_qs, urlsplit
 from winad.analysis.ids import find_id_sources
 from winad.core.classifier import Classifier
 
-VERSION = 4  # v4: advertiser domains in `metaData` (Vidazoo, Kueez)
+VERSION = 5  # v5: `unpriced` on each bid, Amazon APS bids; v4: advertiser domains in `metaData`
 
 _PRICE_KEYS = ("price", "cpm", "CPM", "bidPrice", "bid_price")
 _MEDIA_KEYS = ("banner", "video", "native", "audio")
 _MARKUP_KEYS = ("adm", "ad", "markup", "creative", "vastXml")
 _VAST_URL_KEYS = ("vastUrl", "vast_url")
+# Amazon APS puts the bid, with its price encoded, in this key of a response slot.
+_ENCODED_PRICE_KEY = "amznbid"
 # Hosts whose bid prices are integer cents and whose seats are numeric buyer seats.
 _CENTS_HOSTS = ("casalemedia.com",)
 # Hosts whose request ids are not Prebid's (Amazon APS has its own source.tid).
@@ -202,6 +208,16 @@ def parse_bid_request(text: str | None, url: str | None = None) -> dict[str, Any
     return out
 
 
+def parse_get_bid_request(url: str) -> dict[str, Any] | None:
+    """A GET bidder's request: its query string, read like a form-encoded body. None if the
+    URL has no query."""
+    try:
+        query = urlsplit(url).query
+    except ValueError:
+        return None
+    return parse_bid_request(query, url=url)
+
+
 # -- responses ---------------------------------------------------------------------------
 
 
@@ -265,6 +281,11 @@ def _markup(obj: dict[str, Any]) -> tuple[str | None, str | None]:
     return None, None
 
 
+def _has_encoded_price(obj: dict[str, Any]) -> bool:
+    value = obj.get(_ENCODED_PRICE_KEY)
+    return isinstance(value, str) and bool(value.strip())
+
+
 def _bid_from(
     obj: dict[str, Any],
     classifier: Classifier | None,
@@ -298,6 +319,8 @@ def _bid_from(
         size = sizes.get(str(obj["impid"]))
     return {
         "price": price,
+        # A bid we can see but not price (Amazon APS); it still counts as a bid.
+        "unpriced": price is None and _has_encoded_price(obj),
         "currency": obj.get("cur") or obj.get("currency") or currency,
         "size": size,
         "seat": seat if isinstance(seat, str) else (str(seat) if seat is not None else None),
@@ -332,10 +355,11 @@ def normalise_bids(
     request: Any = None,
     classifier: Classifier | None = None,
 ) -> list[dict[str, Any]]:
-    """Every priced bid in a decoded response body, normalised (dollar price, bidder seat,
-    size, markup). `url` is the bid request's URL and `request` its body (text or decoded),
-    both optional; they drive the endpoint quirks in the module docstring. Includes
-    `markup`, `markup_source` and `bid_id`, which `parse_bid_response` drops before storing."""
+    """Every bid in a decoded response body, normalised (dollar price, bidder seat, size,
+    markup). A bid has a positive price, or is an `unpriced` one whose price is encoded.
+    `url` is the bid request's URL and `request` its body (text or decoded), both optional;
+    they drive the endpoint quirks in the module docstring. Includes `markup`,
+    `markup_source` and `bid_id`, which `parse_bid_response` drops before storing."""
     cents = _in_cents(url)
     sizes = _imp_sizes(request) if request is not None else {}
     found: list[dict[str, Any]] = []
@@ -356,7 +380,8 @@ def normalise_bids(
 
         def walk(node: Any, seat: str | None = None) -> None:
             if isinstance(node, dict):
-                if any(_num(node.get(k)) for k in _PRICE_KEYS) and id(node) not in seen:
+                is_bid = any(_num(node.get(k)) for k in _PRICE_KEYS) or _has_encoded_price(node)
+                if is_bid and id(node) not in seen:
                     seen.add(id(node))
                     found.append(_bid_from(node, classifier, seat, cents=cents, sizes=sizes))
                     return
@@ -367,7 +392,7 @@ def normalise_bids(
                     walk(v, seat)
 
         walk(body)
-    return [b for b in found if b["price"] and b["price"] > 0]
+    return [b for b in found if b["unpriced"] or (b["price"] and b["price"] > 0)]
 
 
 def parse_bid_response(
@@ -378,9 +403,15 @@ def parse_bid_response(
     url: str | None = None,
     request: Any = None,
 ) -> dict[str, Any] | None:
-    """Bids in a response, or a no-bid. None if the response can't be read as one. `url` and
-    `request` are the bid request's URL and body (see `normalise_bids`)."""
-    if status == 204 or (status and 200 <= status < 300 and not (text or "").strip()):
+    """Bids in a response, or a no-bid. None if the response can't be read as one, including
+    when no body was stored (a missing body is unknown, not a no-bid). `url` and `request` are
+    the bid request's URL and body (see `normalise_bids`)."""
+    if status == 204:
+        return {"format": "empty", "no_bid": True, "bids": []}
+    if text is None:
+        # No stored body: the fetch failed or was skipped. That says nothing about the bid.
+        return None
+    if status and 200 <= status < 300 and not text.strip():
         return {"format": "empty", "no_bid": True, "bids": []}
     body = load_json(text)
     if body is None:

@@ -1287,14 +1287,16 @@ def kpis(db: sqlite3.Connection, session_id: int, classifier: Classifier) -> dic
     for c in hc.values():
         totals.update(c.as_counts())
     auctions = len({e["auction_id"] for e in prebid if e["type"] == "auctionInit"})
-    net_requests, net_with_bids = db.execute(
-        """SELECT SUM(p.parser = 'bid_request'),
+    # Count read responses, not requests: a response whose body was never stored has no
+    # `bid_response` row and says nothing about whether the bidder bid.
+    net_responses, net_with_bids = db.execute(
+        """SELECT SUM(p.parser = 'bid_response'),
                   SUM(p.parser = 'bid_response' AND json_array_length(p.data, '$.bids') > 0)
            FROM parsed p JOIN requests q ON q.id = p.request_row JOIN runs u ON u.id = q.run_id
-           WHERE u.session_id = ? AND p.parser IN ('bid_request', 'bid_response')""",
+           WHERE u.session_id = ? AND p.parser = 'bid_response'""",
         (session_id,),
     ).fetchone()
-    net_requests, net_with_bids = net_requests or 0, net_with_bids or 0
+    net_responses, net_with_bids = net_responses or 0, net_with_bids or 0
     requested, bids = totals["hook_requested"], totals["hook_bids"]
     out: dict[str, Any] = {}
     out["auctions"] = _kpi(
@@ -1308,8 +1310,8 @@ def kpis(db: sqlite3.Connection, session_id: int, classifier: Classifier) -> dic
         )  # fmt: skip
     else:
         out["bid_rate"] = _kpi(
-            "Bid rate", _pct(net_with_bids, net_requests), "%", "network" if net_requests else None,
-            f"{net_with_bids:,} of {net_requests:,} HTTP bid requests returned a bid", query="is:bid",
+            "Bid rate", _pct(net_with_bids, net_responses), "%", "network" if net_responses else None,
+            f"{net_with_bids:,} of {net_responses:,} HTTP bid responses held a bid", query="is:bid",
         )  # fmt: skip
     out["win_rate"] = _kpi(
         "Win rate", _pct(totals["hook_won"], bids) if prebid else None, "%",
