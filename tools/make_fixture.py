@@ -3,9 +3,11 @@
     uv run python tools/make_fixture.py <cdp.jsonl> tests/fixtures/<name>.redacted.jsonl.gz \
         --duration 60
 
-Writes the fixture plus a check report. Read the report before committing: anything listed
-under LEAK, email, public IP or Windows user path must be fixed in winad/cdp/redact.py first;
-high-entropy strings are for review (most are harmless hashes of public things).
+Writes the fixture plus a check report, but only when the check finds nothing blocking and the
+fixture is small enough. A failed run (exit 2 or 3) writes no file, so nothing leaky waits in
+`tests/fixtures/` for `git add`. Read the report before committing: anything listed under LEAK,
+email, public IP, IPv6 address, user path or coordinates must be fixed in winad/cdp/redact.py
+first; high-entropy strings are for review (most are harmless hashes of public things).
 """
 
 from __future__ import annotations
@@ -19,6 +21,8 @@ from pathlib import Path
 from winad.capture.reference import reference_counts
 from winad.cdp.recording import RecordedMessage, read_recording
 from winad.cdp.redact import Redactor, check_lines
+
+MAX_FIXTURE_KB = 1024
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -50,13 +54,10 @@ def main(argv: list[str] | None = None) -> int:
             json.dumps({"t": round(m.t, 6), "dir": m.dir, "msg": msg}, separators=(",", ":"))
         )
 
-    args.output.parent.mkdir(parents=True, exist_ok=True)
-    with gzip.open(args.output, "wt", encoding="utf-8", compresslevel=9) as fh:
-        for line in lines:
-            fh.write(line + "\n")
-
-    size_kb = args.output.stat().st_size / 1024
-    print(f"Wrote {args.output} ({len(lines)} messages, {size_kb:.0f} KB)")
+    # Compress in memory. The file only reaches disk after the checks below pass.
+    packed = gzip.compress("".join(f"{line}\n" for line in lines).encode("utf-8"), compresslevel=9)
+    size_kb = len(packed) / 1024
+    print(f"Redacted {len(lines)} messages ({size_kb:.0f} KB compressed)")
     print(f"Learned personal values scrubbed everywhere: {len(redactor.known)}")
     print("Values tokenised by kind:", dict(redactor.counts.most_common()))
     redacted = [
@@ -73,10 +74,17 @@ def main(argv: list[str] | None = None) -> int:
         print(f"  {f.kind:34s} x{f.count:<5d} {f.preview:24s} {f.where}")
     if blocking:
         print(f"\n{len(blocking)} blocking finding(s): fix the redactor before committing.")
+        print("Nothing was written.")
         return 2
-    if size_kb > 1024:
-        print("\nFixture is over 1 MB: use a shorter --duration.")
+    if size_kb > MAX_FIXTURE_KB:
+        print(
+            f"\nFixture is over {MAX_FIXTURE_KB} KB: use a shorter --duration. Nothing was written."
+        )
         return 3
+
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_bytes(packed)
+    print(f"\nWrote {args.output}")
     return 0
 
 

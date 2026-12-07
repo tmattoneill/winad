@@ -62,7 +62,7 @@ SENSITIVE_KEYS = {
     "sid", "session", "email", "idfa", "gaid", "ifa", "adid", "cookie", "buyeruid",
     "keywords", "kw", "interests", "gameinterests", "genreinterests", "agerange", "age",
     "yob", "gender", "segment", "segments", "lat", "lon", "zip", "city", "at",
-    "equivalentweburlb64",
+    "equivalentweburlb64", "sharedid", "pubcid",
 }  # fmt: skip
 
 # CDP fields that carry no personal data and must stay intact for correlation.
@@ -87,12 +87,27 @@ _PLAIN_SHORT = re.compile(r"[A-Za-z0-9_.,:*/ -]{0,12}")
 _LONG_DIGITS = re.compile(r"\d{7,}")
 _URL_IN_TEXT = re.compile(r"(?:https?|wss?|file)://[^\s\"'<>\\)]+")
 _USER_PATH = re.compile(r"([A-Za-z]:(?:\\\\|\\|/)+Users(?:\\\\|\\|/)+)([^\\/\s\"']+)")
+# macOS and Linux home folders. The lookbehind keeps out web paths such as
+# https://medal.tv/home/feed, where the slash follows a host or another path segment.
+_UNIX_USER_PATH = re.compile(r"(?<![\w.\-\]])(/(?:Users|home)/+)([^\\/\s\"']+)")
 # Anchored and bounded: an unanchored [..]+@ rescans long base64 runs from every position.
 _EMAIL = re.compile(
     r"(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\.[A-Za-z0-9-]{1,63})*\.[A-Za-z]{2,24}"
 )
 _IPV4 = re.compile(
     r"(?<![\d.])(?:(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)\.){3}(?:25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(?![\d.])"
+)
+# A run of hex groups joined by colons, as loose as IPv6 can be written. `_ipv6_address` then
+# decides if it is one. The lookarounds stop it taking a slice out of a longer colon chain
+# (a MAC address, a certificate fingerprint) or out of a word, but let "ip:2a00::1" through.
+_IPV6 = re.compile(
+    r"(?<!\w)(?<![0-9A-Fa-f]:)(?<!::)"
+    r"(?:[0-9A-Fa-f]{0,4}:){2,7}(?:[0-9A-Fa-f]{1,4}|:)(?:%\w{1,16})?(?!\w|:[\w:]|\.\d)"
+)
+# A latitude or longitude with three or more decimals next to its key, as it looks in JSON
+# text that never parsed (cut off), where `_json` could not redact the float.
+_COORDINATES = re.compile(
+    r"""((?i:["']?\b(?:lat|lon|lng|latitude|longitude)\b["']?)\s*[:=]\s*["']?)(-?\d{1,3}\.\d{3,})"""
 )
 # Long runs that mix letters and digits (IDs, hashes, base64), or long digit runs.
 _ID_IN_TEXT = re.compile(
@@ -140,6 +155,31 @@ def looks_like_id(value: str) -> bool:
     )
 
 
+def _ipv6_address(candidate: str) -> ipaddress.IPv6Address | None:
+    """The address if `candidate` is an IPv6 address that can identify someone, else None.
+
+    A `::` form needs three groups. That leaves out `Foo::Bar`, `fe80::1` and `::1`, which
+    read as code or carry no identity, and keeps the real ones (`2a00:1450::200e`, a /64
+    prefix, an EUI-64 address). Anything that is not valid IPv6 (`12:34:56`) is None.
+    """
+    try:
+        address = ipaddress.IPv6Address(candidate.strip("[]"))
+    except ValueError:
+        return None
+    groups = [g for g in candidate.partition("%")[0].split(":") if g]
+    return address if "::" not in candidate or len(groups) >= 3 else None
+
+
+def _has_ipv6(value: str) -> bool:
+    return any(_ipv6_address(m.group(0)) is not None for m in _IPV6.finditer(value))
+
+
+def _scrub_user_paths(value: str) -> str:
+    """Replace the user name in Windows, macOS and Linux home paths with `user`."""
+    value = _USER_PATH.sub(lambda m: m.group(1) + "user", value)
+    return _UNIX_USER_PATH.sub(lambda m: m.group(1) + "user", value)
+
+
 def _entropy(s: str) -> float:
     counts = Counter(s)
     return -sum(n / len(s) * math.log2(n / len(s)) for n in counts.values())
@@ -175,15 +215,20 @@ class Redactor:
         return f"rdx{digest[:8]}"
 
     def ip(self, value: str) -> str:
-        """Map public IPs into TEST-NET-3 (203.0.113.0/24), stably; keep loopback/private."""
+        """Map public IPs into TEST-NET-3 (203.0.113.0/24), stably; keep loopback/private.
+
+        IPv6 keeps only loopback and unspecified. Link-local and unique-local addresses are
+        mapped too, because an EUI-64 interface ID carries the machine's hardware address.
+        """
         try:
-            addr = ipaddress.ip_address(value.strip("[]"))
+            addr = ipaddress.ip_address(value.strip("[]").partition("%")[0])
         except ValueError:
             return self.token(value, "ip")
-        if addr.is_loopback or addr.is_private or addr.is_unspecified:
+        if addr.is_loopback or addr.is_unspecified or (addr.version == 4 and addr.is_private):
             return value
         self.counts["ip"] += 1
-        digest = hmac.new(self.key, value.encode(), hashlib.sha256).digest()
+        # Hash the parsed address so "[::1f]", "::1f" and "::1F" map to one stand-in.
+        digest = hmac.new(self.key, str(addr).encode(), hashlib.sha256).digest()
         return f"203.0.113.{digest[0] % 254 + 1}"
 
     # -- learning ---------------------------------------------------------------------
@@ -223,6 +268,7 @@ class Redactor:
         return (
             bool(_PLAIN_SHORT.fullmatch(value))
             and not _LONG_DIGITS.search(value)
+            and not _has_ipv6(value)  # short ones, such as 2a00:1450::1, fit _PLAIN_SHORT
             and self.scrub_known(value) == value
         )
 
@@ -239,10 +285,15 @@ class Redactor:
             return value
         out = self.scrub_known(value)
         out = _URL_IN_TEXT.sub(lambda m: self.url(m.group(0)), out)
-        out = _USER_PATH.sub(lambda m: m.group(1) + "user", out)
+        out = _scrub_user_paths(out)
         out = _EMAIL.sub(lambda m: self.token(m.group(0), "email", sensitive=True), out)
         out = _IPV4.sub(lambda m: self.ip(m.group(0)), out)
+        out = _IPV6.sub(lambda m: self._ipv6_in_text(m.group(0)), out)
+        out = _COORDINATES.sub(lambda m: m.group(1) + f"{self._float(float(m.group(2))):.2f}", out)
         return _ID_IN_TEXT.sub(lambda m: self._id_in_text(m.group(0)), out)
+
+    def _ipv6_in_text(self, candidate: str) -> str:
+        return candidate if _ipv6_address(candidate) is None else self.ip(candidate)
 
     def _id_in_text(self, value: str) -> str:
         if CDP_ID.fullmatch(value) or _wordy(value) or _timestamp(value) or TOKEN_RE.search(value):
@@ -263,7 +314,7 @@ class Redactor:
         if scheme == "blob":
             return "blob:" + self.url(value[5:])
         if scheme == "file":
-            unuser = _USER_PATH.sub(lambda m: m.group(1) + "user", value)
+            unuser = _scrub_user_paths(value)
             return (
                 "file://" + self._path(unuser[len("file://") :])
                 if unuser.startswith("file://")
@@ -276,11 +327,17 @@ class Redactor:
             port = f":{parts.port}" if parts.port else ""
         except ValueError:
             port = ""
-        netloc = (self.ip(host) if _IPV4.fullmatch(host) else host) + port
+        netloc = self._host(host) + port
         path = self._path(parts.path)
         query = self._query(parts.query)
         fragment = self.token(parts.fragment, "fragment") if parts.fragment else ""
         return urlunsplit((parts.scheme, netloc, path, query, fragment))
+
+    def _host(self, host: str) -> str:
+        if ":" in host:  # urlsplit hands back an IPv6 host without its brackets
+            masked = self.ip(host)
+            return f"[{masked}]" if ":" in masked else masked
+        return self.ip(host) if _IPV4.fullmatch(host) else host
 
     def _path(self, path: str) -> str:
         return "/".join(self._segment(seg) for seg in path.split("/"))
@@ -291,7 +348,9 @@ class Redactor:
         decoded = unquote(seg)
         if decoded.startswith(("http://", "https://", "ws://", "wss://")):
             return quote(self.url(decoded), safe="")  # a whole URL used as a path segment
-        if _IPV4.fullmatch(decoded):
+        if _IPV4.fullmatch(decoded) or (
+            _IPV6.fullmatch(decoded) and _ipv6_address(decoded) is not None
+        ):
             return self.ip(decoded)
         if "=" in decoded:  # matrix or query-style params: a=1;b=2 or a=1&b=2
             return "".join(
@@ -349,9 +408,12 @@ class Redactor:
             )
         if lname in COOKIE_HEADERS:
             return self.cookies(value, set_cookie=lname == "set-cookie")
+        if lname in SENSITIVE_HEADERS:
+            # Before harmless(): "Bearer abc" and "abcd1234" are short and plain, still secrets.
+            return self.token(value, "header", sensitive=True)
         if self.harmless(value):
             return value
-        return self.token(value, "header", sensitive=lname in SENSITIVE_HEADERS or None)
+        return self.token(value, "header")
 
     def cookies(self, value: str, *, set_cookie: bool) -> str:
         if set_cookie:
@@ -382,26 +444,44 @@ class Redactor:
 
     def body(self, value: str) -> str:
         """A request body: JSON is walked; form data is treated like a query string."""
+        walked = self._json_text(value)
+        if walked is not None:
+            return walked
         stripped = value.strip()
-        if stripped[:1] in ("{", "["):
-            try:
-                data = json.loads(stripped)
-            except ValueError:
-                pass
-            else:
-                return json.dumps(self._json(data, None), separators=(",", ":"))
         if "=" in stripped and "\n" not in stripped and " " not in stripped:
             return self._query(stripped)
         self.counts["body"] += 1
         return f"<{len(value)} chars redacted>"
+
+    def _json_text(self, value: str) -> str | None:
+        """`value` with its JSON object or array walked by key, or None if it is not one.
+
+        Response bodies and console text come through here as well as request bodies, so
+        short IDs under keys like `uid` and `pubcid`, and float coordinates, do not survive.
+        """
+        stripped = value.strip()
+        if stripped[:1] not in ("{", "["):
+            return None
+        try:
+            try:
+                data = json.loads(stripped)
+            except ValueError:
+                return None  # starts like JSON but is not (cut off, or a log prefix)
+            return json.dumps(self._json(data, None), separators=(",", ":"))
+        except RecursionError:
+            # Nested too deep to walk. Drop the text rather than let it through unchecked.
+            self.counts["body"] += 1
+            return f"<{len(value)} chars redacted>"
 
     def _json(self, node: Any, key: str | None) -> Any:
         if isinstance(node, dict):
             return {k: self._json(v, k) for k, v in node.items()}
         if isinstance(node, list):
             return [self._json(v, key) for v in node]
-        if isinstance(node, bool) or node is None or isinstance(node, float):
+        if isinstance(node, bool) or node is None:
             return node
+        if isinstance(node, float):
+            return self._float(node) if (key or "").lower() in SENSITIVE_KEYS else node
         if isinstance(node, int):
             if abs(node) >= 10**8 or (key or "").lower() in SENSITIVE_KEYS:
                 digest = hmac.new(self.key, str(node).encode(), hashlib.sha256).hexdigest()
@@ -417,6 +497,11 @@ class Redactor:
                 return self.text(node)
             return self.token(node, "body")
         return node
+
+    def _float(self, node: float) -> float:
+        """A stable stand-in in [0, 90), the range of a valid latitude, with two decimals."""
+        digest = hmac.new(self.key, repr(node).encode(), hashlib.sha256).hexdigest()
+        return int(digest[:12], 16) % 9_000 / 100
 
     # -- messages ---------------------------------------------------------------------
 
@@ -462,7 +547,8 @@ class Redactor:
             return self.ip(value)
         if key in URL_KEYS or value.startswith(("http://", "https://", "ws://", "wss://")):
             return self.url(value)
-        return self.text(value)
+        walked = self._json_text(value)  # response bodies and console text
+        return walked if walked is not None else self.text(value)
 
 
 def _b64_json(value: str) -> Any:
@@ -569,8 +655,24 @@ def check_lines(lines: list[str], redactor: Redactor | None = None) -> list[Find
             addr.is_private or addr.is_loopback or addr.is_unspecified or m.startswith("203.0.113.")
         ):
             findings.append(Finding("public IP", _mask(m), blob.count(m), _locate(lines, m)))
-    for u in {m.group(2) for m in _USER_PATH.finditer(blob)} - {"user"}:
-        findings.append(Finding("Windows user path", _mask(u), blob.count(u)))
+    seen_ipv6: set[str] = set()
+    for found in _IPV6.finditer(blob):
+        m = found.group(0)
+        address = _ipv6_address(m)
+        # Same rule as Redactor.ip: only loopback and unspecified may stay.
+        if address is None or address.is_loopback or address.is_unspecified or m in seen_ipv6:
+            continue
+        seen_ipv6.add(m)
+        findings.append(Finding("IPv6 address", _mask(m), blob.count(m), _locate(lines, m)))
+    names = {
+        m.group(2) for pattern in (_USER_PATH, _UNIX_USER_PATH) for m in pattern.finditer(blob)
+    }
+    for u in names - {"user"}:
+        findings.append(Finding("user path", _mask(u), blob.count(u)))
+    for found in {m.group(2) for m in _COORDINATES.finditer(blob)}:
+        findings.append(
+            Finding("coordinates", _mask(found), blob.count(found), _locate(lines, found))
+        )
     candidates: Counter[str] = Counter()
     for m in re.finditer(r"[A-Za-z0-9_\-+/=%]{24,}", blob):
         s = m.group(0)

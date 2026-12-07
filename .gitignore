@@ -13,6 +13,15 @@ build/
 tests/fixtures/*.jsonl
 tests/fixtures/*.zip
 
+# Unredacted output of WinAd itself: `winad har` writes cookies and bodies as they were on
+# the wire, and the store and raw recordings hold IDs and targeting. Not fixtures: never commit.
+# (The committed tests/fixtures/*.redacted.jsonl.gz is deliberately not matched here.)
+*.har
+*.db
+*.db-wal
+*.db-shm
+captures/
+
 # Secrets: API keys live in .env / .env.local, never committed.
 .env
 .env.*
