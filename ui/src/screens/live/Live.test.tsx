@@ -119,4 +119,69 @@ describe("Live", () => {
     expect(screen.getByText(/Session #14 ended: stopped by user/)).toBeTruthy();
     expect(screen.getByText("■ ENDED")).toBeTruthy();
   });
+
+  it("marks empty slots, dropped hook events and cut payloads in the tail", () => {
+    mount();
+    const es = FakeEventSource.instances[0]!;
+    const hook = { kind: "ad_event", t: 1460, row: null, run_id: 1, auction_id: null, ad_unit: null, bidder: null, vendor: null, cpm: null, currency: null, size: null, media_type: null, source: null, ttr: null, ad_id: null, slots: null, timeout: null, backfill: false };
+    act(() => {
+      es.send("hello", {
+        source: "bus", live: true, interval: 1, query: { q: "", terms: [], errors: [] },
+        session: { id: 14, label: "x", profile: "medal", started_at: 1000, ended_at: null, end_reason: null, live: true },
+      });
+      es.send("snapshot", {
+        session_id: 14, live: true, final: false, now: 1462, meters, rows: [],
+        events: [
+          { ...hook, library: "gpt", type: "slotRenderEnded", status: "empty", ad_unit: "sidebar_300x250" },
+          { ...hook, library: "winad", type: "hookDropped", status: null, dropped: { reason: "oversized", bytes: 5_452_595, lib: "prebid", type: "auctionEnd" } },
+          { ...hook, library: "prebid", type: "auctionEnd", status: null, truncated: { original_bytes: 131072, limit_bytes: 65536, fields: ["data.targeting"] } },
+        ],
+      });
+    });
+    expect(screen.getByText("EMPTY")).toBeTruthy();
+    expect(screen.queryByText("RND")).toBeNull();
+    expect(screen.getByText("HOOK")).toBeTruthy();
+    expect(screen.getByText("hook event dropped: oversized, 5.2 MB (prebid auctionEnd)")).toBeTruthy();
+    expect(screen.getByText("▲ cut")).toBeTruthy();
+    expect(screen.getByTitle("payload cut to fit: 128.0 KB to 64.0 KB (data.targeting)")).toBeTruthy();
+    // The dropped event stays in the tail when only errors are shown: the capture lost data.
+    fireEvent.keyDown(window, { key: "e" });
+    expect(screen.getByText("HOOK")).toBeTruthy();
+    expect(screen.queryByText("EMPTY")).toBeNull();
+  });
+
+  it("stops with a message when the server refuses the stream, and Retry opens it again", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(JSON.stringify({ error: "not_found", message: "no session 14" }), { status: 404 })));
+    mount();
+    const es = FakeEventSource.instances[0]!;
+    act(() => es.onerror?.());
+    const alert = await screen.findByRole("alert");
+    expect(alert.textContent).toContain("The live stream stopped.");
+    expect(alert.textContent).toContain("no session 14");
+    expect(screen.getByText("● STREAM STOPPED")).toBeTruthy();
+    fireEvent.click(screen.getByRole("button", { name: "Retry" }));
+    expect(FakeEventSource.instances).toHaveLength(2);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("offers to follow a live session that is writing, not a stale one", async () => {
+    const now = Date.now() / 1000;
+    const listed = (id: number, over: object) => ({ id, live: true, ended_at: null, started_at: now - 3600, minutes: 60, label: null, profile: "medal", ...over });
+    const sessions = [listed(19, { minutes: 20 }), listed(16, {})]; // 19 stopped writing 40 minutes ago; 16 wrote just now
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (url: string) => new Response(JSON.stringify(url.endsWith("/api/sessions") ? { items: sessions } : { items: [] }), { status: 200 })),
+    );
+    mount();
+    const es = FakeEventSource.instances[0]!;
+    act(() => {
+      es.send("hello", {
+        source: "store", live: false, interval: 1, query: { q: "", terms: [], errors: [] },
+        session: { id: 14, label: "x", profile: "medal", started_at: 1000, ended_at: 1100, end_reason: "stopped by user", live: false },
+      });
+      es.send("end", { session_id: 14, reason: "stopped by user" });
+    });
+    expect(await screen.findByRole("button", { name: "Follow live session #16" })).toBeTruthy();
+    expect(screen.queryByRole("button", { name: /#19/ })).toBeNull();
+  });
 });

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import type { AdEvent, BidderRow, ConsoleEvent, Hello, Meters, RequestEvent, Snapshot, Tick } from "../../api/live";
 import { followsBidder, initialLive, liveReducer, TAIL_MAX, visibleLines, type LiveAction, type LiveState } from "./reducer";
-import { lineFor, tagFor } from "./tags";
+import { lineFor, tagFor, TAG_TONE } from "./tags";
 
 const meters = (over: Partial<Meters> = {}): Meters => ({
   duration_s: 60,
@@ -266,5 +266,52 @@ describe("tags", () => {
     expect(err.who).toBe("api.rlcdn.com");
     expect(err.detail.includes("\n")).toBe(false);
     expect(lineFor(adEvent("noBid"), 4).key).not.toBe(lineFor(adEvent("noBid"), 5).key);
+  });
+});
+
+describe("tags: empty slots and hook events the capture cut or dropped", () => {
+  it("tags an empty GPT slot as empty, not rendered", () => {
+    const empty = adEvent("slotRenderEnded", { library: "gpt", status: "empty" });
+    expect(tagFor(empty)).toBe("EMPTY");
+    expect(TAG_TONE[tagFor(empty)]).toBe("warn");
+    expect(lineFor(empty, 1)).toMatchObject({ tag: "EMPTY", detail: "empty slot", error: false });
+    const filled = adEvent("slotRenderEnded", { library: "gpt", status: "filled", size: "300x250" });
+    expect(tagFor(filled)).toBe("RND");
+    expect(lineFor(filled, 2).detail).toBe("rendered 300x250");
+  });
+
+  it("shows a dropped hook event as a warning row with its reason and size", () => {
+    const dropped = {
+      ...adEvent("hookDropped", { library: "winad", bidder: null, vendor: null, ad_unit: null, row: 40 }),
+      dropped: { reason: "oversized", bytes: 5_452_595, lib: "prebid", type: "auctionEnd" },
+    };
+    expect(tagFor(dropped)).toBe("HOOK");
+    expect(TAG_TONE.HOOK).toBe("warn");
+    const line = lineFor(dropped, 1);
+    expect(line.detail).toBe("hook event dropped: oversized, 5.2 MB (prebid auctionEnd)");
+    expect(line.error).toBe(true); // survives "errors only": the capture lost data
+    expect(line.who).toBe("winad");
+  });
+
+  it("names a dropped hook event even when the server sends no detail", () => {
+    const line = lineFor(adEvent("hookDropped", { library: "winad", bidder: null }), 1);
+    expect(line.tag).toBe("HOOK");
+    expect(line.detail).toBe("hook event dropped");
+  });
+
+  it("marks a hook event whose payload was cut to fit", () => {
+    const cut = {
+      ...adEvent("auctionEnd", { row: 41 }),
+      truncated: { original_bytes: 131_072, limit_bytes: 65_536, fields: ["data.targeting"] },
+    };
+    const line = lineFor(cut, 1);
+    expect(line.tag).toBe("AUC");
+    expect(line.cut).toBe("payload cut to fit: 128.0 KB to 64.0 KB (data.targeting)");
+    expect(lineFor(adEvent("auctionEnd"), 2).cut).toBeNull();
+  });
+
+  it("ignores a truncated mark that is not an object (the page can send any payload)", () => {
+    const odd = { ...adEvent("bidResponse"), truncated: "yes" } as unknown as Parameters<typeof lineFor>[0];
+    expect(lineFor(odd, 1).cut).toBeNull();
   });
 });

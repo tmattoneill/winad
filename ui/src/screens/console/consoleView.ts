@@ -56,12 +56,13 @@ export function shortUrl(url: string | null | undefined, max = 80): string {
   return s.length > max ? `${s.slice(0, max - 1)}…` : s;
 }
 
-/** "file.js:12:5" for a console line's source position. */
+/** "file.js:12:5" for a console line's source position. The store keeps CDP's 0-based line and
+ * column; DevTools and stack traces count from 1, so this adds one to each. */
 export function position(url: string | null, line: number | null, col: number | null): string {
   if (!url) return "";
   const file = shortUrl(url, 60);
   if (line === null || line === undefined) return file;
-  return col === null || col === undefined ? `${file}:${line}` : `${file}:${line}:${col}`;
+  return col === null || col === undefined ? `${file}:${line + 1}` : `${file}:${line + 1}:${col + 1}`;
 }
 
 /** Stack frames as DevTools prints them: "at fn (url:line:col)". CDP lines are 0-based. */
@@ -76,13 +77,26 @@ export function stackLines(stack: StackFrame[] | null | undefined): string[] {
   });
 }
 
+/** How many of a group's linked requests failed. The server lists only the busiest request slots
+ * of a group (eight), so when the listed slots hold fewer requests than the group links, the
+ * unlisted ones are unknown and `failed` is a floor (`exact` is false). */
+export function failedLinked(g: Pick<ConsoleGroup, "linked" | "requests">): { failed: number; exact: boolean } {
+  let failed = 0;
+  let listed = 0;
+  for (const r of g.requests) {
+    listed += r.count;
+    if (r.failed) failed += r.count;
+  }
+  return { failed, exact: listed >= g.linked };
+}
+
 /** The grey line under a message: what it links to. */
 export function groupNote(g: ConsoleGroup): string {
   const parts: string[] = [];
   if (g.linked > 0) parts.push(`${fmtInt(g.linked)} linked request${g.linked === 1 ? "" : "s"}`);
-  const failed = g.requests.filter((r) => r.failed).reduce((n, r) => n + r.count, 0);
+  const { failed, exact } = failedLinked(g);
   if (failed > 0 && failed === g.linked) parts.push("all failed");
-  else if (failed > 0) parts.push(`${fmtInt(failed)} failed`);
+  else if (failed > 0) parts.push(`${exact ? "" : "at least "}${fmtInt(failed)} failed`);
   const levels = Object.entries(g.levels).filter(([, n]) => (n ?? 0) > 0);
   if (levels.length > 1) parts.push(levels.map(([b, n]) => `${fmtInt(n ?? 0)} ${b}`).join(", "));
   if (g.count > 1 && g.first_seen !== null && g.last_seen !== null && g.last_seen > g.first_seen) {

@@ -74,8 +74,14 @@ describe("console display logic", () => {
     expect(shortUrl("https://a.example/x")).toBe("a.example/x");
     expect(shortUrl("https://a.example/" + "y".repeat(100), 20)).toHaveLength(20);
     expect(shortUrl(null)).toBe("");
-    expect(position("https://a.example/ats.js", 1, 5)).toBe("a.example/ats.js:1:5");
     expect(position(null, 1, 1)).toBe("");
+  });
+
+  it("prints source positions 1-based, as DevTools does (the store keeps CDP's 0-based numbers)", () => {
+    expect(position("https://a.example/ats.js", 0, 4)).toBe("a.example/ats.js:1:5");
+    expect(position("https://a.example/ats.js", 11, 0)).toBe("a.example/ats.js:12:1");
+    expect(position("https://a.example/ats.js", 7, null)).toBe("a.example/ats.js:8");
+    expect(position("https://a.example/ats.js", null, null)).toBe("a.example/ats.js");
   });
 
   it("prints stacks like DevTools (1-based lines)", () => {
@@ -90,6 +96,20 @@ describe("console display logic", () => {
     expect(groupNote(group())).toBe("304 linked requests, all failed, about 2.0 / min");
     const mixed = group({ levels: { error: 3, warning: 2 }, count: 5, linked: 0, requests: [], first_seen: 1, last_seen: 1 });
     expect(groupNote(mixed)).toBe("3 error, 2 warning");
+  });
+
+  it("counts failed requests across every listed slot, and says when the list is cut short", () => {
+    const slot = (path: string, count: number, failed: boolean) => ({ method: "GET", host: "a.example", path, state: failed ? "500" : "200", failed, count, row: count });
+    // Eight slots shown: the last four fail. The group links 40 requests, all of them listed.
+    const all = [slot("/a", 10, false), slot("/b", 9, false), slot("/c", 8, false), slot("/d", 5, false), slot("/e", 3, true), slot("/f", 2, true), slot("/g", 2, true), slot("/h", 1, true)];
+    const complete = group({ count: 40, linked: 40, requests: all, first_seen: null, last_seen: null, levels: { error: 40 } });
+    expect(groupNote(complete)).toBe("40 linked requests, 8 failed");
+    // The server lists the busiest eight slots only: 40 linked, 40 in the slots, so still exact.
+    // With a ninth slot unlisted, the failed count is a floor.
+    const cut = group({ count: 45, linked: 45, requests: all, first_seen: null, last_seen: null, levels: { error: 45 } });
+    expect(groupNote(cut)).toBe("45 linked requests, at least 8 failed");
+    const allFailedCut = group({ count: 50, linked: 50, requests: [slot("/a", 30, true), slot("/b", 10, true)], first_seen: null, last_seen: null, levels: { error: 50 } });
+    expect(groupNote(allFailedCut)).toBe("50 linked requests, at least 40 failed");
   });
 
   it("formats rates", () => {
