@@ -275,7 +275,8 @@ def overview(data: SessionData) -> dict[str, Any]:
     """One row per vendor seen bidding, buying, syncing or failing, plus flags."""
     rows: dict[str, dict[str, Any]] = defaultdict(
         lambda: {
-            "category": None, "bid_requests": 0, "bids": 0, "no_bids": 0, "latency_ms": [],
+            "category": None, "bid_requests": 0, "bid_responses": 0, "bids": 0, "no_bids": 0,
+            "latency_ms": [],
             "hook_bidder_requests": 0, "hook_requested": 0, "hook_bids": 0, "hook_no_bids": 0,
             "hook_timeouts": 0, "hook_late_bids": 0, "hook_won": 0, "hook_rejected": 0,
             "hook_auctions": 0, "hook_timeout_auctions": 0,
@@ -308,6 +309,7 @@ def overview(data: SessionData) -> dict[str, Any]:
             row["latency_ms"].append(p["duration_ms"])
         resp = responses.get(p["request_row"])
         if resp is not None:
+            row["bid_responses"] += 1
             row["bids"] += len(resp["bids"])
             row["no_bids"] += int(resp["no_bid"])
             for code in (resp.get("pbs") or {}).get("responsetimemillis") or {}:
@@ -386,12 +388,14 @@ def flags(data: SessionData, table: list[dict[str, Any]]) -> list[dict[str, Any]
         v = row["vendor"]
         c = bidder_counts(row)
         # Silent only when neither source saw a bid (a missed hook must not hide real bids).
-        # The threshold applies per source; fall back to the network count when the hooks
-        # saw fewer than 5 bids requested (partial hooks, a late attach).
+        # The threshold applies per source; fall back to the network when the hooks saw fewer
+        # than 5 bids requested (partial hooks, a late attach). The network counts only
+        # responses it could read: a request whose body was never stored says nothing.
         got = max(row["bids"], row["hook_bids"])
-        asked, source = (
-            (c["asked"], c["source"]) if c["asked"] >= 5 else (row["bid_requests"], "network")
-        )
+        if c["source"] == "hook" and c["asked"] >= 5:
+            asked, source = c["asked"], "hook"
+        else:
+            asked, source = row["bid_responses"], "network"
         if asked >= 5 and got == 0:
             silent.append(
                 {

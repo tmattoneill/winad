@@ -116,9 +116,11 @@ def analyse_session(
     ad_context = mark_ad_context(store, session_id, ad_pages)
     rows = store.db.execute(
         """SELECT q.id, q.url, q.method, q.category, q.status, q.mime_type, q.resource_type,
-                  EXISTS (SELECT 1 FROM bodies e WHERE e.request_row = q.id
-                          AND e.direction = 'response' AND e.size = 0 AND e.sha256 IS NOT NULL
-                          AND e.error IS NULL) AS empty_response,
+                  (EXISTS (SELECT 1 FROM bodies e WHERE e.request_row = q.id
+                           AND e.direction = 'response' AND e.size = 0 AND e.sha256 IS NOT NULL
+                           AND e.error IS NULL)
+                   -- capture/bodies.py fetches nothing when no bytes arrived at all
+                   OR (q.encoded_data_length = 0 AND q.data_length = 0)) AS empty_response,
                   b.direction, b.codec, b.data
            FROM requests q
            JOIN runs r ON r.id = q.run_id

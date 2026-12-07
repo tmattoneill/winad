@@ -210,6 +210,35 @@ def test_aps_is_not_reported_as_never_bidding(aps_session: Session) -> None:
     assert len(unpriced) == 5 and all(p["data"]["bids"][0]["price"] is None for p in unpriced)
 
 
+def test_unread_responses_never_make_a_bidder_silent(
+    analyse: Callable[[list[RequestRecord]], Session],
+) -> None:
+    store, sid, _ = analyse([rec(f"m{i}", KUEEZ_URL, request=KUEEZ_REQUEST) for i in range(6)])
+    assert never_bid_flags(store, sid) == []
+    assert overview_rows(store, sid)["Kueez"]["bid_responses"] == 0
+
+
+def test_read_no_bids_still_make_a_bidder_silent(
+    analyse: Callable[[list[RequestRecord]], Session],
+) -> None:
+    records = [rec(f"e{i}", KUEEZ_URL, request=KUEEZ_REQUEST, response="") for i in range(5)]
+    records.append(rec("m0", KUEEZ_URL, request=KUEEZ_REQUEST))
+    store, sid, _ = analyse(records)
+    [message] = never_bid_flags(store, sid)
+    assert "5" in message
+
+
+def test_a_response_with_no_bytes_at_all_is_an_empty_no_bid(
+    analyse: Callable[[list[RequestRecord]], Session],
+) -> None:
+    r = rec("z0", KUEEZ_URL, request=KUEEZ_REQUEST)
+    r.encoded_data_length, r.data_length = 0, 0  # capture fetched nothing: nothing came
+    store, sid, counts = analyse([r])
+    assert "bid_unparsed" not in counts
+    [resp] = store.parsed(sid, "bid_response")
+    assert resp["data"]["no_bid"] is True
+
+
 # -- downstream: every consumer copes with unread and unpriced bids --------------------------
 
 
