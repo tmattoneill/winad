@@ -9,11 +9,16 @@ end itself is served without the token: it holds no data.
 The cookie goes to every port on 127.0.0.1 (SameSite does not separate ports), so a page served
 from another local port could send a POST to `/api/capture/start` with the cookie attached.
 `CrossSiteGuard` refuses state-changing requests that the browser says another page started.
+
+The same fact means two `winad ui` servers on 127.0.0.1 share one cookie jar. Each token cookie
+carries the port the browser used (`winad_token_8765`), so the second server does not replace
+the first one's login.
 """
 
 from __future__ import annotations
 
 import os
+import re
 import secrets
 from urllib.parse import urlsplit
 
@@ -43,6 +48,20 @@ MUTATING_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
 OWN_SITES = frozenset({"same-origin", "none"})
 
 
+_HOST_PORT = re.compile(r":(\d{1,5})$", re.ASCII)
+
+
+def cookie_name(headers: Headers) -> str:
+    """The token cookie's name for the host and port the browser used: `winad_token_8765`.
+
+    The port comes from the Host header, which is what the browser's address names, so it stays
+    right behind a port forward as well. It is digits only, so the name is always a valid
+    cookie name. A request with no port keeps the plain name.
+    """
+    match = _HOST_PORT.search(headers.get("host", ""))
+    return f"{COOKIE}_{match.group(1)}" if match else COOKIE
+
+
 def new_token() -> str:
     return os.environ.get(TOKEN_ENV) or secrets.token_urlsafe(24)
 
@@ -64,22 +83,22 @@ class TokenMiddleware:
             await self.app(scope, receive, send)
             return
         path: str = scope["path"]
+        headers = Headers(scope=scope)
         if path == "/" and scope.get("query_string"):
             given = QueryParams(scope["query_string"]).get("token")
             if given is not None:
                 response = RedirectResponse("/", status_code=303)
                 if token_ok(self.token, given):
                     response.set_cookie(
-                        COOKIE, self.token, httponly=True, samesite="strict", path="/"
+                        cookie_name(headers), self.token, httponly=True, samesite="strict", path="/"
                     )
                 await response(scope, receive, self._with_headers(send))
                 return
         if path.startswith("/api/") or path == "/api":
-            headers = Headers(scope=scope)
             cookies = _cookies(headers.get("cookie", ""))
             if not (
                 token_ok(self.token, headers.get(HEADER))
-                or token_ok(self.token, cookies.get(COOKIE))
+                or token_ok(self.token, cookies.get(cookie_name(headers)))
             ):
                 response = JSONResponse(
                     {

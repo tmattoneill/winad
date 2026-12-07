@@ -116,3 +116,32 @@ def test_list_profiles_includes_builtins_and_user_additions(monkeypatch, tmp_pat
     names = [p.name for p in list_profiles()]
     assert {"medal", "chrome", "discord"} <= set(names)
     assert "broken" not in names
+
+
+def test_list_profiles_skips_files_that_are_not_profiles_and_says_so(
+    monkeypatch, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    from winad.profiles import list_profiles
+
+    monkeypatch.setenv("WINAD_HOME", str(tmp_path))
+    folder = tmp_path / "profiles"
+    folder.mkdir()
+    (folder / "good.yaml").write_text("name: good\n", encoding="utf-8")
+    (folder / "as_list.yaml").write_text("- name: x\n", encoding="utf-8")
+    (folder / "as_text.yaml").write_text("just words\n", encoding="utf-8")
+    (folder / "bad_exe.yaml").write_text("name: bad_exe\nexe: 5\n", encoding="utf-8")
+    (folder / "bad_args.yaml").write_text("name: bad_args\nclose_first: 5\n", encoding="utf-8")
+    (folder / "broken.yaml").write_text("name: [", encoding="utf-8")
+    with caplog.at_level("WARNING", logger="winad.profiles"):
+        names = [p.name for p in list_profiles()]
+    assert "good" in names and "medal" in names
+    for skipped in ("as_list", "as_text", "bad_exe", "bad_args", "broken"):
+        assert skipped not in names
+        assert any(skipped in record.getMessage() for record in caplog.records), skipped
+
+
+def test_a_profile_file_that_is_not_a_mapping_says_what_is_wrong(tmp_path: Path) -> None:
+    path = tmp_path / "x.yaml"
+    path.write_text("- a\n- b\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="mapping"):
+        load_profile(str(path))

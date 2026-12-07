@@ -39,17 +39,19 @@ def register_cache(clear: Callable[[], None]) -> None:
 
 
 def clear_app_caches(app: Any) -> None:
-    """Drop every cached result: the findings cache on the app, then the registered ones."""
+    """Drop every cached result: the findings and creatives caches kept on the app, then the
+    registered ones."""
     findings = getattr(app.state, "findings_cache", None)
     if findings is not None:
         findings.clear()
+    app.state.creatives_built = None
     for clear in _clearers:
         clear()
 
 
 def clear_caches(request: Request) -> None:
-    """Drop results computed with the old rules or the old analysis (findings, auctions, the
-    session list and summary)."""
+    """Drop results computed with the old rules or the old analysis (findings, auctions,
+    creatives, the session list and summary)."""
     clear_app_caches(request.app)
 
 

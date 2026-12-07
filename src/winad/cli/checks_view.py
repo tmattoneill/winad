@@ -1,10 +1,15 @@
-"""Terminal rendering for `winad check` (analysis.checks results)."""
+"""Terminal rendering for `winad check` (analysis.checks results).
+
+A table cell given as a str is Rich markup, and vendor and bidder names come from the traffic,
+so each such cell goes through `escape`. Text objects need nothing.
+"""
 
 from __future__ import annotations
 
 from typing import Any
 
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
@@ -66,9 +71,10 @@ def render_overview(console: Console, o: dict[str, Any]) -> None:
         style = "yellow" if c["asked"] >= 5 and not max(r["bids"], r["hook_bids"]) else ""
         via = f"{r['pbs_called']}/{r['pbs_bids']}" if r["pbs_called"] or r["pbs_bids"] else "-"
         table.add_row(
-            r["vendor"], "hook" if c["source"] == "hook" else "net", _n(c["asked"]), _n(c["bids"]),
-            _n(c["no_bids"]), _n(c["timeouts"]), _n(r["hook_won"]), _n(r["bid_requests"]), via,
-            _n(r["bought_via_others"]), _n(r["failed"]), _n(r["median_ms"]), style=style,
+            escape(r["vendor"]), "hook" if c["source"] == "hook" else "net", _n(c["asked"]),
+            _n(c["bids"]), _n(c["no_bids"]), _n(c["timeouts"]), _n(r["hook_won"]),
+            _n(r["bid_requests"]), via, _n(r["bought_via_others"]), _n(r["failed"]),
+            _n(r["median_ms"]), style=style,
         )  # fmt: skip
     console.print(table)
     console.print(
@@ -90,8 +96,8 @@ def render_overview(console: Console, o: dict[str, Any]) -> None:
             others.add_column(name, justify="right")
         for r in o["other_vendors"]:
             others.add_row(
-                r["vendor"],
-                r["category"] or "-",
+                escape(r["vendor"]),
+                escape(r["category"] or "-"),
                 str(r["requests"]),
                 _n(r["failed"]),
                 style="yellow" if r["requests"] >= 5 and r["failed"] >= 0.5 * r["requests"] else "",
@@ -144,8 +150,8 @@ def render_vendor(console: Console, v: dict[str, Any]) -> None:
         f"{_n(d['latency_ms']['median'])} / {_n(d['latency_ms']['p95'])}",
         _n(h["time_to_respond_ms"]),
     )
-    table.add_row("media requested", _kv(d["media"]), _kv(h["sources"]))
-    table.add_row("sizes requested", ", ".join(d["sizes"]) or "-", "")
+    table.add_row("media requested", escape(_kv(d["media"])), escape(_kv(h["sources"])))
+    table.add_row("sizes requested", escape(", ".join(d["sizes"])) or "-", "")
     table.add_row("floors", ", ".join(f"{f:g}" for f in d["floors"]) or "-", "")
     table.add_row("errors", _n(d["errors"]), _n(h["rejected"]) if h["rejected"] else "")
     console.print(table)
@@ -189,9 +195,9 @@ def render_video(console: Console, v: dict[str, Any]) -> None:
             else str(detail)
         )
         table.add_row(
-            s["step"],
+            escape(s["step"]),
             "n/a" if s["count"] is None else _n(s["count"]),
-            text,
+            escape(text),
             style="bold red" if broken else ("dim" if not s["count"] else ""),
         )
     console.print(table)
@@ -205,7 +211,7 @@ def render_video(console: Console, v: dict[str, Any]) -> None:
 
 def render_ids(console: Console, ids: dict[str, Any]) -> None:
     sources = list(ids["overall"])[:8]
-    names = [ids["providers"].get(s, s) for s in sources]
+    names = [escape(ids["providers"].get(s, s)) for s in sources]
     table = Table(
         "bidder",
         "requests",
@@ -216,6 +222,8 @@ def render_ids(console: Console, ids: dict[str, Any]) -> None:
     table.add_row("all bidders", "", *[_n(ids["overall"][s]) for s in sources], style="bold")
     for row in ids["bidders"]:
         table.add_row(
-            row["vendor"], str(row["requests"]), *[_n(row["sources"].get(s)) for s in sources]
+            escape(row["vendor"]),
+            str(row["requests"]),
+            *[_n(row["sources"].get(s)) for s in sources],
         )
     console.print(table)

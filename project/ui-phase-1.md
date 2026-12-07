@@ -19,8 +19,9 @@ which files while several agents work in parallel.
   screens show real data only.
 - **Server**: Starlette + uvicorn in `src/winad/api/`, bound to `127.0.0.1` (`--listen` adds the
   LAN interface). A random per-launch token: the browser opens `/?token=...`, the server sets an
-  HttpOnly cookie, and every `/api/*` call needs the cookie or an `X-WinAd-Token` header.
-  Read-only over the session store (SQLite read-only connections), except capture start/stop
+  HttpOnly cookie named `winad_token_<port>` (cookies ignore ports, so each server gets its own
+  name and a second `winad ui` does not log out the first), and every `/api/*` call needs the
+  cookie or an `X-WinAd-Token` header. Read-only over the session store (SQLite read-only connections), except capture start/stop
   and markers.
 - **`winad ui [--session N] [--port 8765] [--no-browser] [--listen]`** starts the server and
   opens the default browser on the session (latest by default). The built front end ships in
