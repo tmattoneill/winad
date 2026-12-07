@@ -447,3 +447,61 @@ def test_old_string_options_in_the_file_show_as_typed_values(
     shown = _source(client, "ads_txt")
     assert shown["enabled"] is False
     assert shown["options"]["domains"] == ["a.example", "b.example"]
+
+
+# -- mapping files stay in WinAd's data folder -------------------------------------------------
+
+
+def _map_one(client: TestClient):
+    return client.put(
+        "/api/admin/mappings/wrapper",
+        headers=H,
+        json={"section": "bidder.map", "key": "zz", "value": "Zed SSP"},
+    )
+
+
+def test_a_mapping_path_outside_the_data_folder_is_refused(
+    client: TestClient, home: Path, tmp_path: Path
+) -> None:
+    outside = (str(tmp_path / "elsewhere" / "m.yaml"), "../outside.yaml", "mappings/../../up.yaml")
+    for value in outside:
+        r = _put_source(client, "wrapper", {"type": "file", "mapping": value})
+        assert r.status_code == 400, value
+        assert "mapping" in r.json()["message"] and "data folder" in r.json()["message"]
+    assert not (home / "enrichment.yaml").exists()
+    assert not (tmp_path / "outside.yaml").exists() and not (tmp_path / "up.yaml").exists()
+
+
+def test_a_mapping_path_that_leaves_by_a_symlink_is_refused(
+    client: TestClient, home: Path, tmp_path: Path
+) -> None:
+    (home / "mappings").mkdir()
+    (home / "mappings" / "link.yaml").symlink_to(tmp_path / "target.yaml")
+    r = _put_source(client, "wrapper", {"type": "file", "mapping": "mappings/link.yaml"})
+    assert r.status_code == 400 and "data folder" in r.json()["message"]
+
+
+@pytest.mark.parametrize("where", ["mappings/custom.yaml", "own.yaml", "ABSOLUTE"])
+def test_a_mapping_path_inside_the_data_folder_still_works(
+    client: TestClient, home: Path, where: str
+) -> None:
+    value = str(home / "mappings" / "abs.yaml") if where == "ABSOLUTE" else where
+    assert _put_source(client, "wrapper", {"type": "file", "mapping": value}).status_code == 200
+    assert _map_one(client).status_code == 200
+    written = Path(value) if where == "ABSOLUTE" else home / where
+    assert yaml.safe_load(written.read_text(encoding="utf-8"))["bidder"]["map"] == {"zz": "Zed SSP"}
+
+
+def test_a_hand_edited_mapping_path_outside_is_neither_read_nor_written(
+    client: TestClient, home: Path, tmp_path: Path
+) -> None:
+    outside = tmp_path / "outside.yaml"
+    outside.write_text("bidder:\n  map: {a: B}\n", encoding="utf-8")
+    (home / "enrichment.yaml").write_text(
+        f"sources:\n  wrapper:\n    type: file\n    mapping: '{outside}'\n", encoding="utf-8"
+    )
+    assert client.get("/api/admin/mappings/wrapper", headers=H).status_code == 400
+    assert _map_one(client).status_code == 400
+    assert outside.read_text(encoding="utf-8") == "bidder:\n  map: {a: B}\n"
+    assert not (tmp_path / "outside.yaml.bak").exists()
+    assert _source(client, "wrapper")["mapping_exists"] is False  # no probing of other folders

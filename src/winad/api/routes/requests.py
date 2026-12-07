@@ -88,7 +88,8 @@ def list_requests(request: Request) -> JSONResponse:
         args: list[Any] = [session_id, *compiled.params]
         run = params.get("run")
         if run:
-            if not run.isdigit():
+            # isdigit() alone accepts "²", which int() then rejects: a 500, not a 400.
+            if not (run.isascii() and run.isdigit()):
                 raise BadRequest("run must be a run id.")
             where.append("q.run_id = ?")
             args.append(int(run))

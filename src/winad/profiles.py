@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import re
 import sys
@@ -11,6 +12,8 @@ from pathlib import Path
 import yaml
 
 from winad.paths import data_dir, packaged_names, read_packaged_text
+
+log = logging.getLogger(__name__)
 
 _WIN_VAR = re.compile(r"%([^%]+)%")
 
@@ -135,12 +138,15 @@ def load_profile(name_or_path: str, os_name: str | None = None) -> Profile:
                     "and in WinAd's built-in profiles."
                 ) from None
     raw = yaml.safe_load(text) or {}
+    if not isinstance(raw, dict):
+        raise ValueError(f"A profile must be a YAML mapping of settings, not {type(raw).__name__}")
     return Profile.from_dict(raw, os_name)
 
 
 def list_profiles() -> list[Profile]:
     """Every loadable profile: the built-in ones plus the user's overrides and additions.
-    A profile that fails to load is skipped (`load_profile` reports why when it is used)."""
+    A profile that fails to load is skipped with a warning (`load_profile` raises the same
+    error when the profile is used)."""
     names = {Path(n).stem for n in packaged_names("config", "profiles") if n.endswith(".yaml")}
     override_dir = data_dir() / "profiles"
     if override_dir.is_dir():
@@ -149,6 +155,8 @@ def list_profiles() -> list[Profile]:
     for name in sorted(names):
         try:
             profiles.append(load_profile(name))
-        except (OSError, ValueError, KeyError, yaml.YAMLError):
-            continue
+        except (OSError, ValueError, KeyError, TypeError, AttributeError, yaml.YAMLError) as e:
+            # A wrongly shaped value (`exe: 5`, `close_first: 5`) surfaces as TypeError or
+            # AttributeError from deep in `from_dict`, not as a ValueError.
+            log.warning("Skipping profile %r: %s: %s", name, type(e).__name__, e)
     return profiles

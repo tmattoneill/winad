@@ -202,7 +202,9 @@ values are Prebid codes with variants (`ix`, `ix_s2s`) plus channel labels that 
 names (Index Exchange, Magnite). Ad unit paths, sizes and media types need the same care.
 
 Mapping is its own layer with its own file per source, owned by the deployment:
-`%LOCALAPPDATA%\WinAd\mappings\<source>.yaml`.
+`%LOCALAPPDATA%\WinAd\mappings\<source>.yaml`. A source's `mapping:` setting may name another
+file, but the Admin panel reads and writes mapping files only inside the data folder (it
+refuses a path that resolves outside it); `winad enrich map` has no such limit.
 
 ```yaml
 bidder:

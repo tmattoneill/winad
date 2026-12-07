@@ -39,8 +39,11 @@ def poll(
     ads_only: bool = True,
 ) -> list[tuple[float, str, str, str]]:
     """New (time, tag, text, style) lines since the last poll, oldest first."""
-    where: list[str] = ["q.id > ?"]
-    args: list[Any] = [state.last_request]
+    # Read the newest id first and fetch only up to it. The capture commits rows between our
+    # statements, and a cursor taken from a later query than the rows would pass over them.
+    newest = store.db.execute("SELECT COALESCE(MAX(id), 0) FROM requests").fetchone()[0]
+    where: list[str] = ["q.id > ?", "q.id <= ?"]
+    args: list[Any] = [state.last_request, newest]
     if ads_only:
         where.append("(q.category IS NOT NULL OR q.ad_context = 1)")
     if vendor:
@@ -57,10 +60,7 @@ def poll(
         args,
     ):
         lines.append(_request_line(q))
-    state.last_request = max(
-        state.last_request,
-        store.db.execute("SELECT COALESCE(MAX(id), 0) FROM requests").fetchone()[0],
-    )
+    state.last_request = max(state.last_request, newest)
     for e in store.db.execute(
         "SELECT * FROM ad_events WHERE id > ? ORDER BY id", (state.last_event,)
     ):

@@ -35,6 +35,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Route
 
 from winad.api.creatives_queries import GROUPS, MARKUP_CAP, build, grouped
+from winad.api.freshness import analysis_stamp
 from winad.api.store import BadRequest, NotFound, connect, resolve_session
 
 KINDS = ("image", "video", "html", "vast")
@@ -45,7 +46,9 @@ def _flag(value: str | None) -> bool:
 
 
 def _version(db: sqlite3.Connection, session_id: int) -> tuple[Any, ...]:
-    """Changes when the session gains rows, is re-analysed or has bodies removed."""
+    """Changes when the session gains rows, is re-analysed or has bodies removed. The counts
+    and ids miss analysis that re-labels rows in place (a vendor or category after a rules
+    edit), which the stamp catches."""
     out: list[Any] = []
     for query in (
         "SELECT COUNT(*), MAX(q.id) FROM requests q JOIN runs u ON u.id = q.run_id",
@@ -56,12 +59,13 @@ def _version(db: sqlite3.Connection, session_id: int) -> tuple[Any, ...]:
            JOIN requests q ON q.id = b.request_row JOIN runs u ON u.id = q.run_id""",
     ):
         out += db.execute(f"{query} WHERE u.session_id = ?", (session_id,)).fetchone()
-    return tuple(out)
+    return (*out, analysis_stamp(db, session_id))
 
 
 def _built(request: Request, db: sqlite3.Connection, session_id: int) -> dict[str, Any]:
     """Every creative of a session, icons included. The last answer is kept: it takes seconds
-    and each card click needs it again. Callers must not change it."""
+    and each card click needs it again. Callers must not change it. It lives on the app, and
+    `clear_app_caches` drops it with the other results."""
     state = request.app.state
     classifier = state.classifier
     key = (session_id, _version(db, session_id))

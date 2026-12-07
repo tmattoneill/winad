@@ -40,6 +40,7 @@ from __future__ import annotations
 
 import re
 import sqlite3
+from pathlib import Path
 from typing import Any
 
 from starlette.concurrency import run_in_threadpool
@@ -455,7 +456,9 @@ def enrichment(request: Request) -> JSONResponse:
                     "key_env": key_env,
                     "key_set": bool(key_env and secrets.get(str(key_env))),
                     "mapping_path": str(mpath) if src.type != "ads_txt" else None,
-                    "mapping_exists": mpath.is_file() if src.type != "ads_txt" else False,
+                    "mapping_exists": (
+                        src.type != "ads_txt" and _in_data_folder(mpath) and mpath.is_file()
+                    ),
                 }
             )
     return JSONResponse(
@@ -467,6 +470,18 @@ def enrichment(request: Request) -> JSONResponse:
             "types": source_types(),
             "always_on": list(ALWAYS_ON),
         }
+    )
+
+
+def _in_data_folder(path: Path) -> bool:
+    """Whether `path` lies inside WinAd's data folder once `..` and symlinks are resolved."""
+    return path.resolve().is_relative_to(data_dir().resolve())
+
+
+def _outside_message(path: Path) -> str:
+    return (
+        f"{path} is outside WinAd's data folder ({data_dir()}). The Admin panel reads and "
+        "writes mapping files only there; edit a file elsewhere by hand."
     )
 
 
@@ -503,6 +518,17 @@ def _clean_option(key: str, value: Any) -> Any:
     raise BadRequest(f"'{key}' must be a plain value or a list of them.")
 
 
+def _check_mapping_option(value: str) -> None:
+    """Refuse a `mapping` setting that points outside the data folder: the mapping editor
+    writes to that path, so it would write wherever a request told it to."""
+    from winad.enrich.config import SourceConfig
+
+    # Resolve it as the config does (relative to the data folder), so the check and the use agree.
+    path = SourceConfig("mapping", "", {"mapping": value}, data_dir()).path("mapping")
+    if path is not None and not _in_data_folder(path):
+        raise BadRequest(f"'mapping': {_outside_message(path)}")
+
+
 def _clean_settings(settings: Any) -> dict[str, Any]:
     if not isinstance(settings, dict) or not isinstance(settings.get("type"), str):
         raise BadRequest("'settings' must be an object with a 'type'.")
@@ -521,6 +547,8 @@ def _clean_settings(settings: Any) -> dict[str, Any]:
             continue  # an empty setting means "not set"
         else:
             clean[key] = _clean_option(key, value)
+            if key == "mapping":
+                _check_mapping_option(clean[key])
     if "key_env" in clean:
         try:
             secrets.check_name(clean["key_env"])
@@ -591,7 +619,10 @@ def _mapping_file(source: str):
         raise NotFound(f"No enrichment source called {source!r}.")
     if src.type == "ads_txt":
         raise BadRequest("ads.txt sources have no mapping file: they map through vendor rules.")
-    return mapping_path(cfg, src)
+    path = mapping_path(cfg, src)
+    if not _in_data_folder(path):
+        raise BadRequest(_outside_message(path))
+    return path
 
 
 def _mapping_view(raw: dict[str, Any]) -> dict[str, Any]:

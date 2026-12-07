@@ -10,7 +10,8 @@ GET /api/sessions/{id}/summary       duration, request counts, auctions (hook pl
 The session list is polled every few seconds and the summary of a live session every three,
 so their cost matters on a long capture. Numbers for a session that has ended change only when
 analysis rewrites it, so they are kept in a `ClosedSessionCache` (see `api/freshness.py`);
-only a live session is counted on each call.
+only a live session is counted on each call. Even then, the auction count (the dearest part)
+is redone only when the session has gained a row since the last call.
 
 Money follows spec section 3: observed Prebid value is the sum of bidWon CPM / 1000 for wins
 that rendered (a Prebid adRenderSucceeded for the same adId), per currency, never summed
@@ -228,6 +229,31 @@ def _observed_value(db: sqlite3.Connection, session_id: int) -> dict[str, Any]:
 # The summary payload of sessions that have ended.
 _closed_summaries = ClosedSessionCache()
 
+# The auction count of live sessions, kept until a row arrives (or the rules change).
+_live_auctions = ClosedSessionCache(size=8)
+
+
+def _live_auction_count(db: sqlite3.Connection, db_path: str, session_id: int) -> dict[str, int]:
+    """`count_auctions` for a live session, redone only when a row has arrived. It reads
+    about 90 ms of a 200 ms summary at 200,000 requests, and the summary is polled every 3 s.
+
+    The version is the newest request id and the newest hook event id: ids only grow, so each
+    new row moves one of them, and reading them costs microseconds. A row of another session
+    can move them too, which costs only an extra count. The version is read before counting,
+    so a row that lands mid-count leaves the entry looking old and the next call counts
+    again. A rules edit clears the entry, and the cache drops it after a minute in any case.
+    """
+    version = tuple(
+        db.execute(f"SELECT COALESCE(MAX(id), 0) FROM {table}").fetchone()[0]
+        for table in ("requests", "ad_events")
+    )
+    key = (db_path, session_id)
+    counted = _live_auctions.get(key, version)
+    if counted is None:
+        counted = count_auctions(db, session_id)
+        _live_auctions.put(key, version, counted)
+    return counted
+
 
 def summary(request: Request) -> JSONResponse:
     db_path = str(request.app.state.db_path)
@@ -235,19 +261,21 @@ def summary(request: Request) -> JSONResponse:
         session_id = resolve_session(db, request.path_params["session"])
         srow = db.execute("SELECT * FROM sessions WHERE id = ?", (session_id,)).fetchone()
         if srow["ended_at"] is None:
-            return JSONResponse(_summary(db, session_id, srow))
+            return JSONResponse(_summary(db, session_id, srow, db_path))
         runs = tuple(
             r[0] for r in db.execute("SELECT id FROM runs WHERE session_id = ?", (session_id,))
         )
         key, version = (db_path, session_id), (srow["ended_at"], runs)
         payload = _closed_summaries.get(key, version)
         if payload is None:
-            payload = _summary(db, session_id, srow)
+            payload = _summary(db, session_id, srow, db_path)
             _closed_summaries.put(key, version, payload)
     return JSONResponse(payload)
 
 
-def _summary(db: sqlite3.Connection, session_id: int, srow: sqlite3.Row) -> dict[str, Any]:
+def _summary(
+    db: sqlite3.Connection, session_id: int, srow: sqlite3.Row, db_path: str
+) -> dict[str, Any]:
     runs = [
         {
             "id": r["id"],
@@ -279,7 +307,11 @@ def _summary(db: sqlite3.Connection, session_id: int, srow: sqlite3.Row) -> dict
     ).fetchone()
     # The Auctions screen's count (hook auctions plus ones inferred from traffic in runs
     # without hooks), without stitching: the summary is polled live.
-    auctions = count_auctions(db, session_id)
+    auctions = (
+        count_auctions(db, session_id)
+        if srow["ended_at"] is not None  # the whole payload is cached
+        else _live_auction_count(db, db_path, session_id)
+    )
     network_bids = db.execute(
         """SELECT COALESCE(SUM(json_array_length(p.data, '$.bids')), 0)
            FROM parsed p JOIN requests q ON q.id = p.request_row

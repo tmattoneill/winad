@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Annotated, Any, NoReturn
 
 import typer
 from rich.console import Console
+from rich.markup import escape
 from rich.table import Table
 from rich.text import Text
 
@@ -498,10 +499,13 @@ def sessions(
         minutes = (
             f"{(row['ended_at'] - row['started_at']) / 60:.1f}" if row["ended_at"] else "running"
         )
+        # Table cells given as str are Rich markup, and a label may hold "[...]": escape it.
         table.add_row(
-            str(row["id"]), _when(row["started_at"]), minutes, row["profile"], row["label"] or "",
-            _sites_cell([v["host"] for v in sites.get(row["id"], [])]), str(row["runs"]), str(row["requests"]), str(row["ad_requests"]),
-            str(row["console_errors"]), row["end_reason"] or "",
+            str(row["id"]), _when(row["started_at"]), minutes, escape(row["profile"]),
+            escape(row["label"] or ""),
+            escape(_sites_cell([v["host"] for v in sites.get(row["id"], [])])), str(row["runs"]),
+            str(row["requests"]), str(row["ad_requests"]), str(row["console_errors"]),
+            escape(row["end_reason"] or ""),
         )  # fmt: skip
     Console().print(table)
     store.close()
@@ -705,8 +709,9 @@ def requests(
         kb = f"{row['encoded_data_length'] / 1024:.1f}" if row["encoded_data_length"] else ""
         ms = f"{row['duration_ms']:.0f}" if row["duration_ms"] is not None else ""
         table.add_row(
-            _when(row["wall_time"]), status_text, row["method"] or "", row["vendor"] or "", kb, ms,
-            "yes" if row["bodies"] else "", Text(row["url"][:120]),
+            _when(row["wall_time"]), escape(status_text), escape(row["method"] or ""),
+            escape(row["vendor"] or ""), kb, ms, "yes" if row["bodies"] else "",
+            Text(row["url"][:120]),
         )  # fmt: skip
     Console().print(table)
     store.close()
@@ -823,9 +828,9 @@ def creatives(
     for img in imgs[:60]:
         dims = f"{img['width']}x{img['height']}" if img["width"] else "?"
         table.add_row(
-            img["sha256"][:8], (img["mime_type"] or "?").replace("image/", ""), dims,
-            f"{img['size'] / 1024:.1f}", str(img["seen"]), img["hosts"][0] if img["hosts"] else "",
-            ", ".join(img["vendors"]) or "-",
+            img["sha256"][:8], escape((img["mime_type"] or "?").replace("image/", "")), dims,
+            f"{img['size'] / 1024:.1f}", str(img["seen"]),
+            escape(img["hosts"][0]) if img["hosts"] else "", escape(", ".join(img["vendors"])) or "-",
         )  # fmt: skip
     console.print(table)
     if len(imgs) > 60:
@@ -837,9 +842,10 @@ def creatives(
             mt.add_column(col, overflow="ellipsis", max_width=28)
         for m in marks[:40]:
             mt.add_row(
-                m["kind"], m["vendor"] or "-",
-                f"{m['price']:g}" if m["price"] is not None else "-", m["size"] or "-",
-                ", ".join(m["adomain"][:2]) or "-", ", ".join(m["buyers"]) or "-", str(m["seen"]),
+                escape(m["kind"]), escape(m["vendor"] or "-"),
+                f"{m['price']:g}" if m["price"] is not None else "-", escape(m["size"] or "-"),
+                escape(", ".join(m["adomain"][:2])) or "-", escape(", ".join(m["buyers"])) or "-",
+                str(m["seen"]),
             )  # fmt: skip
         console.print(mt)
     media = cr.video_media(store, session_id)
