@@ -1,5 +1,6 @@
 import pytest
 
+from winad.core import classifier as classifier_module
 from winad.core.classifier import Classifier, Match, Rule
 
 
@@ -188,3 +189,127 @@ def test_query_contains() -> None:
         ).matches("h.example", "/a=1", "b=2")
         is False
     )
+
+
+# -- P3 rule fixes (code review 2026-12-05) -----------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        ("https://ads.example.com/vast/tag.xml", Match("Unknown (VAST)", "video")),
+        ("https://ads.example.com/ads/vast.xml", Match("Unknown (VAST)", "video")),
+        ("https://ads.example.com/vast3/tag", Match("Unknown (VAST)", "video")),
+        ("https://ads.example.com/v/vast_tag", Match("Unknown (VAST)", "video")),
+        ("https://ads.example.com/ads/vastvideo.xml", Match("Unknown (VAST)", "video")),
+        # "vast" inside a longer word is not a VAST tag
+        ("https://ads.example.com/vastly/page", None),
+        ("https://ads.example.com/vastly/page.xml", None),
+        ("https://ads.example.com/lovastatin/info", None),
+        ("https://ads.example.com/advast.xml", None),
+    ],
+)
+def test_vast_catch_all_matches_the_word_not_the_letters(
+    clf: Classifier, url: str, expected: Match | None
+) -> None:
+    assert clf.classify(url) == expected
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        # Prebid Server's own sync endpoints, on hosts that give no hint they are PBS (a.bids.ws)
+        ("https://a.bids.ws/cookie_sync", Match("Prebid Server user sync", "identity")),
+        (
+            "https://pbs.example.com/setuid?bidder=rubicon&gdpr=1&uid=abc",
+            Match("Prebid Server user sync", "identity"),
+        ),
+        (
+            "https://fast.nexx360.io/setuid?bidder=iion&gdpr=1",
+            Match("Prebid Server user sync", "identity"),
+        ),
+        # A vendor's own /setuid carries no `bidder=`: it stays that vendor's, or unclassified
+        ("https://ib.adnxs.com/setuid?entity=82&code=abc", Match("Microsoft (Xandr)", "ssp")),
+        ("https://px.ads.linkedin.com/setuid?partner=appNexus&gdpr=1", None),
+        ("https://sync.example.com/setuid", None),
+    ],
+)
+def test_prebid_server_sync_rule_needs_the_prebid_server_shape(
+    clf: Classifier, url: str, expected: Match | None
+) -> None:
+    assert clf.classify(url) == expected
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://securepubads.g.doubleclick.net/pcs/view?xai=AKAOjs&sai=A&sig=B",
+        "https://securepubads.g.doubleclick.net/pcs/activeview?xai=AKAOjs",
+        "https://googleads4.g.doubleclick.net/pcs/view?xai=AKAOjs",
+        "https://pagead2.googlesyndication.com/pcs/activeview?xai=AKAOjs",
+    ],
+)
+def test_google_view_pings_are_ad_serving_not_the_gpt_library(clf: Classifier, url: str) -> None:
+    assert clf.classify(url) == Match("Google ads", "ad_server")
+
+
+@pytest.mark.parametrize(
+    ("url", "expected"),
+    [
+        (
+            "https://securepubads.g.doubleclick.net/gampad/live/ads?iu=/1/v",
+            Match("Google Ad Manager", "ad_server"),
+        ),
+        (
+            "https://pubads.g.doubleclick.net/gampad/live/ads?iu=/1/v",
+            Match("Google Ad Manager (video)", "video"),
+        ),
+    ],
+)
+def test_gam_live_ad_calls_are_gam_calls(clf: Classifier, url: str, expected: Match) -> None:
+    assert clf.classify(url) == expected
+
+
+def test_vendor_for_code_remembers_each_code_including_misses(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    c = Classifier.load_default()
+    assert c.vendor_for_code("kueezrtb") == "Kueez"  # found by vendor name
+    assert c.vendor_for_code("nosuchbidder") is None
+    searches = 0
+    real_norm = classifier_module._norm
+
+    def counting_norm(name: str) -> str:
+        nonlocal searches
+        searches += 1
+        return real_norm(name)
+
+    monkeypatch.setattr(classifier_module, "_norm", counting_norm)
+    for _ in range(50):
+        assert c.vendor_for_code("kueezrtb") == "Kueez"
+        assert c.vendor_for_code("NoSuchBidder") is None  # the same code in another case
+    assert searches == 0
+
+
+def test_a_reloaded_classifier_does_not_inherit_the_old_cache() -> None:
+    """The Admin reload builds a new Classifier, so the cache dies with the old one."""
+    old = Classifier.from_dict(
+        {
+            "rules": [
+                {"vendor": "Zed Media", "category": "ssp", "match": {"host_suffix": "z.example"}}
+            ]
+        }
+    )
+    assert old.vendor_for_code("zedmedia") == "Zed Media"
+    assert old.vendor_for_code("acmeco") is None
+    new = Classifier.from_dict(
+        {
+            "rules": [
+                {"vendor": "Acme Co", "category": "ssp", "match": {"host_suffix": "a.example"}}
+            ],
+            "bidder_codes": {"zedmedia": "Zed Direct"},
+        }
+    )
+    assert new.vendor_for_code("acmeco") == "Acme Co"
+    assert new.vendor_for_code("zedmedia") == "Zed Direct"
+    assert old.vendor_for_code("zedmedia") == "Zed Media"  # each keeps its own answers

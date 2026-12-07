@@ -37,11 +37,17 @@ Joins to the network (`requests`, `parsed`), each with the rule it used:
                                   auction id (join "tid"), else inside the auction's window
                                   ("time"); seats from the parsed response
                                   (`ext.responsetimemillis`, seatbid)
-    GAM                           the /gampad/ads request carrying the auction's hb_adid for
-                                  the ad unit ("hb_adid"), else the request for the GPT slot's
+    GAM                           the /gampad/ads or /gampad/live/ads request (display, or
+                                  video on pubads) carrying the auction's hb_adid for the ad
+                                  unit ("hb_adid"), else the request for the GPT slot's
                                   path right after GPT's slotRequested ("unit+time")
     render / viewable             GPT slotRenderEnded and impressionViewable for the same
                                   element after that slotRequested
+
+An auction the hooks only saw part of is kept, with `partial` naming what is missing
+("auctionInit": a late attach; "auctionEnd": the capture stopped first). It starts at its init,
+else at the first event seen; without an init its length is unknown. A whole auction has no
+`partial` key.
 
 Runs without hook auctions fall back to the timing-based grouping in `find_auctions` (a burst
 of bid requests and GAM calls): every field the network can't tell is left empty and the
@@ -87,12 +93,25 @@ NEXT_AUCTION_CAP_S = 60.0  # how far after auctionEnd GAM and render events may 
 OUTCOME_ORDER = ("won", "bid", "late", "rejected", "timeout", "no_bid", "error", "no_response")
 
 
+# A GAM ad call: display (GPT), video (IMA on pubads, which the rules class as "video") and the
+# live ad endpoint. All carry the auction's hb_* targeting, so all join the same way.
+GAM_AD_CATEGORIES = ("ad_server", "video")
+GAM_AD_PATHS = ("/gampad/ads", "/gampad/live/ads")
+
+
 def _is_bid(r: Mapping[str, Any]) -> bool:
     return r["category"] in BID_CATEGORIES and r["resource_type"] in BID_RESOURCE_TYPES
 
 
 def _is_gam_ad(r: Mapping[str, Any]) -> bool:
-    return r["category"] == "ad_server" and "/gampad/ads" in (r["url"] or "")
+    url = r["url"] or ""
+    return r["category"] in GAM_AD_CATEGORIES and any(p in url for p in GAM_AD_PATHS)
+
+
+def _gam_ad_sql(alias: str) -> str:
+    """`_is_gam_ad` as a SQL condition on `alias` (a `requests` row)."""
+    paths = " OR ".join(f"instr({alias}.url, '{p}') > 0" for p in GAM_AD_PATHS)
+    return f"{alias}.category IN {GAM_AD_CATEGORIES!r} AND ({paths})"
 
 
 def _is_pbs(r: Mapping[str, Any]) -> bool:
@@ -233,13 +252,14 @@ def _load(db: sqlite3.Connection, session_id: int) -> dict[str, Any]:
         e["data"] = _data(_json(e.pop("payload"))) if e["type"] in _PAYLOAD_TYPES else {}
     requests = _dicts(
         db.execute(
-            """SELECT q.id, q.run_id, q.cdp_session_id, q.wall_time, q.duration_ms, q.method,
-                      q.url, q.host, q.resource_type, q.vendor, q.category, q.status, q.outcome,
-                      q.canceled
-               FROM requests q JOIN runs u ON u.id = q.run_id
-               WHERE u.session_id = ? AND q.kind = 'http' AND q.wall_time IS NOT NULL
-               AND q.category IN ('ssp', 'prebid_server', 'ad_server')
-               ORDER BY q.wall_time, q.id""",
+            f"""SELECT q.id, q.run_id, q.cdp_session_id, q.wall_time, q.duration_ms, q.method,
+                       q.url, q.host, q.resource_type, q.vendor, q.category, q.status,
+                       q.outcome, q.canceled
+                FROM requests q JOIN runs u ON u.id = q.run_id
+                WHERE u.session_id = ? AND q.kind = 'http' AND q.wall_time IS NOT NULL
+                AND (q.category IN ('ssp', 'prebid_server', 'ad_server')
+                     OR ({_gam_ad_sql("q")}))
+                ORDER BY q.wall_time, q.id""",
             (session_id,),
         )
     )
@@ -293,7 +313,7 @@ def _bid_from_event(e: Mapping[str, Any], t0: float, late: bool = False) -> dict
     meta = d.get("meta") if isinstance(d.get("meta"), dict) else {}
     assert isinstance(meta, dict)
     adomain = meta.get("advertiserDomains") or []
-    return {
+    bid: dict[str, Any] = {
         "cpm": e["cpm"],
         "currency": e["currency"],
         "size": e["size"],
@@ -311,6 +331,9 @@ def _bid_from_event(e: Mapping[str, Any], t0: float, late: bool = False) -> dict
         "original_cpm": _number(d.get("originalCpm")),
         "original_currency": d.get("originalCurrency"),
     }
+    if d.get("requestId"):  # the bidId Prebid sent: the imp id the bidder's own bid answers
+        bid["request_id"] = str(d["requestId"])
+    return bid
 
 
 def _number(value: Any) -> float | None:
@@ -318,7 +341,7 @@ def _number(value: Any) -> float | None:
 
 
 def _network_bid(b: Mapping[str, Any]) -> dict[str, Any]:
-    return {
+    bid: dict[str, Any] = {
         "cpm": b.get("price"),
         "currency": b.get("currency"),
         "size": b.get("size"),
@@ -332,6 +355,11 @@ def _network_bid(b: Mapping[str, Any]) -> dict[str, Any]:
         "creative_id": b.get("crid"),
         "source": "network",
     }
+    # The id the bid answers, when the stored response has one (`_pair_bid` pairs on it).
+    imp_id = _imp_id(b)
+    if imp_id:
+        bid["bid_id"] = imp_id
+    return bid
 
 
 def _vendor(classifier: Classifier, code: str | None) -> str | None:
@@ -473,21 +501,39 @@ def _seat_cpm(seat: Mapping[str, Any]) -> float | None:
 SAME_PRICE_TOLERANCE = 0.005
 
 
-def _pair_bid(bid: Mapping[str, Any], network: list[dict[str, Any]]) -> dict[str, Any] | None:
-    """The network bid a hook bid came from: same creative id where both sides have one,
-    else same size, else the only bid; the closest price among those. None when nothing
+def _imp_id(network_bid: Mapping[str, Any]) -> str | None:
+    """The id a bidder's own bid answers (OpenRTB `impid`, stored by bids.py as `bid_id`)."""
+    found = network_bid.get("bid_id") or network_bid.get("impid")
+    return str(found) if found else None
+
+
+def _pair_bid(
+    bid: Mapping[str, Any], network: list[dict[str, Any]], via: str = "bidder"
+) -> dict[str, Any] | None:
+    """The network bid a hook bid came from. The id it answers comes first: Prebid's
+    `requestId` is the imp id of a client adapter's request, and a Prebid Server response
+    names its imps by ad unit code (`via` "pbs"). An id that matches nothing proves little,
+    so then: same creative id where both sides have one, else same size, else the only bid.
+    The closest price decides only among bids the rules above leave tied. None when nothing
     pairs safely (better no "bidder's bid" than the wrong one)."""
     priced = [n for n in network if n.get("cpm") is not None]
-    crid = bid.get("creative_id")
-    if crid is not None and any(n.get("creative_id") is not None for n in priced):
-        group = [n for n in priced if str(n.get("creative_id")) == str(crid)]
-    elif bid.get("size") and any(n.get("size") for n in priced):
-        group = [n for n in priced if n.get("size") == bid["size"]]
-    else:
-        group = priced if len(priced) == 1 else []
+    ids = {str(x) for x in (bid.get("request_id"), bid.get("unit") if via == "pbs" else None) if x}
+    group = [n for n in priced if _imp_id(n) in ids] or _same_creative_or_size(bid, priced)
     if not group or bid.get("cpm") is None:
         return None
     return min(group, key=lambda n: abs(float(n["cpm"]) - float(bid["cpm"])))
+
+
+def _same_creative_or_size(
+    bid: Mapping[str, Any], priced: list[dict[str, Any]]
+) -> list[dict[str, Any]]:
+    """The bids that could be this one when no id says so."""
+    crid = bid.get("creative_id")
+    if crid is not None and any(n.get("creative_id") is not None for n in priced):
+        return [n for n in priced if str(n.get("creative_id")) == str(crid)]
+    if bid.get("size") and any(n.get("size") for n in priced):
+        return [n for n in priced if n.get("size") == bid["size"]]
+    return priced if len(priced) == 1 else []
 
 
 def price_step(
@@ -511,7 +557,7 @@ def _price_bids(bidder: dict[str, Any], network: list[dict[str, Any]], via: str)
     """Give each of the bidder's hook bids its `bidder_bid` and `price_step`, in place (the
     same dicts are the seat's `hook_bid` and the unit's winner, so they all show it)."""
     for bid in bidder["bids"]:
-        net = _pair_bid(bid, network)
+        net = _pair_bid(bid, network, via)
         if net is not None:
             bidder_bid = {"cpm": net["cpm"], "currency": net["currency"], "via": via}
         elif bid.get("original_cpm") is not None:
@@ -638,6 +684,7 @@ def _new_auction(aid: str, e: Mapping[str, Any]) -> dict[str, Any]:
         "target": e["cdp_session_id"] or "",
         "instance": e["instance"],
         "version": e["library_version"],
+        "first": e,  # events come in time order: where an auction that missed its init starts
         "init": None,
         "end": None,
         "units": {},
@@ -747,7 +794,31 @@ def _collect(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
         aid = bid.get("auctionId") or (ad_ids.get(str(ad_id)) if ad_id else None)
         if aid and aid in auctions:
             auctions[aid]["renders"].append({**e, "ad_id": str(ad_id) if ad_id else None})
-    return [a for a in auctions.values() if a["init"] is not None or a["end"] is not None]
+    # Keep every auction the hooks saw. A late attach misses the init, a capture stopped
+    # mid-auction misses the end, and both together leave only the bids; `partial` says so.
+    for a in auctions.values():
+        if a["init"] is None and a["end"] is None:
+            _units_from_bids(a)
+    return list(auctions.values())
+
+
+def _units_from_bids(a: dict[str, Any]) -> None:
+    """An auction with neither init nor end names no ad units; its bid events still do."""
+    codes: list[str | None] = [e["ad_unit"] for e in a["wins"]]
+    for b in a["bidders"].values():
+        codes.extend(b["units"])
+        codes.extend(
+            e["ad_unit"] for e in (*b["bids"], *b["no_bids"], *b["timeouts"], *b["rejected"])
+        )
+    for code in dict.fromkeys(c for c in codes if c):
+        a["units"].setdefault(
+            code, {"code": code, "media_types": [], "sizes": [], "configured": []}
+        )
+
+
+def _start_time(a: Mapping[str, Any]) -> float:
+    """When the auction starts on its time axis: its init, else the first event seen."""
+    return (a["init"] or a["first"])["wall_time"]
 
 
 def _finish_bidder(
@@ -1046,18 +1117,18 @@ def _hook_auctions(
     data: dict[str, Any], idx: _Index, classifier: Classifier
 ) -> list[dict[str, Any]]:
     raw = _collect(data["events"])
-    raw.sort(key=lambda a: (a["init"] or a["end"])["wall_time"])
+    raw.sort(key=_start_time)
     # Next auction start per (target, unit): GAM and render events after it belong to it.
     starts: dict[tuple[str, str], list[float]] = defaultdict(list)
     for a in raw:
-        t = (a["init"] or a["end"])["wall_time"]
+        t = _start_time(a)
         for code in a["units"]:
             starts[(a["target"], code)].append(t)
     refresh_seen: dict[tuple[str, str], int] = defaultdict(int)
 
     finished: list[tuple[dict[str, Any], list[dict[str, Any]]]] = []
     for a in raw:
-        t0 = (a["init"] or a["end"])["wall_time"]
+        t0 = _start_time(a)
         end_t = a["end"]["wall_time"] if a["end"] else None
         win_ids = {str(w["data"].get("adId")) for w in a["wins"] if w["data"].get("adId")}
         bidders = [_finish_bidder(b, t0, end_t, win_ids) for b in a["bidders"].values()]
@@ -1074,11 +1145,11 @@ def _hook_auctions(
     # bidId in the body, then the auction id (TIDs) with the vendor, then vendor + time.
     known = {a["id"] for a, _ in finished}
     for a, bidders in finished:
-        t0 = (a["init"] or a["end"])["wall_time"]
+        t0 = _start_time(a)
         for b in clients(bidders):
             _link_by_bid_id(b, a["target"], idx, t0)
     for a, bidders in finished:
-        t0 = (a["init"] or a["end"])["wall_time"]
+        t0 = _start_time(a)
         for b in clients(bidders):
             _link_by_tid(b, a["id"], a["target"], idx, t0)
     pbs_by_tid: dict[str, list[dict[str, Any]]] = {}
@@ -1089,13 +1160,13 @@ def _hook_auctions(
         idx.claimed.update(r["id"] for r in calls)
         pbs_by_tid[a["id"]] = calls
     for a, bidders in finished:
-        t0 = (a["init"] or a["end"])["wall_time"]
+        t0 = _start_time(a)
         for b in clients(bidders):
             _link_client_requests(b, a["target"], idx, t0, a["id"], known)
 
     out = []
     for a, bidders in finished:
-        t0 = (a["init"] or a["end"])["wall_time"]
+        t0 = _start_time(a)
         end_ev = a["end"]
         end_t = end_ev["wall_time"] if end_ev else None
         init_d = (a["init"] or {}).get("data") or {}
@@ -1219,7 +1290,8 @@ def _hook_auctions(
             "time": t0,
             "end_time": end_t,
             "ended": end_ev is not None,
-            "duration_ms": _ms(end_t, t0),
+            # Without its init the start is only the first event seen, so the length is unknown.
+            "duration_ms": _ms(end_t, t0) if a["init"] is not None else None,
             "timeout_ms": timeout,
             "prebid": {"instance": a["instance"], "version": a["version"]},
             "ad_units": units,
@@ -1228,14 +1300,33 @@ def _hook_auctions(
             "not_requested": sorted(configured - {b["code"] for b in asked}),
             "summary": summary,
         }
+        # Set only on an auction that is missing something, so a whole one reads as it always did.
+        missing = [
+            name for name, ev in (("auctionInit", a["init"]), ("auctionEnd", end_ev)) if ev is None
+        ]
+        if missing:
+            auction["partial"] = missing
         auction["notes"] = _notes(auction)
         out.append(auction)
     return out
 
 
+_PARTIAL_NOTES = {
+    ("auctionInit",): "WinAd did not see auctionInit, usually because the hooks attached after "
+    "the auction began. Times run from the first event seen, and the length is not known.",
+    ("auctionEnd",): "WinAd did not see auctionEnd: the capture stopped, or the page reloaded, "
+    "before the auction closed. Late bids and timeouts are not marked.",
+    ("auctionInit", "auctionEnd"): "WinAd saw neither auctionInit nor auctionEnd, only the bids "
+    "between them. Times run from the first event seen; the length, the timeout, late bids "
+    "and the ad unit targeting are not known.",
+}
+
+
 def _notes(a: dict[str, Any]) -> list[dict[str, str]]:
     """What this auction shows: short, factual lines for the panel under the waterfall."""
     notes: list[dict[str, str]] = []
+    if a.get("partial"):
+        notes.append({"level": "info", "text": _PARTIAL_NOTES[tuple(a["partial"])]})
     s = a["summary"]
     top = s["top_bid"]
     winners = s["winners"]
@@ -1476,28 +1567,26 @@ def count_auctions(db: sqlite3.Connection, session_id: int) -> dict[str, int]:
     to the network.
 
     Hook auctions follow `_collect`: Prebid events with an auction id (render events don't
-    count), kept when the auction has an auctionInit or auctionEnd, in the run of its first
-    event. Inferred auctions are `bursts` over the other runs' anchors (the requests `bursts`
-    groups on: POST Fetch/XHR bid requests and GAM ad calls; other rows never change the
-    count). The SQL predicates mirror `_load`, `_is_bid` and `_is_gam_ad`; a test holds them
-    in step with `stitch_session`. CROSS JOIN keeps SQLite on the session's runs and the
-    (run_id, wall_time) indexes rather than scanning every session's rows by category.
+    count), one auction per id, partial ones too, in the run of its first event. Inferred
+    auctions are `bursts` over the other runs' anchors (the requests `bursts` groups on: POST
+    Fetch/XHR bid requests and GAM ad calls; other rows never change the count). The SQL
+    predicates mirror `_load`, `_is_bid` and `_is_gam_ad`; a test holds them in step with
+    `stitch_session`. CROSS JOIN keeps SQLite on the session's runs and the (run_id,
+    wall_time) indexes rather than scanning every session's rows by category.
     """
     hook = db.execute(
         """SELECT run_id FROM (
                SELECT e.run_id,
                       ROW_NUMBER() OVER (PARTITION BY e.auction_id ORDER BY e.wall_time, e.id)
-                          AS rn,
-                      MAX(e.type IN ('auctionInit', 'auctionEnd'))
-                          OVER (PARTITION BY e.auction_id) AS ended
+                          AS rn
                FROM runs u CROSS JOIN ad_events e ON e.run_id = u.id
                WHERE u.session_id = ? AND e.library = 'prebid' AND e.wall_time IS NOT NULL
                AND e.auction_id IS NOT NULL AND e.auction_id <> ''
                AND e.type NOT IN ('adRenderSucceeded', 'adRenderFailed')
-           ) WHERE rn = 1 AND ended""",
+           ) WHERE rn = 1""",
         (session_id,),
     ).fetchall()
-    gam_ad = "q.category = 'ad_server' AND instr(q.url, '/gampad/ads') > 0"
+    gam_ad = _gam_ad_sql("q")
     anchors = [
         {
             "run_id": r[0],
@@ -1571,6 +1660,7 @@ def list_row(a: Mapping[str, Any]) -> dict[str, Any]:
             else None
         ),
         "wins": len(winners),
+        "partial": list(a.get("partial", [])),
         "gam": s["gam"],
         "rendered": s["rendered"],
         "viewable": s["viewable"],

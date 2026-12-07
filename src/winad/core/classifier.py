@@ -103,6 +103,10 @@ class Classifier:
         self.bidder_codes = {k.lower(): v for k, v in (bidder_codes or {}).items()}
         self.buyers = {b: tuple(h.lower() for h in hosts) for b, hosts in (buyers or {}).items()}
         self._buyer_patterns = [(b, _host_pattern(h)) for b, h in self.buyers.items() if h]
+        # Answers of `vendor_for_code`, misses included, by lower-case code. A rules reload
+        # (Admin, overlay) builds a new Classifier, so a stale answer never outlives its rules;
+        # nothing edits `rules` or `bidder_codes` in place.
+        self._code_vendors: dict[str, str | None] = {}
 
     # Categories whose own hosts can double as their ads.txt seller domain (pubmatic.com).
     _SELLER_CATEGORIES = ("ssp", "video", "ad_server", "ad_library")
@@ -146,16 +150,26 @@ class Classifier:
         return list(dict.fromkeys(r.vendor for r in self.rules))
 
     def vendor_for_code(self, code: str | None) -> str | None:
-        """The vendor behind a Prebid bidder code or PBS seat ("ttd" -> "The Trade Desk")."""
+        """The vendor behind a Prebid bidder code or PBS seat ("ttd" -> "The Trade Desk").
+
+        Callers ask once per event, and a code no rule names scans every vendor with a regex
+        each, so each answer is kept (a miss too)."""
         if not code:
             return None
-        known = self.bidder_codes.get(code.lower())
+        key = code.lower()
+        if key not in self._code_vendors:
+            self._code_vendors[key] = self._find_vendor_for_code(key)
+        return self._code_vendors[key]
+
+    def _find_vendor_for_code(self, code: str) -> str | None:
+        """`vendor_for_code` for a lower-case code, without the cache."""
+        known = self.bidder_codes.get(code)
         if known:
             return known
         # Prebid Server variants of a client bidder ("ix_s2s", "rubicon_s2s") are the same
         # vendor; callers that care about the path read it from the code or the source.
-        base = code.lower().removesuffix("_s2s")
-        if base != code.lower() and base:
+        base = code.removesuffix("_s2s")
+        if base != code and base:
             return self.vendor_for_code(base)
         key = _norm(code)
         for vendor in self.vendors():
