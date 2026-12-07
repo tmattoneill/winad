@@ -6,6 +6,8 @@ import csv
 import sys
 from pathlib import Path
 
+import pytest
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 
 from dashboard_export import export, find_auctions  # noqa: E402
@@ -125,3 +127,37 @@ def test_export_failed_counts_agree_with_the_shared_rule(tmp_path):
     assert column("vendors.csv", "failed") == ["2"]
     assert column("hosts.csv", "failed") == ["2"]
     assert column("auctions.csv", "bid_failed") == ["2"]
+
+
+# -- the store is opened by a properly quoted, read-only URI -----------------------------------
+
+
+def make_store(path: Path) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    store = Store(path)
+    store.begin_session("test", "uri")
+    store.close()
+
+
+def test_a_hash_or_question_mark_in_the_path_still_opens_that_store(tmp_path):
+    folder = tmp_path / "run #1 what?"
+    make_store(folder / "winad.db")
+    export(folder / "winad.db", tmp_path / "out", None)
+    assert (tmp_path / "out" / "sessions.csv").is_file()
+    # An unquoted `#` cuts the URI at "run ", dropping `mode=ro` and creating a stray file there.
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["out", "run #1 what?"]
+
+
+def test_a_missing_store_is_an_error_and_is_not_created(tmp_path):
+    missing = tmp_path / "gone" / "winad.db"
+    with pytest.raises(SystemExit, match="No store at"):
+        export(missing, tmp_path / "out", None)
+    assert not missing.exists() and not missing.parent.exists()
+    assert not (tmp_path / "out").exists()
+
+
+def test_the_store_is_opened_read_only(tmp_path):
+    make_store(tmp_path / "winad.db")
+    before = (tmp_path / "winad.db").read_bytes()
+    export(tmp_path / "winad.db", tmp_path / "out", None)
+    assert (tmp_path / "winad.db").read_bytes() == before

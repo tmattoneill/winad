@@ -162,6 +162,10 @@ capture.
   (`yahoo.co.jp` vs `yahoo.com`), and show the WinAd vendor behind that domain. Matching needs
   ad-context marks: on an old session run `winad analyse` first, or the list says it can't tell.
 - The session store is opened read-only; enrichment never migrates or writes it.
+- A declared domain that cannot be fetched (internationalised, a URL or port, bad characters,
+  too long, an IP address) gets an error snapshot with the reason and the run goes on.
+- `ttl_hours` (default 24) sets each snapshot's expiry. `compare` and `map` flag a snapshot
+  past it as stale and still use it; `winad enrich` always refetches.
 
 ### What ads.txt teaches the classifier
 
@@ -257,6 +261,8 @@ Managing it:
 - Wrapper responses are commercially sensitive. `enrichment.db` and mapping files are never
   committed. Test fixtures use invented numbers.
 - Send a plain `User-Agent` (`winad/<version>`); both APIs reject Python's default.
+- A redirect to another origin (host, port or scheme) keeps only `User-Agent` and `Accept`,
+  so a key sent to one host never follows a redirect to another.
 
 ## Milestones
 

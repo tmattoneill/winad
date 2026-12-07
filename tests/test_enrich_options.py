@@ -14,14 +14,15 @@ import pytest
 from rich.console import Console
 
 from winad.core.classifier import Classifier
-from winad.enrich.cli import (
-    _ads_txt_comparisons,
-    effective_sources,
+from winad.enrich.cli import _ads_txt_comparisons, effective_sources, run_fetch
+from winad.enrich.config import (
+    load_config,
     option_enabled,
     option_list,
-    run_fetch,
+    parse_bool,
+    parse_list,
+    parse_number,
 )
-from winad.enrich.config import load_config
 from winad.enrich.http import Response
 from winad.enrich.session import SessionView
 
@@ -126,3 +127,21 @@ def test_compare_looks_up_whole_domains_not_characters(tmp_path: Path) -> None:
     assert "No ads.txt snapshot for a.example." in text
     assert "No ads.txt snapshot for b.example." in text
     assert text.count("No ads.txt snapshot for") == 2  # not one line per letter
+
+
+def test_option_helpers_live_in_config_and_cli_does_not_re_export_them() -> None:
+    from winad.enrich import cli, config
+
+    for name in ("parse_bool", "parse_number", "parse_list", "option_enabled", "option_list"):
+        assert getattr(config, name).__module__ == "winad.enrich.config"
+    for name in ("FLAG_OPTIONS", "NUMBER_OPTIONS", "LIST_OPTIONS", "TEXT_OPTIONS"):
+        assert hasattr(config, name) and not hasattr(cli, name)
+    assert not any(hasattr(cli, n) for n in ("parse_bool", "parse_number", "parse_list"))
+
+
+def test_parsers_reject_what_the_sources_could_not_read() -> None:
+    assert parse_bool("maybe") is None and parse_bool(2) is None
+    assert parse_number("-1") is None and parse_number("nan") is None
+    assert parse_number(True) is None
+    assert parse_number("12") == 12 and parse_number("1.5") == 1.5
+    assert parse_list(5) is None and parse_list([1]) is None

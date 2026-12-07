@@ -6,6 +6,7 @@ Account IDs are invented. No test touches the network: fetches go through a fake
 from __future__ import annotations
 
 import asyncio
+import time
 from collections import Counter
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from winad.capture.offline import replay_recording
 from winad.cli.main import app
 from winad.core.classifier import Classifier, Rule
 from winad.enrich.adstxt import parse
-from winad.enrich.cli import run_compare, run_fetch, run_map
+from winad.enrich.cli import _ads_txt_comparisons, run_compare, run_fetch, run_map
 from winad.enrich.compare_adstxt import (
     AUTHORISED,
     NO_DOMAIN,
@@ -26,11 +27,14 @@ from winad.enrich.compare_adstxt import (
     NOT_LISTED_BY_HOST,
     compare,
 )
-from winad.enrich.config import SourceConfig
+from winad.enrich.config import EnrichConfig, SourceConfig, load_config
+from winad.enrich.db import EnrichmentDB
 from winad.enrich.http import Response
+from winad.enrich.reference import Snapshot
 from winad.enrich.session import SessionView, declared
 from winad.enrich.sources import Context
 from winad.enrich.sources.ads_txt import fetch as fetch_ads_txt
+from winad.enrich.sources.ads_txt import targets
 from winad.storage.db import Store
 
 pytestmark = pytest.mark.usefixtures("no_network")
@@ -182,6 +186,129 @@ def test_source_follows_redirects_and_reports_bad_lines(tmp_path: Path) -> None:
 
     override = SourceConfig("ads_txt", "ads_txt", {"domains": ["Example.org"]}, tmp_path)
     assert [s.params["domain"] for s in fetch_ads_txt(override, ctx)][0] == "example.org"
+
+
+ODD_DOMAINS = [
+    "bücher.example",  # internationalised name
+    "exa mple.org",  # a space
+    "https://example.org/",  # a URL, not a domain
+    "example.org/ads.txt",
+    "example.org:8080",
+    "user@example.org",
+    "[::1",  # urlsplit rejects it as a broken IPv6 literal
+    "a" * 64 + ".example",  # a label over 63 characters
+    ".".join(["abcdefghij"] * 26) + ".org",  # over 253 characters in all
+    "double..dot.example",
+    "-lead.example",
+    "localhost",  # no dot: not a registrable name
+    "10.0.0.1",  # an address, not a name
+]
+
+
+def test_unusable_domains_are_skipped_with_a_reason_and_the_rest_still_fetch(
+    tmp_path: Path,
+) -> None:
+    fetcher = fake_fetcher(
+        {"https://example.org/ads.txt": Response("u", "u", 200, ADS_TXT.encode())}
+    )
+    cfg = SourceConfig("ads_txt", "ads_txt", {"domains": [*ODD_DOMAINS, "example.org"]}, tmp_path)
+    snaps = fetch_ads_txt(cfg, Context(home=tmp_path, fetcher=fetcher, now=1000.0))
+    assert fetcher.calls == ["https://example.org/ads.txt"]  # type: ignore[attr-defined]
+    *skipped, good = snaps
+    assert good.ok and good.params["domain"] == "example.org"
+    assert len(skipped) == len(ODD_DOMAINS)
+    for snap in skipped:
+        assert snap.error and snap.error.startswith("unusable domain"), snap.error
+        assert snap.raw is None and len(str(snap.params["domain"])) <= 100
+
+
+def test_a_declared_domain_urlsplit_rejects_still_reaches_the_source() -> None:
+    # `_host` used to raise ValueError here, so one odd bid request aborted the whole run.
+    site, app = declared({"site": {"domain": "[::1"}, "app": {"domain": "https://[x/"}})
+    assert site == "[::1" and app == "https://[x/"
+    assert declared({"site": {"domain": "x" * 1000}})[0] == "x" * 300  # kept short
+
+
+def test_run_fetch_survives_odd_domains(tmp_path: Path) -> None:
+    (tmp_path / "enrichment.yaml").write_text(
+        "sources:\n  ads_txt:\n    type: ads_txt\n    domains: 'https://example.org/, [::1, example.org'\n",
+        encoding="utf-8",
+    )
+    fetcher = fake_fetcher(
+        {"https://example.org/ads.txt": Response("u", "u", 200, ADS_TXT.encode())}
+    )
+    con = Console(width=200, no_color=True, record=True)
+    assert run_fetch(con, home=tmp_path, fetcher=fetcher) == 0
+    text = con.export_text()
+    assert "skipped (unusable domain" in text
+    assert text.count("unusable domain") == 2
+    assert fetcher.calls == ["https://example.org/ads.txt"]  # type: ignore[attr-defined]
+    db = EnrichmentDB(tmp_path / "enrichment.db")
+    assert len(db.snapshots("ads_txt")) == 3  # the two skips are recorded beside the fetch
+    db.close()
+
+
+# -- expiry --------------------------------------------------------------------------------
+
+
+def test_ttl_hours_sets_the_expiry_and_a_bad_value_falls_back_to_a_day(tmp_path: Path) -> None:
+    ctx = Context(home=tmp_path, fetcher=fake_fetcher({}), now=1000.0, site_domains=["example.org"])
+    for ttl, hours in ((2, 2), (0.5, 0.5), ("soon", 24), (-3, 24), (None, 24)):
+        cfg = SourceConfig("ads_txt", "ads_txt", {"ttl_hours": ttl}, tmp_path)
+        (snap,) = fetch_ads_txt(cfg, ctx)
+        assert snap.expires_at == 1000.0 + hours * 3600, ttl
+
+
+def stored_comparison(tmp_path: Path, expires_at: float) -> str:
+    db = EnrichmentDB(tmp_path / "enrichment.db")
+    db.add(
+        Snapshot(
+            "ads_txt",
+            "ads_txt",
+            {"domain": "example.org", "file": "ads.txt"},
+            1000.0,
+            raw=ADS_TXT.encode(),
+            url="https://example.org/ads.txt",
+            final_url="https://example.org/ads.txt",
+            status=200,
+            expires_at=expires_at,
+        )  # fmt: skip
+    )
+    db.close()
+    cfg: EnrichConfig = load_config(tmp_path)
+    src = SourceConfig("ads_txt", "ads_txt", {}, tmp_path)
+    con = Console(width=200, no_color=True, record=True)
+    assert _ads_txt_comparisons(
+        con, cfg, src, view(site_domains=Counter({"example.org": 1})), Classifier.load_default()
+    )
+    return con.export_text()
+
+
+def test_compare_flags_a_snapshot_past_its_expiry(tmp_path: Path) -> None:
+    text = stored_comparison(tmp_path, expires_at=2000.0)
+    assert "stale" in text and "winad enrich" in text
+
+
+def test_compare_does_not_flag_a_snapshot_within_its_expiry(tmp_path: Path) -> None:
+    assert "stale" not in stored_comparison(tmp_path, expires_at=time.time() + 3600)
+
+
+def test_a_snapshot_with_no_expiry_is_never_stale(tmp_path: Path) -> None:
+    assert "stale" not in stored_comparison(tmp_path, expires_at=None)  # type: ignore[arg-type]
+
+
+def test_domain_options_given_as_one_comma_string_are_split(tmp_path: Path) -> None:
+    ctx = Context(home=tmp_path, fetcher=fake_fetcher({}), site_domains=["seen.example"])
+    cfg = SourceConfig(
+        "ads_txt", "ads_txt",
+        {"domains": "A.example,b.example", "app_domains": "c.example d.example"}, tmp_path,
+    )  # fmt: skip
+    assert targets(cfg, ctx) == [
+        ("a.example", "ads.txt"),
+        ("b.example", "ads.txt"),
+        ("c.example", "app-ads.txt"),
+        ("d.example", "app-ads.txt"),
+    ]
 
 
 # -- comparisons ---------------------------------------------------------------------------

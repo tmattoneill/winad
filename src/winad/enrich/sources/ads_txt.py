@@ -14,28 +14,61 @@ Runs without enrichment.yaml, but only when the user runs `winad enrich`. To tur
 
 from __future__ import annotations
 
+import ipaddress
+import re
 from typing import TYPE_CHECKING
 
 from winad.enrich.adstxt import parse
-from winad.enrich.config import SourceConfig
+from winad.enrich.config import SourceConfig, option_list, parse_number
 from winad.enrich.reference import Snapshot
 
 if TYPE_CHECKING:
     from winad.enrich.sources import Context
 
-TTL_SECONDS = 24 * 3600
+TTL_HOURS = 24
+MAX_DOMAIN = 253
+MAX_LABEL = 63
+LABEL = re.compile(r"[a-z0-9_]([a-z0-9_-]*[a-z0-9_])?")
 
 
-def _as_list(value: object) -> list[str]:
-    if not value:
-        return []
-    return [str(v).lower() for v in (value if isinstance(value, list) else [value])]
+def _domains(value: object) -> list[str]:
+    return [d.lower() for d in option_list(value)]
+
+
+def domain_problem(domain: str) -> str | None:
+    """Why a declared domain can't be fetched as `https://<domain>/ads.txt`, or None if it can.
+    Bid requests and enrichment.yaml hold whatever someone typed, and one odd value must skip
+    its own fetch, not stop the run."""
+    if not domain:
+        return "empty"
+    if len(domain) > MAX_DOMAIN:
+        return f"longer than {MAX_DOMAIN} characters"
+    if not domain.isascii():
+        return "not ASCII (internationalised names are not fetched)"
+    if any(c in domain for c in "/?#@:"):
+        return "a URL or port, not a bare domain"
+    labels = domain.split(".")
+    if any(not label for label in labels):
+        return "has an empty part between dots"
+    if any(len(label) > MAX_LABEL for label in labels):
+        return f"has a part longer than {MAX_LABEL} characters"
+    if not all(LABEL.fullmatch(label) for label in labels):
+        return "has characters a domain cannot hold"
+    try:
+        ipaddress.ip_address(domain)
+    except ValueError:
+        pass
+    else:
+        return "an IP address, not a domain"
+    if len(labels) < 2:
+        return "not a registrable domain (no dot)"
+    return None
 
 
 def targets(cfg: SourceConfig, ctx: Context) -> list[tuple[str, str]]:
     """(domain, file name) pairs to fetch."""
-    sites = _as_list(cfg.options.get("domains")) or ctx.site_domains
-    apps = _as_list(cfg.options.get("app_domains")) or [
+    sites = _domains(cfg.options.get("domains")) or ctx.site_domains
+    apps = _domains(cfg.options.get("app_domains")) or [
         d for d in ctx.app_domains if not d.startswith("(")
     ]
     pairs = [(d, "ads.txt") for d in sites] + [(d, "app-ads.txt") for d in apps]
@@ -43,9 +76,23 @@ def targets(cfg: SourceConfig, ctx: Context) -> list[tuple[str, str]]:
 
 
 def fetch(cfg: SourceConfig, ctx: Context) -> list[Snapshot]:
-    ttl = float(cfg.options.get("ttl_hours", TTL_SECONDS / 3600)) * 3600
+    hours = parse_number(cfg.options.get("ttl_hours"))
+    ttl = (TTL_HOURS if hours is None else hours) * 3600
     snaps = []
     for domain, name in targets(cfg, ctx):
+        problem = domain_problem(domain)
+        if problem:
+            # Recorded like any failed fetch, so `winad enrich` shows it and the run goes on.
+            snaps.append(
+                Snapshot(
+                    cfg.name,
+                    cfg.type,
+                    {"domain": domain[:100], "file": name},
+                    ctx.now,
+                    error=f"unusable domain: {problem}",
+                )  # fmt: skip
+            )
+            continue
         url = f"https://{domain}/{name}"
         resp = ctx.fetcher(url, {})
         snap = Snapshot(

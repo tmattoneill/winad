@@ -6,6 +6,9 @@ import json
 import sys
 import tomllib
 from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
 
 from winad import __version__
 
@@ -45,3 +48,48 @@ def test_versions_agree() -> None:
     project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
     ui = json.loads((ROOT / "ui" / "package.json").read_text(encoding="utf-8"))
     assert project["version"] == ui["version"] == __version__
+
+
+class FakeProcess:
+    """Just enough of a psutil process for `measure`."""
+
+    pid = 4242
+
+    def __init__(self, addresses: list[str]) -> None:
+        self.connections = [
+            SimpleNamespace(raddr=SimpleNamespace(ip=a, port=443)) for a in addresses
+        ]
+        self.connections.append(SimpleNamespace(raddr=()))  # a listening socket
+
+    def create_time(self) -> float:
+        return 1.0
+
+    def name(self) -> str:
+        return "Medal.exe"
+
+    def cmdline(self) -> list[str]:
+        return ["Medal.exe", "--type=renderer"]
+
+    def cpu_times(self) -> SimpleNamespace:
+        return SimpleNamespace(user=1.0, system=0.5)
+
+    def memory_info(self) -> SimpleNamespace:
+        return SimpleNamespace(rss=5 * 1024 * 1024)
+
+    def net_connections(self, kind: str = "tcp") -> list[SimpleNamespace]:
+        return self.connections
+
+
+def test_addresses_count_only_remote_hosts_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    proc = FakeProcess(
+        [
+            "127.0.0.1", "::ffff:127.0.0.1", "192.168.1.20", "::ffff:10.1.2.3", "fe80::1",
+            "8.8.8.8", "::ffff:8.8.8.8", "1.1.1.1", "2606:4700:4700::1111",
+        ]
+    )  # fmt: skip
+    monkeypatch.setattr(slowcheck, "find_processes", lambda patterns: [proc])
+    monkeypatch.setattr(slowcheck, "winad_processes", lambda: [])
+    monkeypatch.setattr(slowcheck, "POLL", 0)
+    result = slowcheck.measure(("Medal.exe",), duration=0.01)
+    # 8.8.8.8 (also seen as ::ffff:8.8.8.8), 1.1.1.1 and the IPv6 one; no loopback or LAN
+    assert result["addresses"] == 3

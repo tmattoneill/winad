@@ -12,7 +12,7 @@ import yaml
 from rich.console import Console
 
 from winad.core.classifier import Classifier
-from winad.enrich.cli import bidder_weights, run_fetch, run_map
+from winad.enrich.cli import bidder_weights, map_report, run_fetch, run_map
 from winad.enrich.mapping import (
     BUILT_IN,
     CHANNEL,
@@ -133,6 +133,34 @@ def test_weights_prefer_impressions() -> None:
     assert bidder_weights(rows) == {"x": 3, "y": 2}
     assert bidder_weights(rows[:1]) == {"x": 10}
     assert bidder_weights([BaselineRow("a", "b", "cpm", 1, bidder="z")]) == {"z": 1}
+
+
+def test_bidders_with_no_rows_for_the_chosen_metric_stay_at_zero() -> None:
+    rows = [
+        BaselineRow("a", "b", "impressions", 3, bidder="x"),
+        BaselineRow("a", "b", "requests", 40, bidder="y"),  # no impressions row
+        BaselineRow("a", "b", "cpm", 1.2, bidder="z"),  # only a price
+        BaselineRow("a", "b", "impressions", 9),  # no bidder: not a bidder
+    ]
+    assert bidder_weights(rows) == {"x": 3, "y": 0, "z": 0}
+    assert bidder_weights(rows[1:3]) == {"y": 40, "z": 0}
+
+
+def test_map_report_lists_a_bidder_that_has_no_impressions(tmp_path: Path, monkeypatch) -> None:
+    monkeypatch.setenv("WINAD_HOME", str(tmp_path))
+    (tmp_path / "rules.yaml").write_text(RULES, encoding="utf-8")
+    (tmp_path / "w.csv").write_bytes((WRAPPER_CSV + "d1,d7,newcomer,cpm,2.5\n").encode())
+    (tmp_path / "mappings").mkdir()
+    (tmp_path / "mappings" / "wrapper.yaml").write_text(yaml.safe_dump(MAPPING), encoding="utf-8")
+    (tmp_path / "enrichment.yaml").write_text(
+        "sources:\n  wrapper: {type: file, path: w.csv}\n", encoding="utf-8"
+    )
+    assert run_fetch(Console(quiet=True), home=tmp_path) == 0
+    report = map_report("wrapper", home=tmp_path, classifier=Classifier.from_yaml(RULES))
+    by_value = {row["value"]: row for row in report["rows"]}
+    assert by_value["newcomer"]["share"] == 0 and by_value["newcomer"]["how"] == UNMAPPED
+    assert "newcomer" in report["unmapped"]  # so `--stub` can offer it
+    assert report["coverage"]["share"] == pytest.approx(0.7)  # no volume, no effect on coverage
 
 
 def test_coverage_excludes_channels_and_ignored(mapping: Mapping, classifier: Classifier) -> None:
