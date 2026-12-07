@@ -8,6 +8,11 @@ import { dedupePages, liveListInterval } from "./pages";
 /** How long an opened request counts as fresh, in ms. */
 const REQUEST_DETAIL_STALE_MS = 30_000;
 
+/** How often the session list refreshes while the tab is visible, in ms. A capture that ends or
+ * starts in another process (`winad capture` in a terminal) shows up in the picker without a
+ * reload. The server keeps the numbers of ended sessions in a cache, so a poll is cheap. */
+export const SESSIONS_POLL_MS = 15_000;
+
 export type SessionRef = number | "latest";
 
 export interface Session {
@@ -245,6 +250,8 @@ export function useSessions() {
     queryKey: keys.sessions,
     queryFn: ({ signal }) => apiGet<{ items: Session[] }>("sessions", undefined, { signal }),
     select: (d) => d.items,
+    refetchInterval: SESSIONS_POLL_MS,
+    refetchOnWindowFocus: true,
   });
 }
 

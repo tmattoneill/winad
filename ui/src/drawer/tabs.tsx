@@ -23,21 +23,35 @@ function KV({ rows }: { rows: [string, ReactNode][] }) {
   );
 }
 
+/** The values of one header. A header sent several times (Set-Cookie) arrives as one string
+ * with the values joined by a newline, which HTML would fold into one line. Split on that
+ * newline only; the values themselves are not touched. */
+export function headerLines(value: unknown): string[] {
+  return String(value).split("\n");
+}
+
 function HeaderTable({ title, set }: { title: string; set: HeaderSet | undefined }) {
-  const entries = Object.entries(set?.headers ?? {});
+  const entries = Object.entries(set?.headers ?? {}).map(([name, value]) => [name, headerLines(value)] as const);
+  const lineCount = entries.reduce((total, [, lines]) => total + lines.length, 0);
   return (
     <section className="drawer-section">
       <h3>
-        {title} <span className="mute">{entries.length}</span>
+        {title} <span className="mute">{lineCount}</span>
       </h3>
       {entries.length === 0 ? (
         <div className="mute">None captured.</div>
       ) : (
         <dl className="kv headers">
-          {entries.map(([k, v]) => (
-            <div key={k} className="kv-row">
-              <dt>{k}</dt>
-              <dd>{String(v)}</dd>
+          {entries.map(([name, lines]) => (
+            <div key={name} className="kv-row">
+              <dt>{name}</dt>
+              <dd>
+                {lines.map((line, i) => (
+                  <div key={i} className="header-line">
+                    {line}
+                  </div>
+                ))}
+              </dd>
             </div>
           ))}
         </dl>

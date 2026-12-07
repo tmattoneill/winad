@@ -132,6 +132,11 @@
   font-family: var(--font-mono);
 }
 
+/* One line per value of a repeated header; an empty value keeps its row height. */
+.header-line {
+  min-height: 1.2em;
+}
+
 .wrap {
   overflow-wrap: anywhere;
   white-space: normal;

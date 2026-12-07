@@ -114,10 +114,25 @@ export interface HookBid {
   wall_time: number | null;
 }
 
+/** Where a creative's markup came from: the bid's own `adm`, a VAST URL in the bid, the Prebid
+ * Server cache (hook-reported), or Google Ad Manager's response. */
+export type MarkupSource = "adm" | "vast_url" | "vast_cache" | "gam";
+
+export interface CreativeMarkup {
+  id: string;
+  kind: "html" | "vast";
+  /** Always sent by `/api/creatives/{sha}`. Optional here only until the Creatives screen
+   * test's fixture (`screens/creatives/Creatives.test.tsx`) carries it; then drop the `?`. */
+  source?: MarkupSource;
+  text: string;
+  length: number;
+  clipped: boolean;
+}
+
 export interface CreativeDetail {
   session_id: number;
   item: Creative;
-  markup: { id: string; kind: "html" | "vast"; text: string; length: number; clipped: boolean } | null;
+  markup: CreativeMarkup | null;
   requests: CreativeRequest[];
   bids: HookBid[];
   images: Creative[];

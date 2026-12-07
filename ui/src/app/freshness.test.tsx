@@ -55,14 +55,17 @@ describe("invalidateSessionData", () => {
 
 let live: boolean;
 let captureState: string;
+let serverUp: boolean;
 
 beforeEach(() => {
   live = true;
   captureState = "idle";
+  serverUp = true;
   useScope.setState({ ...initial, session: 1 }, true);
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
+      if (!serverUp) throw new TypeError("Failed to fetch");
       if (url.includes("/summary")) return new Response(JSON.stringify({ session: { id: 1, live } }), { status: 200 });
       if (url.includes("capture/status")) return new Response(JSON.stringify({ state: captureState, running: false, session_id: 1 }), { status: 200 });
       return new Response("{}", { status: 200 });
@@ -108,6 +111,16 @@ describe("useRefreshAfterCapture", () => {
     expect(requestStale(client)).toBe(false); // the session was already over when the page loaded
     captureState = "ended";
     await refetch(client, "capture-status");
+    expect(requestStale(client)).toBe(true);
+  });
+
+  it("refreshes what was opened when the server comes back after a gap", async () => {
+    const client = await mount();
+    serverUp = false;
+    await refetch(client, "summary");
+    expect(requestStale(client)).toBe(false); // the gap alone changes nothing
+    serverUp = true;
+    await refetch(client, "summary");
     expect(requestStale(client)).toBe(true);
   });
 

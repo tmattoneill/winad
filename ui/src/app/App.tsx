@@ -8,6 +8,8 @@ import EmptyState from "../components/EmptyState";
 import ErrorState from "../components/ErrorState";
 import Drawer from "../drawer/Drawer";
 import Admin from "../screens/admin/Admin";
+import CaptureControl from "../screens/live/CaptureControl";
+import ErrorBoundary from "./ErrorBoundary";
 import Header from "./Header";
 import Nav from "./Nav";
 import Ticker from "./Ticker";
@@ -45,7 +47,11 @@ function Screen() {
   if (sessions.data && sessions.data.length === 0) {
     return (
       <EmptyState title="No sessions yet">
-        Capture one with <span className="mono">winad capture</span>, then reload.
+        Nothing has been captured. Start a capture here, or run <span className="mono">winad capture</span> in a
+        terminal; this page picks the session up by itself.
+        <div className="empty-capture">
+          <CaptureControl />
+        </div>
       </EmptyState>
     );
   }
@@ -59,6 +65,20 @@ function Screen() {
   return <Component />;
 }
 
+/** The active screen, with its own error boundary: a screen that fails on odd data leaves the
+ * header and nav working, and gets another try when the user moves to a different screen or
+ * session. */
+function ScreenFrame() {
+  const screen = useScope((s) => s.screen);
+  const session = useScope((s) => s.session);
+  const admin = useScope((s) => s.admin);
+  return (
+    <ErrorBoundary scope="screen" resetKeys={[screen, session, admin]}>
+      <Screen />
+    </ErrorBoundary>
+  );
+}
+
 export default function App() {
   useUrlSync();
   useHotkeys();
@@ -69,7 +89,7 @@ export default function App() {
       <Header />
       <Nav />
       <main className="shell-main">
-        <Screen />
+        <ScreenFrame />
       </main>
       <Drawer />
       <Ticker />

@@ -29,18 +29,30 @@ export function parseSession(value: string | undefined): SessionRef | null {
   return /^\d+$/.test(value) ? Number(value) : null;
 }
 
+/** `decodeURIComponent` that never throws: a stray `%` in a pasted link must not blank the page.
+ * Each run of valid escapes decodes on its own; anything else stays as typed. */
+export function safeDecode(text: string): string {
+  return text.replace(/(?:%[0-9a-fA-F]{2})+/g, (run) => {
+    try {
+      return decodeURIComponent(run);
+    } catch {
+      return run;
+    }
+  });
+}
+
 /** Parse a router location (pathname and search of the hash part). */
 export function parseLocation(pathname: string, search: string): Route {
   const parts = pathname.split("/").filter(Boolean);
   if (parts[0] === "admin") {
-    const tab = parts[1] ? decodeURIComponent(parts[1]) : DEFAULT_ADMIN_TAB;
+    const tab = parts[1] ? safeDecode(parts[1]) : DEFAULT_ADMIN_TAB;
     return { session: null, screen: DEFAULT_SCREEN, q: "", run: null, auction: null, admin: tab };
   }
   let session: SessionRef | null = null;
   let screen = DEFAULT_SCREEN;
   if (parts[0] === "s") {
     session = parseSession(parts[1]);
-    if (parts[2]) screen = decodeURIComponent(parts[2]);
+    if (parts[2]) screen = safeDecode(parts[2]);
   }
   const params = new URLSearchParams(search);
   const runText = params.get("run");

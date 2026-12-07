@@ -1,11 +1,13 @@
 // Footer ticker: session totals from /api/sessions/{id}/summary and the open findings counts
 // from /api/sessions/{id}/findings (spec section 2, Brief mock). Refreshes while the session is
-// live. Failed requests and console errors are on the nav (Console badge) and the screens.
+// live; says so, in red, when the server stops answering. Failed requests and console errors are
+// on the nav (Console badge) and the screens.
 
 import { useSummary } from "../api/core";
 import Money from "../components/Money";
 import { fmtDuration, fmtInt, fmtPct } from "../components/format";
 import { auctionsTitle, useShellCounts } from "./counts";
+import { SERVER_DOWN_TITLE, useServerReachable } from "./serverStatus";
 import { useScope } from "./store";
 
 export default function Ticker() {
@@ -13,11 +15,25 @@ export default function Ticker() {
   const setScreen = useScope((s) => s.setScreen);
   const summary = useSummary(session);
   const counts = useShellCounts();
+  const reachable = useServerReachable();
   const s = summary.data;
-  if (!s) return <footer className="shell-footer">{summary.isError ? "summary unavailable" : ""}</footer>;
+  // Shown first, ahead of the last known numbers, which stay so the user sees where it stopped.
+  const notice = reachable ? null : (
+    <span className="crit" role="alert" title={SERVER_DOWN_TITLE}>
+      ● server not reachable, retrying
+    </span>
+  );
+  if (!s) {
+    return (
+      <footer className="shell-footer">
+        {notice ?? (summary.isError ? "summary unavailable" : "")}
+      </footer>
+    );
+  }
   const money = s.observed_value.values;
   return (
     <footer className="shell-footer">
+      {notice}
       <span>{fmtDuration(s.duration_s)}</span>
       <span>
         req <b>{fmtInt(s.requests)}</b>
