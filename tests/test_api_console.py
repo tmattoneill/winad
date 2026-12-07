@@ -178,6 +178,7 @@ def test_grouped_counts_and_order(syn: tuple[TestClient, int, dict]) -> None:
     assert groups[3]["message"].startswith("render took")
     cors = next(g for g in groups if "CORS policy" in g["message"])
     assert cors["count"] == 2 and cors["linked"] == 2
+    assert cors["failed_linked"] == 2  # a CORS block is a failed request
     assert cors["target"] == "ad page" and cors["ad_context"]
     assert cors["requests"][0]["host"] == "api.rlcdn.com"
     assert cors["requests"][0]["state"] == "CORS MissingAllowOriginHeader"

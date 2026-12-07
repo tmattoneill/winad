@@ -546,6 +546,10 @@ def group_entries(
                 "first_seen": min(times) if times else None,
                 "last_seen": max(times) if times else None,
                 "linked": sum(1 for e in items if e.request is not None),
+                # Counted over every linked request, not just the slots listed below.
+                "failed_linked": sum(
+                    1 for e in items if e.request is not None and e.request["failed"]
+                ),
                 "requests": sorted(linked.values(), key=lambda s: -s["count"])[:LINKED_SHOWN],
                 "histogram": histogram(times, start, end, HIST_BINS),
                 "first_entry": first.row["id"],

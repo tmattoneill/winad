@@ -101,6 +101,14 @@ def test_run_must_be_ascii_digits(tmp_path: Path, dist: Path, bad: str) -> None:
     assert r.json()["error"] == "bad_request"
 
 
+@pytest.mark.parametrize("bad", ["²", "٣"])
+def test_console_run_must_be_ascii_digits(tmp_path: Path, dist: Path, bad: str) -> None:
+    db, [sid] = synthetic_db(tmp_path)
+    client = TestClient(create_app(db, TOKEN, ui_dist=dist))
+    r = client.get(f"/api/sessions/{sid}/console", params={"run": bad}, headers=H)
+    assert r.status_code == 400, r.text
+
+
 def test_a_real_run_id_still_filters(tmp_path: Path, dist: Path) -> None:
     db, [sid] = synthetic_db(tmp_path)
     con = raw(db)

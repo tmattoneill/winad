@@ -29,7 +29,7 @@ const list: CreativesResponse = {
 };
 const detail: CreativeDetail = {
   session_id: 3, item: list.items[0]!, requests: [{ id: 7, method: "GET", url: "https://s0.2mdn.net/simgad/1", host: "s0.2mdn.net", status: 200, wall_time: 1, resource_type: "Image", vendor: null }],
-  markup: { id: HTML_ID, kind: "html", text: MARKUP, length: MARKUP.length, clipped: false }, bids: [], images: [],
+  markup: { id: HTML_ID, kind: "html", source: "adm", text: MARKUP, length: MARKUP.length, clipped: false }, bids: [], images: [],
 };
 let empty = false;
 let override: CreativesResponse | null = null;

@@ -69,7 +69,7 @@ def console(request: Request) -> JSONResponse:
     levels = _levels(params.get("level"))
     hide_app = params.get("app") in ("0", "false", "no")
     run_raw = params.get("run")
-    if run_raw and not run_raw.isdigit():
+    if run_raw and not (run_raw.isascii() and run_raw.isdigit()):
         raise BadRequest("run must be a run id.")
     classifier = request.app.state.classifier
     flt = compile_console_query(params.get("q"), classifier.resolve)

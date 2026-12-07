@@ -123,7 +123,7 @@ export interface CreativeMarkup {
   kind: "html" | "vast";
   /** Always sent by `/api/creatives/{sha}`. Optional here only until the Creatives screen
    * test's fixture (`screens/creatives/Creatives.test.tsx`) carries it; then drop the `?`. */
-  source?: MarkupSource;
+  source: MarkupSource;
   text: string;
   length: number;
   clipped: boolean;

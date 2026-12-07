@@ -77,10 +77,12 @@ export function stackLines(stack: StackFrame[] | null | undefined): string[] {
   });
 }
 
-/** How many of a group's linked requests failed. The server lists only the busiest request slots
- * of a group (eight), so when the listed slots hold fewer requests than the group links, the
- * unlisted ones are unknown and `failed` is a floor (`exact` is false). */
-export function failedLinked(g: Pick<ConsoleGroup, "linked" | "requests">): { failed: number; exact: boolean } {
+/** How many of a group's linked requests failed. The server sends the full count as
+ * `failed_linked`. Without it (an older server) the count comes from the listed slots, which are
+ * only the busiest eight, so when they hold fewer requests than the group links the unlisted ones
+ * are unknown and `failed` is a floor (`exact` is false). */
+export function failedLinked(g: Pick<ConsoleGroup, "linked" | "requests" | "failed_linked">): { failed: number; exact: boolean } {
+  if (typeof g.failed_linked === "number") return { failed: g.failed_linked, exact: true };
   let failed = 0;
   let listed = 0;
   for (const r of g.requests) {

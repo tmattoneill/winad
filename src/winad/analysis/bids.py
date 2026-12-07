@@ -54,7 +54,7 @@ from urllib.parse import parse_qs, urlsplit
 from winad.analysis.ids import find_id_sources
 from winad.core.classifier import Classifier
 
-# v6: `currency_defaulted` on each bid, USD for an OpenRTB bid with no `cur`, request sizes only
+# v6: `currency_defaulted` and `bid_id` on each bid, USD for an OpenRTB bid with no `cur`, request sizes only
 # from ad objects; v5: `unpriced` on each bid, Amazon APS bids; v4: advertiser domains in
 # `metaData`
 VERSION = 6
@@ -403,8 +403,9 @@ def normalise_bids(
     """Every bid in a decoded response body, normalised (dollar price, bidder seat, size,
     markup). A bid has a positive price, or is an `unpriced` one whose price is encoded.
     `url` is the bid request's URL and `request` its body (text or decoded), both optional;
-    they drive the endpoint quirks in the module docstring. Includes `markup`,
-    `markup_source` and `bid_id`, which `parse_bid_response` drops before storing."""
+    they drive the endpoint quirks in the module docstring. Includes `markup` and
+    `markup_source`, which `parse_bid_response` drops before storing, and `bid_id`, which it
+    keeps."""
     cents = _in_cents(url)
     sizes = _imp_sizes(request) if request is not None else {}
     found: list[dict[str, Any]] = []
@@ -480,8 +481,9 @@ def parse_bid_response(
                 "warnings": ext.get("warnings"),
             }
     bids = normalise_bids(body, url=url, request=request, classifier=classifier)
+    # `bid_id` stays: auction stitching pairs a hook bid with its network bid on it.
     out["bids"] = [
-        {k: v for k, v in b.items() if k not in ("markup", "markup_source", "bid_id")} for b in bids
+        {k: v for k, v in b.items() if k not in ("markup", "markup_source")} for b in bids
     ]
     out["no_bid"] = not out["bids"]
     return out

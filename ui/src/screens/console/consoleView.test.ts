@@ -110,6 +110,9 @@ describe("console display logic", () => {
     expect(groupNote(cut)).toBe("45 linked requests, at least 8 failed");
     const allFailedCut = group({ count: 50, linked: 50, requests: [slot("/a", 30, true), slot("/b", 10, true)], first_seen: null, last_seen: null, levels: { error: 50 } });
     expect(groupNote(allFailedCut)).toBe("50 linked requests, at least 40 failed");
+    // A server that counts every linked request gives the exact figure.
+    expect(groupNote({ ...cut, failed_linked: 11 })).toBe("45 linked requests, 11 failed");
+    expect(groupNote({ ...allFailedCut, failed_linked: 50 })).toBe("50 linked requests, all failed");
   });
 
   it("formats rates", () => {

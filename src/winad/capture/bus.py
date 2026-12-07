@@ -377,7 +377,24 @@ def ad_event_payload(
         "slots": slots if type_ == "bidRequested" else None,
         "timeout": timeout if isinstance(timeout, int | float) else None,
         "backfill": bool(payload.get("backfill")) if isinstance(payload, dict) else False,
+        **_hook_notes(library, type_, payload),
     }
+
+
+def _hook_notes(library: str, type_: str, payload: Any) -> dict[str, Any]:
+    """What the Live tail needs to show a hook event capture could not keep whole: a dropped
+    stub's reason and size, or what was cut from an oversized event (see capture/adevents.py).
+    Only present when there is something to say, so ordinary events stay the same size."""
+    if not isinstance(payload, dict):
+        return {}
+    if library == "winad" and type_ == "hookDropped":
+        keys = ("reason", "bytes", "lib", "type")
+        return {"dropped": {k: payload[k] for k in keys if k in payload}}
+    cut = payload.get("truncated")
+    if isinstance(cut, dict):
+        keys = ("original_bytes", "limit_bytes", "fields")
+        return {"truncated": {k: cut[k] for k in keys if k in cut}}
+    return {}
 
 
 def ad_event_event(record: AdEventRecord, run_id: int) -> dict[str, Any]:

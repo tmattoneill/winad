@@ -539,8 +539,8 @@ def build(
         )
         if m["size"] and "x" in m["size"]:
             a, _, b = m["size"].partition("x")
-            item["width"] = int(a) if a.isdigit() else None
-            item["height"] = int(b) if b.isdigit() else None
+            item["width"] = int(a) if a.isascii() and a.isdigit() else None
+            item["height"] = int(b) if b.isascii() and b.isdigit() else None
         item["has_video"] = m["sha256"] in played
         _apply_bid(item, m, hooks, events.get(m["sha256"]))
         item["won"] = len(won.get(m["sha256"], []))

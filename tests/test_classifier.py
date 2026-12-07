@@ -247,6 +247,8 @@ def test_prebid_server_sync_rule_needs_the_prebid_server_shape(
         "https://securepubads.g.doubleclick.net/pcs/activeview?xai=AKAOjs",
         "https://googleads4.g.doubleclick.net/pcs/view?xai=AKAOjs",
         "https://pagead2.googlesyndication.com/pcs/activeview?xai=AKAOjs",
+        "https://securepubads.g.doubleclick.net/pagead/adview?ai=C1x&sigh=abc",
+        "https://securepubads.g.doubleclick.net/pagead/interaction/?ai=C1x&label=click",
     ],
 )
 def test_google_view_pings_are_ad_serving_not_the_gpt_library(clf: Classifier, url: str) -> None:
@@ -313,3 +315,12 @@ def test_a_reloaded_classifier_does_not_inherit_the_old_cache() -> None:
     assert new.vendor_for_code("acmeco") == "Acme Co"
     assert new.vendor_for_code("zedmedia") == "Zed Direct"
     assert old.vendor_for_code("zedmedia") == "Zed Media"  # each keeps its own answers
+
+
+def test_the_gpt_library_itself_is_still_the_gpt_library(clf: Classifier) -> None:
+    for url in (
+        "https://securepubads.g.doubleclick.net/tag/js/gpt.js",
+        "https://securepubads.g.doubleclick.net/pagead/managed/js/gpt/m2025/pubads_impl.js",
+        "https://securepubads.g.doubleclick.net/pagead/adviewer.js",
+    ):
+        assert clf.classify(url) == Match("Google Publisher Tag", "ad_library"), url

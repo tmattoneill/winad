@@ -316,10 +316,15 @@ class Store:
         stats: dict[str, Any] | None = None,
         ended_at: float | None = None,
     ) -> None:
-        self.db.execute(
-            "UPDATE sessions SET ended_at = ?, end_reason = ?, stats = ? WHERE id = ?",
-            (ended_at or time.time(), reason, _json(stats), session_id),
-        )
+        # Merge rather than overwrite: an analysis run during the capture has already written
+        # its stamp (`analysed_at`, parser versions) into these stats.
+        with self.transaction("IMMEDIATE"):
+            self.db.execute(
+                "UPDATE sessions SET ended_at = ?, end_reason = ? WHERE id = ?",
+                (ended_at or time.time(), reason, session_id),
+            )
+            if stats:
+                self._merge_session_stats(session_id, stats)
 
     def begin_run(self, session_id: int, **info: Any) -> int:
         cur = self.db.execute(

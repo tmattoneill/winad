@@ -92,6 +92,8 @@ export interface ConsoleGroup {
   first_seen: number | null;
   last_seen: number | null;
   linked: number;
+  /** Failed requests among all `linked`; older servers leave it out. */
+  failed_linked?: number;
   requests: GroupRequest[];
   histogram: number[];
   first_entry: number;

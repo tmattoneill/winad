@@ -144,6 +144,10 @@ export interface AdEvent {
   slots: number | null;
   timeout: number | null;
   backfill: boolean;
+  /** A `winad` `hookDropped` stub: why capture could not keep the event, and what it was. */
+  dropped?: { reason?: string; bytes?: number; lib?: string; type?: string };
+  /** What capture cut from an oversized hook event. */
+  truncated?: { original_bytes?: number; limit_bytes?: number; fields?: string[] };
 }
 
 export interface ConsoleEvent {

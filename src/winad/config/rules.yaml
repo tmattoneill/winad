@@ -124,11 +124,12 @@ rules:
   - vendor: Google DV360 (VAST)
     category: video
     match: { host_suffix: [bid.g.doubleclick.net], path_contains: [/vast] }
-  # /pcs/ is the view and Active View beacon a rendered creative fires, not the GPT library.
+  # /pcs/ (view and Active View beacons) and /pagead/adview, /pagead/interaction (impression
+  # and click pings) are fired by a rendered creative, not the GPT library.
   # The other Google hosts already reach "Google ads" below; securepubads would stop here.
   - vendor: Google ads
     category: ad_server
-    match: { host_suffix: [securepubads.g.doubleclick.net], path_regex: "^/pcs/" }
+    match: { host_suffix: [securepubads.g.doubleclick.net], path_regex: "^/(pcs/|pagead/(adview|interaction)\\b)" }
   - vendor: Google Publisher Tag
     category: ad_library
     match: { host_suffix: [securepubads.g.doubleclick.net, googletagservices.com] }

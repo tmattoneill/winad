@@ -405,3 +405,15 @@ def test_sizes_still_come_from_impression_banner_video_and_size_lists() -> None:
         "mediaTypes": {"video": {"playerSize": [[1280, 720]]}, "banner": {"sizes": [[300, 600]]}},
     }
     assert _sizes(custom) == ["1280x720", "300x600", "320x50", "970x250"]
+
+
+def test_stored_bids_keep_the_id_they_answer() -> None:
+    # Auction stitching pairs a Prebid hook bid with its network bid on this id.
+    body = json.dumps(
+        {"seatbid": [{"seat": "x", "bid": [{"impid": "2ab3", "price": 1.2, "w": 300, "h": 250}]}]}
+    )
+    parsed = parse_bid_response(body, 200)
+    assert parsed is not None
+    [bid] = parsed["bids"]
+    assert bid["bid_id"] == "2ab3"
+    assert "markup" not in bid and "markup_source" not in bid
