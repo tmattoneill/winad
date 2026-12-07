@@ -5,6 +5,17 @@ into their `project/phase-*.md` doc.
 
 Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](project/phase-1-capture-core.md#build-checklist).
 
+## Code review, 5 Dec ([findings](project/code-review-2026-12-05.md))
+
+- [x] P1 findings 1-11 and P2 findings 12-26 fixed and merged (PRs #3-#12, 7 Dec). Also: a start-up timeout no longer relaunches Medal, and `HEARTBEAT_FAILED` is gone
+- [ ] Re-run `winad analyse` on stored sessions (bid parser v5, VAST parser v3)
+- [ ] A real Medal capture on the VM to check the capture fixes: slow heartbeats and start-up stalls must not close Medal; watch for `startup_errors` in the run stats and `HOOK` lines
+- [ ] P3 findings in the review doc: not started
+- [ ] Follow-ups found while fixing: memoise `Classifier.vendor_for_code` (6.5 s on `/live/bidders` with one unmapped code); the creatives route cache needs the analysis stamp; `analyse_session` should write `analysed_at`; the live summary runs `count_auctions` on every 3 s poll
+- [ ] Small follow-ups: `list_profiles` misses a YAML file that isn't a mapping; `ads_txt` `_as_list` wraps a comma string as one domain; move the enrichment option helpers to `enrich/config.py`; `useAdminMutation` invalidates every query on a dry run; the UI ignores `hookDropped` stubs and `truncated` hook payloads; `project/phase-1-capture-core.md` still describes the old heartbeat
+- [ ] Deferred from P2: `(time, id)` cursors for live lists (finding 15); `run` on the findings, creatives and live routes (finding 21; those screens say "all runs" for now)
+- [ ] Known redaction limits: a `/home/...` `:path` header fails the fixture check without being scrubbed; lower-case `c:/users/...` is not matched
+
 ## Enrichment (optional) ([spec](project/enrichment.md))
 
 - [x] E1 skeleton: `winad/enrich/` config, static registry, `enrichment.db`, reference format, `file` source, `winad enrich` (no-op without config); isolation tests
