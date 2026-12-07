@@ -3,7 +3,8 @@
 
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { apiGet } from "./client";
-import type { QueryEcho, SessionRef } from "./core";
+import { useSessionLive, type QueryEcho, type SessionRef } from "./core";
+import { LIVE_POLL_MS, dedupePages, liveListInterval } from "./pages";
 
 export type Bucket = "error" | "warning" | "info" | "verbose";
 export const BUCKETS: Bucket[] = ["error", "warning", "info", "verbose"];
@@ -126,8 +127,9 @@ export const consoleKeys = {
     ["console", "entries", s, q, o, key] as const,
 };
 
-/** Grouped console messages (one row per normalised message). */
+/** Grouped console messages (one row per normalised message). Refreshes while the session is live. */
 export function useConsoleGroups(session: SessionRef | null, q: string, opts: ConsoleOptions) {
+  const live = useSessionLive(session);
   return useQuery({
     queryKey: consoleKeys.groups(session ?? "latest", q, opts),
     queryFn: ({ signal }) =>
@@ -145,10 +147,13 @@ export function useConsoleGroups(session: SessionRef | null, q: string, opts: Co
       ),
     enabled: session !== null && opts.levels.length > 0,
     placeholderData: keepPreviousData,
+    refetchInterval: live ? LIVE_POLL_MS : false,
   });
 }
 
-/** Console entries in time order, optionally only those of one group, paged. */
+/** Console entries in time order, optionally only those of one group, paged. While the session is
+ * live the loaded pages refetch every few seconds, and an entry that a later page repeats shows
+ * once. */
 export function useConsoleEntries(
   session: SessionRef | null,
   q: string,
@@ -156,6 +161,7 @@ export function useConsoleEntries(
   key: string | null,
   enabled = true,
 ) {
+  const live = useSessionLive(session);
   return useInfiniteQuery({
     queryKey: consoleKeys.entries(session ?? "latest", q, opts, key),
     queryFn: ({ pageParam, signal }) =>
@@ -175,6 +181,8 @@ export function useConsoleEntries(
       ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor,
+    select: dedupePages,
+    refetchInterval: (query) => liveListInterval(live, query.state.data?.pages.length ?? 0),
     enabled: enabled && session !== null && opts.levels.length > 0,
     placeholderData: keepPreviousData,
   });

@@ -58,6 +58,8 @@ beforeEach(() => {
   vi.stubGlobal(
     "fetch",
     vi.fn(async (url: string) => {
+      // The lists ask the summary whether the session is live (to refresh); this one has ended.
+      if (url.includes("/summary")) return new Response(JSON.stringify({ session: { live: false } }), { status: 200 });
       const body = url.includes("group=none") ? entries : grouped;
       return new Response(JSON.stringify(body), { status: 200 });
     }),

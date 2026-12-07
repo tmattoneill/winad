@@ -149,11 +149,16 @@ export interface FindingsResponse {
   health: CaptureHealth;
 }
 
+/** How often the Brief refreshes its findings while the session is live, in ms. */
+export const FINDINGS_POLL_MS = 10_000;
+
 /** Findings for a session. `baseline`: a session id, "none", or null for the default
- * (the previous session with the same profile). Recomputed every 10 s while `live`. */
+ * (the previous session with the same profile). While `live` they are recomputed every
+ * `pollMs` (default 10 s). The server rebuilds them from the whole session on each change, so
+ * a caller that only shows badge counts should pass a long `pollMs`. */
 export function useFindings(
   session: SessionRef | null,
-  opts?: { baseline?: number | "none" | null; live?: boolean },
+  opts?: { baseline?: number | "none" | null; live?: boolean; pollMs?: number },
 ) {
   const baseline = opts?.baseline ?? null;
   return useQuery({
@@ -162,6 +167,6 @@ export function useFindings(
       apiGet<FindingsResponse>(`/api/sessions/${session}/findings`, { baseline: baseline ?? undefined }, { signal }),
     enabled: session !== null,
     staleTime: 30_000,
-    refetchInterval: opts?.live ? 10_000 : false,
+    refetchInterval: opts?.live ? (opts.pollMs ?? FINDINGS_POLL_MS) : false,
   });
 }
