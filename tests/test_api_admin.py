@@ -182,6 +182,26 @@ def test_ignore_hosts_and_buyers(client: TestClient, home: Path) -> None:
     assert client.put("/api/admin/buyers", headers=H, json={"local": [{}]}).status_code == 400
 
 
+@pytest.mark.parametrize("path", ["ignore-hosts", "buyers"])
+@pytest.mark.parametrize(
+    "body", [{}, {"local": None}, {"local": "example.org"}, {"local": {"a": 1}}]
+)
+def test_a_missing_or_non_list_local_is_refused_and_keeps_the_entries(
+    client: TestClient, home: Path, path: str, body: dict
+) -> None:
+    entry = {"ignore-hosts": "keep.example", "buyers": {"buyer": "Keep DSP", "hosts": ["keep.dsp"]}}
+    saved = client.put(f"/api/admin/{path}", headers=H, json={"local": [entry[path]]})
+    assert saved.status_code == 200
+    before = (home / "rules.local.yaml").read_text(encoding="utf-8")
+    r = client.put(f"/api/admin/{path}", headers=H, json=body)
+    assert r.status_code == 400 and "local" in r.json()["message"]
+    assert (home / "rules.local.yaml").read_text(encoding="utf-8") == before
+    assert client.get(f"/api/admin/{path}", headers=H).json()["local"] == [entry[path]]
+    # An explicit empty list still clears the entries, on purpose.
+    assert client.put(f"/api/admin/{path}", headers=H, json={"local": []}).status_code == 200
+    assert client.get(f"/api/admin/{path}", headers=H).json()["local"] == []
+
+
 def test_broken_overlay_file_is_reported_not_overwritten(client: TestClient, home: Path) -> None:
     (home / "rules.local.yaml").write_text("bidder_codes: [oops\n", encoding="utf-8")
     r = client.put("/api/admin/bidders", headers=H, json={"code": "a", "vendor": "A"})
@@ -328,3 +348,101 @@ def test_enrichment_refuses_keys_in_yaml_and_bad_input(client: TestClient, home:
         assert client.put("/api/admin/enrichment/sources", headers=H, json=body).status_code == 400
     assert client.get("/api/admin/mappings/nope", headers=H).status_code == 404
     assert client.get("/api/admin/mappings/ads_txt", headers=H).status_code == 400
+
+
+def _put_source(client: TestClient, name: str, settings: dict | None):
+    body = {"name": name, "settings": settings}
+    return client.put("/api/admin/enrichment/sources", headers=H, json=body)
+
+
+def _post_source(client: TestClient, name: str, settings: dict):
+    body = {"name": name, "settings": settings}
+    return client.post("/api/admin/enrichment/sources", headers=H, json=body)
+
+
+def _source(client: TestClient, name: str) -> dict:
+    sources = client.get("/api/admin/enrichment", headers=H).json()["sources"]
+    return next(s for s in sources if s["name"] == name)
+
+
+def _saved_sources(home: Path) -> dict:
+    return yaml.safe_load((home / "enrichment.yaml").read_text(encoding="utf-8"))["sources"]
+
+
+def test_adding_a_source_with_an_existing_name_is_a_conflict(
+    client: TestClient, home: Path
+) -> None:
+    assert _post_source(client, "wrapper", {"type": "file", "path": "a.csv"}).status_code == 200
+    before = (home / "enrichment.yaml").read_text(encoding="utf-8")
+    r = _post_source(client, "wrapper", {"type": "file", "path": "other.csv"})
+    assert r.status_code == 409 and "wrapper" in r.json()["message"]
+    assert (home / "enrichment.yaml").read_text(encoding="utf-8") == before
+    # Editing stays a separate path: PUT replaces the named source on purpose.
+    assert _put_source(client, "wrapper", {"type": "file", "path": "other.csv"}).status_code == 200
+    assert _source(client, "wrapper")["options"]["path"] == "other.csv"
+    assert _post_source(client, "second", {"type": "file"}).status_code == 200
+
+
+def test_source_options_keep_their_types(client: TestClient, home: Path) -> None:
+    settings = {
+        "type": "ads_txt",
+        "enabled": False,
+        "ttl_hours": 12,
+        "domains": ["a.example", "b.example"],
+        "app_domains": ["c.example"],
+    }
+    assert _put_source(client, "ads_txt", settings).status_code == 200
+    assert _saved_sources(home)["ads_txt"] == settings
+    shown = _source(client, "ads_txt")
+    assert shown["enabled"] is False  # a disabled source stays listed, so it can be switched on
+    assert shown["options"]["domains"] == ["a.example", "b.example"]
+
+
+def test_source_options_from_the_old_form_are_coerced(client: TestClient, home: Path) -> None:
+    old_form = {
+        "type": "ads_txt", "enabled": "false", "ttl_hours": "12", "domains": "a.example, b.example",
+    }  # fmt: skip
+    assert _put_source(client, "ads_txt", old_form).status_code == 200
+    assert _saved_sources(home)["ads_txt"] == {
+        "type": "ads_txt", "enabled": False, "ttl_hours": 12, "domains": ["a.example", "b.example"],
+    }  # fmt: skip
+
+
+@pytest.mark.parametrize(
+    ("option", "value"),
+    [
+        ("enabled", "maybe"),
+        ("enabled", 3),
+        ("enabled", ["x"]),
+        ("ttl_hours", "soon"),
+        ("ttl_hours", True),
+        ("ttl_hours", -1),
+        ("ttl_hours", ["1"]),
+        ("domains", 5),
+        ("domains", [1, 2]),
+        ("domains", [{"a": 1}]),
+        ("app_domains", True),
+        ("path", ["w.csv"]),
+        ("window", {"days": 7}),
+    ],
+)
+def test_wrongly_typed_source_options_are_refused(
+    client: TestClient, home: Path, option: str, value: object
+) -> None:
+    r = _put_source(client, "wrapper", {"type": "file", option: value})
+    assert r.status_code == 400, r.text
+    assert option in r.json()["message"]
+    assert not (home / "enrichment.yaml").exists()
+
+
+def test_old_string_options_in_the_file_show_as_typed_values(
+    client: TestClient, home: Path
+) -> None:
+    (home / "enrichment.yaml").write_text(
+        "sources:\n  ads_txt:\n    type: ads_txt\n    enabled: 'false'\n"
+        "    domains: 'a.example,b.example'\n",
+        encoding="utf-8",
+    )
+    shown = _source(client, "ads_txt")
+    assert shown["enabled"] is False
+    assert shown["options"]["domains"] == ["a.example", "b.example"]

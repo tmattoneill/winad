@@ -13,7 +13,8 @@
     PUT  /api/admin/secrets                    {name, value}          (this machine only)
     DELETE /api/admin/secrets/{name}                                  (this machine only)
     GET  /api/admin/enrichment                 enrichment.yaml sources
-    PUT  /api/admin/enrichment/sources         {name, settings|null}
+    POST /api/admin/enrichment/sources         {name, settings}  add; 409 if the name is taken
+    PUT  /api/admin/enrichment/sources         {name, settings|null}  edit or remove
     GET  /api/admin/mappings/{source}          mapping file sections
     PUT  /api/admin/mappings/{source}          {section, key, value|null}
     GET  /api/admin/mappings/{source}/coverage?session=
@@ -332,10 +333,20 @@ def ignore_hosts(request: Request) -> JSONResponse:
     )
 
 
+def _local_list(body: dict[str, Any]) -> list[Any]:
+    """The `local` entries to save. A body without a list would otherwise erase every local
+    entry and still answer 200, so it is refused; `[]` clears them on purpose."""
+    local = body.get("local")
+    if not isinstance(local, list):
+        raise BadRequest("'local' must be a list ([] clears every local entry).")
+    return local
+
+
 async def put_ignore_hosts(request: Request) -> JSONResponse:
     body = await json_body(request)
+    local = _local_list(body)
     overlay = _load_overlay()
-    overlay["ignore_hosts"] = body.get("local")
+    overlay["ignore_hosts"] = local
     out, _ = _save_overlay(request, overlay)
     return JSONResponse(out)
 
@@ -356,8 +367,9 @@ def buyers(request: Request) -> JSONResponse:
 
 async def put_buyers(request: Request) -> JSONResponse:
     body = await json_body(request)
+    local = _local_list(body)
     overlay = _load_overlay()
-    overlay["buyers"] = body.get("local")
+    overlay["buyers"] = local
     out, _ = _save_overlay(request, overlay)
     return JSONResponse(out)
 
@@ -425,7 +437,7 @@ def _enrich_raw() -> dict[str, Any]:
 
 
 def enrichment(request: Request) -> JSONResponse:
-    from winad.enrich.cli import effective_sources, mapping_path
+    from winad.enrich.cli import effective_sources, mapping_path, option_enabled
     from winad.enrich.config import ConfigError, load_config
     from winad.enrich.sources import ALWAYS_ON, source_types
 
@@ -437,7 +449,8 @@ def enrichment(request: Request) -> JSONResponse:
     sources = []
     if cfg is not None:
         configured = {s.name for s in cfg.sources}
-        for src in effective_sources(cfg):
+        # Disabled sources stay listed: the form is the way to switch them back on.
+        for src in effective_sources(cfg, include_disabled=True):
             key_env = src.options.get("key_env")
             mpath = mapping_path(cfg, src)
             sources.append(
@@ -446,7 +459,7 @@ def enrichment(request: Request) -> JSONResponse:
                     "type": src.type,
                     "options": src.options,
                     "configured": src.name in configured,
-                    "enabled": src.options.get("enabled", True) is not False,
+                    "enabled": option_enabled(src.options.get("enabled")),
                     "key_env": key_env,
                     "key_set": bool(key_env and secrets.get(str(key_env))),
                     "mapping_path": str(mpath) if src.type != "ads_txt" else None,
@@ -465,38 +478,98 @@ def enrichment(request: Request) -> JSONResponse:
     )
 
 
+def _clean_option(key: str, value: Any) -> Any:
+    """A setting value with the type its source reads. The safe string forms the old form
+    saved ("false", "12", "a.com, b.com") are converted; anything else the source could not
+    read is a 400 that names the setting."""
+    from winad.enrich import cli as enrich
+
+    if key in enrich.FLAG_OPTIONS:
+        flag = enrich.parse_bool(value)
+        if flag is None:
+            raise BadRequest(f"'{key}' must be true or false.")
+        return flag
+    if key in enrich.NUMBER_OPTIONS:
+        number = enrich.parse_number(value)
+        if number is None:
+            raise BadRequest(f"'{key}' must be a number of zero or more.")
+        return number
+    if key in enrich.LIST_OPTIONS:
+        items = enrich.parse_list(value)
+        if items is None:
+            raise BadRequest(f"'{key}' must be a list of names.")
+        return items
+    if key in enrich.TEXT_OPTIONS:
+        if not isinstance(value, str):
+            raise BadRequest(f"'{key}' must be text.")
+        return value.strip()
+    scalar = str | int | float | bool
+    if isinstance(value, scalar) or (
+        isinstance(value, list) and all(isinstance(item, scalar) for item in value)
+    ):
+        return value
+    raise BadRequest(f"'{key}' must be a plain value or a list of them.")
+
+
+def _clean_settings(settings: Any) -> dict[str, Any]:
+    if not isinstance(settings, dict) or not isinstance(settings.get("type"), str):
+        raise BadRequest("'settings' must be an object with a 'type'.")
+    clean: dict[str, Any] = {}
+    for key, value in settings.items():
+        if not isinstance(key, str):
+            raise BadRequest("Setting names must be strings.")
+        if key != "key_env" and _SECRET_OPTION.search(key):
+            raise BadRequest(
+                f"'{key}' looks like a key. Keys never go in enrichment.yaml: set "
+                "`key_env` to a name and store the key under Keys."
+            )
+        if key == "type":
+            clean[key] = value
+        elif value is None or value == "" or (isinstance(value, list) and not value):
+            continue  # an empty setting means "not set"
+        else:
+            clean[key] = _clean_option(key, value)
+    if "key_env" in clean:
+        try:
+            secrets.check_name(clean["key_env"])
+        except secrets.SecretError as e:
+            raise BadRequest(f"key_env: {e}") from None
+    return clean
+
+
 async def put_enrichment_source(request: Request) -> JSONResponse:
+    """Edit a source (settings), or remove it (settings null). Replaces the named source."""
+    return _save_source(await json_body(request), create=False)
+
+
+async def post_enrichment_source(request: Request) -> JSONResponse:
+    """Add a source. A name that is already in use is a 409, never a silent replacement."""
+    return _save_source(await json_body(request), create=True)
+
+
+def _save_source(body: dict[str, Any], *, create: bool) -> JSONResponse:
     from winad.enrich.config import ConfigError, parse_config
 
-    body = await json_body(request)
     name = _str(body, "name")
     assert name is not None
     if not _SOURCE_NAME.match(name):
         raise BadRequest("A source name is letters, digits, '-' and '_' (at most 64).")
     settings = body.get("settings")
+    if create and settings is None:
+        raise BadRequest("'settings' must be an object with a 'type'.")
     raw = _enrich_raw()
     sources = dict(raw.get("sources") or {})
+    # Case-insensitive: the mapping file is named after the source, and Windows folds case.
+    if create and name.casefold() in {str(existing).casefold() for existing in sources}:
+        raise ApiError(
+            409,
+            f"A source named '{name}' already exists. Edit it, or choose another name.",
+            "conflict",
+        )
     if settings is None:
         sources.pop(name, None)
     else:
-        if not isinstance(settings, dict) or not isinstance(settings.get("type"), str):
-            raise BadRequest("'settings' must be an object with a 'type'.")
-        for key, value in settings.items():
-            if not isinstance(key, str):
-                raise BadRequest("Setting names must be strings.")
-            if key != "key_env" and _SECRET_OPTION.search(key):
-                raise BadRequest(
-                    f"'{key}' looks like a key. Keys never go in enrichment.yaml: set "
-                    "`key_env` to a name and store the key under Keys."
-                )
-            if not isinstance(value, str | int | float | bool | type(None)):
-                raise BadRequest(f"'{key}' must be a plain value.")
-        if settings.get("key_env") is not None:
-            try:
-                secrets.check_name(str(settings["key_env"]))
-            except secrets.SecretError as e:
-                raise BadRequest(f"key_env: {e}") from None
-        sources[name] = {k: v for k, v in settings.items() if v is not None and v != ""}
+        sources[name] = _clean_settings(settings)
     raw["sources"] = sources
     try:
         parse_config(raw, data_dir(), _enrich_path())
@@ -521,7 +594,7 @@ def _mapping_file(source: str):
         cfg = load_config()
     except ConfigError as e:
         raise ApiError(409, str(e)) from None
-    src = next((s for s in effective_sources(cfg) if s.name == source), None)
+    src = next((s for s in effective_sources(cfg, include_disabled=True) if s.name == source), None)
     if src is None:
         raise NotFound(f"No enrichment source called {source!r}.")
     if src.type == "ads_txt":
@@ -769,6 +842,7 @@ routes: list[BaseRoute] = [
     Route("/api/admin/secrets", put_secret, methods=["PUT"]),
     Route("/api/admin/secrets/{name}", delete_secret, methods=["DELETE"]),
     Route("/api/admin/enrichment", enrichment),
+    Route("/api/admin/enrichment/sources", post_enrichment_source, methods=["POST"]),
     Route("/api/admin/enrichment/sources", put_enrichment_source, methods=["PUT"]),
     Route("/api/admin/mappings/{source}", mapping),
     Route("/api/admin/mappings/{source}", put_mapping, methods=["PUT"]),

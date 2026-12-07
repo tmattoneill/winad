@@ -16,6 +16,8 @@ import {
 } from "../../api/admin";
 import ErrorState from "../../components/ErrorState";
 import { fmtPct } from "../../components/format";
+import { useAddSource } from "./addSource";
+import { optionsText, parseOptions } from "./options";
 import { errorText } from "./util";
 
 const SECTIONS: { key: MappingSection; label: string; valueHint: string }[] = [
@@ -27,27 +29,6 @@ const SECTIONS: { key: MappingSection; label: string; valueHint: string }[] = [
   { key: "media_type.map", label: "Media type", valueHint: "WinAd media type" },
 ];
 
-const PLAIN_OPTION = /^[a-z_][a-z0-9_]*$/;
-
-function optionsText(options: Record<string, unknown>): string {
-  return Object.entries(options)
-    .filter(([k]) => k !== "key_env")
-    .map(([k, v]) => `${k}: ${String(v)}`)
-    .join("\n");
-}
-
-function parseOptions(text: string): Record<string, string> | string {
-  const out: Record<string, string> = {};
-  for (const line of text.split("\n")) {
-    if (!line.trim()) continue;
-    const i = line.indexOf(":");
-    const key = (i < 0 ? line : line.slice(0, i)).trim();
-    if (!PLAIN_OPTION.test(key)) return `"${key}" is not a setting name (lower case, digits, _).`;
-    out[key] = i < 0 ? "" : line.slice(i + 1).trim();
-  }
-  return out;
-}
-
 function entries(m: MappingSections, section: MappingSection): [string, string | null][] {
   if (section === "bidder.ignore") return m.bidder.ignore.map((v) => [v, null]);
   const [group, field] = section.split(".") as [keyof MappingSections, string];
@@ -56,14 +37,16 @@ function entries(m: MappingSections, section: MappingSection): [string, string |
 }
 
 function SourceForm({ source, types, onDone }: { source: EnrichSource | null; types: string[]; onDone: () => void }) {
-  const save = useSaveSource();
+  const edit = useSaveSource();
+  const add = useAddSource();
+  const save = source === null ? add : edit;
   const [name, setName] = useState(source?.name ?? "");
   const [type, setType] = useState(source?.type ?? types.find((t) => t !== "ads_txt") ?? "file");
   const [keyEnv, setKeyEnv] = useState(source?.key_env ?? "");
   const [options, setOptions] = useState(optionsText(source?.options ?? {}));
   const [error, setError] = useState<string | null>(null);
   const submit = () => {
-    const parsed = parseOptions(options);
+    const parsed = parseOptions(options, source?.options ?? {});
     if (typeof parsed === "string") {
       setError(parsed);
       return;
@@ -251,11 +234,17 @@ export default function EnrichmentTab({ session }: { session: number | null }) {
   const save = useSaveSource();
   const [editing, setEditing] = useState<EnrichSource | "new" | null>(null);
   const [selected, setSelected] = useState<string | null>(null);
+  const [removeError, setRemoveError] = useState<string | null>(null);
   if (enrichment.isError) return <ErrorState error={enrichment.error} onRetry={() => void enrichment.refetch()} />;
   const data = enrichment.data;
   if (!data) return <div className="dim">Loading…</div>;
   const wrappers = data.sources.filter((s) => s.type !== "ads_txt");
   const current = selected ?? wrappers[0]?.name ?? null;
+  const remove = (name: string) => {
+    if (!window.confirm(`Remove the source "${name}"?\n\nIts settings leave enrichment.yaml. Its mapping file stays where it is.`)) return;
+    setRemoveError(null);
+    save.mutate({ name, settings: null }, { onError: (e) => setRemoveError(errorText(e)) });
+  };
   return (
     <div className="admin-stack">
       <section className="panel">
@@ -271,6 +260,7 @@ export default function EnrichmentTab({ session }: { session: number | null }) {
           Optional outside context, used only by <span className="mono">winad enrich</span> (nothing is fetched during capture
           or from this page). Keys are named by <span className="mono">key_env</span> and stored under API keys.
           {data.error && <div className="crit">{data.error}</div>}
+          {removeError && <div className="crit">{removeError}</div>}
         </div>
         {editing !== null && (
           <SourceForm key={editing === "new" ? "new" : editing.name} source={editing === "new" ? null : editing} types={data.types} onDone={() => setEditing(null)} />
@@ -315,7 +305,7 @@ export default function EnrichmentTab({ session }: { session: number | null }) {
                         <button type="button" className="btn" onClick={() => setEditing(s)}>
                           Edit
                         </button>
-                        <button type="button" className="btn" disabled={save.isPending} onClick={() => save.mutate({ name: s.name, settings: null })}>
+                        <button type="button" className="btn" disabled={save.isPending} onClick={() => remove(s.name)}>
                           Remove
                         </button>
                       </>

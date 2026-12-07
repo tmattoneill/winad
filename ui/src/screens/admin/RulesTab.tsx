@@ -18,42 +18,13 @@ import ErrorState from "../../components/ErrorState";
 import { fmtInt } from "../../components/format";
 import type { OnSaved } from "./Admin";
 import { VENDOR_LIST_ID, VendorList } from "./BiddersTab";
-import { errorText, joinList, splitList } from "./util";
-
-const MATCH_FIELDS: { key: keyof RuleMatch; label: string; hint: string }[] = [
-  { key: "host_suffix", label: "Host suffix", hint: "host is it or ends with .it (comma separated)" },
-  { key: "host_contains", label: "Host contains", hint: "substring of the host" },
-  { key: "path_contains", label: "Path contains", hint: "substring of the URL path" },
-  { key: "path_regex", label: "Path regex", hint: "regular expression searched in the path" },
-  { key: "query_contains", label: "Query contains", hint: "substring of the query string, e.g. pid=13310" },
-];
+import { EMPTY_DRAFT, MATCH_FIELDS, draftRule, type Draft } from "./ruleDraft";
+import { errorText, joinList, splitLines, splitList } from "./util";
 
 export function matchText(m: RuleMatch): string {
   return MATCH_FIELDS.filter((f) => m[f.key] !== undefined)
     .map((f) => `${f.key}: ${joinList(m[f.key])}`)
     .join(" · ");
-}
-
-interface Draft {
-  vendor: string;
-  category: string;
-  fields: Record<string, string>;
-}
-
-const EMPTY: Draft = { vendor: "", category: "ssp", fields: {} };
-
-function draftRule(d: Draft): RuleDef {
-  const match: RuleMatch = {};
-  for (const f of MATCH_FIELDS) {
-    const text = (d.fields[f.key] ?? "").trim();
-    if (!text) continue;
-    if (f.key === "path_regex") match.path_regex = text;
-    else {
-      const list = splitList(text);
-      match[f.key] = list.length === 1 ? list[0] : list;
-    }
-  }
-  return { vendor: d.vendor.trim(), category: d.category, match };
 }
 
 function UnmappedHosts({ session, onPick }: { session: number | null; onPick: (host: string) => void }) {
@@ -164,7 +135,7 @@ function IgnoreHosts({ onSaved }: { onSaved: OnSaved }) {
 export default function RulesTab({ session, onSaved }: { session: number | null; onSaved: OnSaved }) {
   const rules = useRules();
   const save = useSaveRules();
-  const [draft, setDraft] = useState<Draft>(EMPTY);
+  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [testUrl, setTestUrl] = useState("");
   const [check, setCheck] = useState<RulesSave | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -180,17 +151,20 @@ export default function RulesTab({ session, onSaved }: { session: number | null;
   const data = rules.data;
   if (!data) return <div className="dim">Loading…</div>;
 
-  const put = (body: { rules?: RuleDef[]; disable?: string[] }, what: string) => {
+  const put = (body: { rules?: RuleDef[]; disable?: string[] }, what: string, afterSave?: () => void) => {
     setError(null);
     save.mutate(body, {
-      onSuccess: (r) => onSaved(what, r, { reanalyse: true }),
+      onSuccess: (r) => {
+        afterSave?.();
+        onSaved(what, r, { reanalyse: true });
+      },
       onError: (e) => setError(errorText(e)),
     });
   };
 
   const rule = draftRule(draft);
   const ready = rule.vendor !== "" && Object.keys(rule.match).length > 0;
-  const tests = splitList(testUrl);
+  const tests = splitLines(testUrl);
 
   const runCheck = () => {
     setError(null);
@@ -201,10 +175,12 @@ export default function RulesTab({ session, onSaved }: { session: number | null;
     );
   };
 
+  // The draft stays on screen until the server accepts it, so a refused rule can be fixed.
   const addRule = () => {
-    put({ rules: [rule, ...data.local] }, `Rule for ${rule.vendor}`);
-    setDraft(EMPTY);
-    setCheck(null);
+    put({ rules: [rule, ...data.local] }, `Rule for ${rule.vendor}`, () => {
+      setDraft(EMPTY_DRAFT);
+      setCheck(null);
+    });
   };
 
   const move = (i: number, delta: number) => {
@@ -255,20 +231,28 @@ export default function RulesTab({ session, onSaved }: { session: number | null;
               ))}
             </select>
           </label>
-          {MATCH_FIELDS.map((f) => (
-            <label key={f.key} title={f.hint}>
-              <span>{f.label}</span>
-              <input
-                className="admin-input mono"
-                placeholder={f.hint}
-                value={draft.fields[f.key] ?? ""}
-                onChange={(e) => setDraft({ ...draft, fields: { ...draft.fields, [f.key]: e.target.value } })}
-              />
-            </label>
-          ))}
+          {MATCH_FIELDS.map((f) => {
+            const onChange = (value: string) => setDraft({ ...draft, fields: { ...draft.fields, [f.key]: value } });
+            return (
+              <label key={f.key} title={f.hint}>
+                <span>{f.label}</span>
+                {f.split === "lines" ? (
+                  <textarea className="admin-input mono" rows={2} placeholder={f.hint} value={draft.fields[f.key] ?? ""} onChange={(e) => onChange(e.target.value)} />
+                ) : (
+                  <input className="admin-input mono" placeholder={f.hint} value={draft.fields[f.key] ?? ""} onChange={(e) => onChange(e.target.value)} />
+                )}
+              </label>
+            );
+          })}
           <label>
             <span>Test URLs</span>
-            <input className="admin-input mono" placeholder="https://… (optional, space separated)" value={testUrl} onChange={(e) => setTestUrl(e.target.value)} />
+            <textarea
+              className="admin-input mono"
+              rows={2}
+              placeholder="https://… (optional, one per line)"
+              value={testUrl}
+              onChange={(e) => setTestUrl(e.target.value)}
+            />
           </label>
           <div className="admin-inline">
             <button type="button" className="btn" disabled={!ready || save.isPending} onClick={runCheck}>

@@ -1,5 +1,6 @@
 // Start / stop a capture run by this server (POST /api/capture/start | stop). Starting closes
 // and relaunches the app with DevTools on, exactly like `winad capture`, so it asks first.
+// Stopping closes the app again, so that asks too.
 
 import { useState } from "react";
 import { ApiError } from "../../api/client";
@@ -41,6 +42,15 @@ export default function CaptureControl() {
   };
 
   const stop = async () => {
+    // Stopping saves the session and closes the app WinAd launched, so it asks first, like start.
+    const running = s?.profile ?? profile;
+    const runningApp = profiles.data?.find((p) => p.name === running)?.display_name ?? running;
+    const ok = window.confirm(
+      running === "chrome"
+        ? `Stop the capture?\n\nWinAd saves the session and closes the Chrome window it opened.`
+        : `Stop the capture?\n\nWinAd saves the session, then closes ${runningApp}.`,
+    );
+    if (!ok) return;
     setBusy(true);
     setError(null);
     try {
