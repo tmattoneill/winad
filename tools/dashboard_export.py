@@ -26,6 +26,7 @@ from typing import Any
 
 from winad.analysis.auctions import BID_CATEGORIES, find_auctions
 from winad.core.classifier import Classifier
+from winad.core.outcome import row_failed
 from winad.paths import data_dir
 
 UNCLASSIFIED = "unclassified"  # third-party traffic no rule matched: candidates for rules.yaml
@@ -75,7 +76,7 @@ def export(db: Path, out: Path, last: int | None) -> dict[str, int]:
 
     reqs = con.execute(
         f"""SELECT run_id, kind, host, resource_type, vendor, category, wall_time, duration_ms,
-                   status, outcome, encoded_data_length, method, url, cdp_session_id
+                   status, outcome, canceled, encoded_data_length, method, url, cdp_session_id
             FROM requests WHERE run_id IN ({rmarks})""",
         run_ids,
     ).fetchall()
@@ -117,7 +118,7 @@ def export(db: Path, out: Path, last: int | None) -> dict[str, int]:
             FIRST_PARTY if not r["host"] or classifier.is_ignored(r["host"]) else UNCLASSIFIED
         )
         ven = r["vendor"] or ""
-        failed = r["outcome"] in ("failed", "incomplete")
+        failed = row_failed(r)  # the same rule `winad check` uses (core/outcome.py)
         size = r["encoded_data_length"] or 0
         offset = (r["wall_time"] - run_start[run]) if r["wall_time"] else None
         pr = per_run[run]

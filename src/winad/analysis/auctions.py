@@ -81,6 +81,7 @@ REQUEST_WINDOW_S = 1.0  # ... and normally leaves within this after it
 SAME_BIDDER_SPREAD_S = 0.15  # more requests from one bidder (one per ad unit) right after
 GAM_BEFORE_SLOT_S = 0.2
 GAM_AFTER_SLOT_S = 2.0
+WINDOW_SLACK_S = 0.001  # widens a window cut by bisection; the exact test follows in the loop
 NEXT_AUCTION_CAP_S = 60.0  # how far after auctionEnd GAM and render events may belong to it
 
 OUTCOME_ORDER = ("won", "bid", "late", "rejected", "timeout", "no_bid", "error", "no_response")
@@ -161,7 +162,7 @@ def find_auctions(rows: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
             if _is_bid(r):
                 entry = bids.setdefault(r["vendor"] or UNCLASSIFIED, {"n": 0, "failed": 0})
                 entry["n"] += 1
-                entry["failed"] += r["outcome"] in ("failed", "incomplete")
+                entry["failed"] += _failed(r)
         auctions.append(
             {
                 "target": b["target"],
@@ -546,23 +547,50 @@ def price_pairs(auctions: Iterable[Mapping[str, Any]]) -> dict[str, list[dict[st
 # -- hook auctions ---------------------------------------------------------------------------
 
 
+def _time_order(row: Mapping[str, Any]) -> tuple[float, int]:
+    """The order `_load` asks SQL for: by time, ties by row id."""
+    return row["wall_time"], row["id"]
+
+
+class _Timeline:
+    """Rows in time order beside their times, so a window of time is a slice found by
+    bisection: a join reads the rows near one auction, not every row of the page from the
+    start of the session."""
+
+    def __init__(self, rows: list[dict[str, Any]]):
+        self.rows = rows
+        self.times = [r["wall_time"] for r in rows]
+
+    def between(self, low: float, high: float) -> list[dict[str, Any]]:
+        """Rows with low <= wall_time <= high, in time order."""
+        return self.rows[bisect_left(self.times, low) : bisect_right(self.times, high)]
+
+
+_NOTHING = _Timeline([])
+
+
 class _Index:
-    """GPT events and network rows looked up by target."""
+    """GPT events and network rows looked up by target, and by time within it. `_load` hands
+    them over in time order; they are sorted again here (a no-op when they already are) so the
+    bisection never depends on the caller."""
 
     def __init__(self, data: dict[str, Any]):
-        self.gpt: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
-        for e in data["events"]:
-            if e["library"] == "gpt" and e["type"] in (
-                "slotRequested",
-                "slotRenderEnded",
-                "impressionViewable",
-            ):
+        gpt: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        for e in sorted((e for e in data["events"] if e["library"] == "gpt"), key=_time_order):
+            if e["type"] in ("slotRequested", "slotRenderEnded", "impressionViewable"):
                 element = e["data"].get("elementId")
                 if element:
-                    self.gpt[(e["cdp_session_id"] or "", element)].append(e)
-        self.requests: dict[str, list[dict[str, Any]]] = defaultdict(list)
-        for r in data["requests"]:
-            self.requests[r["cdp_session_id"] or ""].append(r)
+                    gpt[(e["cdp_session_id"] or "", element)].append(e)
+        self.gpt = {key: _Timeline(es) for key, es in gpt.items()}
+        requests = sorted(data["requests"], key=_time_order)
+        by_target: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        gam_by_target: dict[str, list[dict[str, Any]]] = defaultdict(list)
+        for r in requests:
+            by_target[r["cdp_session_id"] or ""].append(r)
+            if _is_gam_ad(r):
+                gam_by_target[r["cdp_session_id"] or ""].append(r)
+        self.requests = {target: _Timeline(rs) for target, rs in by_target.items()}
+        self.gam_ads = {target: _Timeline(rs) for target, rs in gam_by_target.items()}
         self.parsed = data["parsed"]
         self.claimed: set[int] = set()
         # Prebid ids from parsed bid requests (bids.parse_bid_request v3), by target. Amazon
@@ -571,7 +599,7 @@ class _Index:
         self.pbs_by_tid: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         self.by_bid_id: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         self.row_tids: dict[int, set[str]] = {}
-        for r in data["requests"]:
+        for r in requests:
             req = self.parsed.get(r["id"], {}).get("bid_request")
             if not isinstance(req, dict) or not _is_bid(r) or _is_aps(r):
                 continue
@@ -584,6 +612,14 @@ class _Index:
                 for bid_id in dict.fromkeys(req.get("bid_ids") or []):
                     if isinstance(bid_id, str):
                         self.by_bid_id[(target, bid_id)].append(r)
+
+    def requests_between(self, target: str, low: float, high: float) -> list[dict[str, Any]]:
+        """The page's requests with low <= wall_time <= high, in time order."""
+        return self.requests.get(target, _NOTHING).between(low, high)
+
+    def gam_ads_between(self, target: str, low: float, high: float) -> list[dict[str, Any]]:
+        """The same, only the /gampad/ads calls."""
+        return self.gam_ads.get(target, _NOTHING).between(low, high)
 
     def foreign(self, r: Mapping[str, Any], aid: str, known: set[str]) -> bool:
         """The row names another hook auction's id: the time join must not take it."""
@@ -838,7 +874,7 @@ def _link_by_tid(bidder: dict[str, Any], aid: str, target: str, idx: _Index, t0:
 
 def _link_client_requests(
     bidder: dict[str, Any],
-    rows: list[dict[str, Any]],
+    target: str,
     idx: _Index,
     t0: float,
     aid: str,
@@ -851,11 +887,7 @@ def _link_client_requests(
     if start is None or not vendor:
         return
     found: list[dict[str, Any]] = []
-    for r in rows:
-        if r["wall_time"] < start - REQUEST_LEAD_S:
-            continue
-        if r["wall_time"] > start + REQUEST_WINDOW_S:
-            break
+    for r in idx.requests_between(target, start - REQUEST_LEAD_S, start + REQUEST_WINDOW_S):
         if r["id"] in idx.claimed or r["vendor"] != vendor or not _is_bid(r) or _is_pbs(r):
             continue
         if idx.foreign(r, aid, known):
@@ -869,8 +901,8 @@ def _link_client_requests(
 def _gpt_after(
     idx: _Index, target: str, element: str, typ: str, after: float, before: float
 ) -> dict[str, Any] | None:
-    for e in idx.gpt.get((target, element), []):
-        if e["type"] == typ and after <= e["wall_time"] <= before:
+    for e in idx.gpt.get((target, element), _NOTHING).between(after, before):
+        if e["type"] == typ:
             return e
     return None
 
@@ -898,11 +930,8 @@ def _unit_result(
     gam = None
     gam_slot: dict[str, Any] | None = None
     join = None
-    rows = idx.requests.get(target, [])
     if hb_adid:
-        for r in rows:
-            if r["wall_time"] < t0 or r["wall_time"] > limit or not _is_gam_ad(r):
-                continue
+        for r in idx.gam_ads_between(target, t0, limit):
             g = idx.gam(r)
             for slot in g.get("slots") or []:
                 if (slot.get("hb") or {}).get("hb_adid") == hb_adid:
@@ -912,9 +941,12 @@ def _unit_result(
                 break
     if gam is None and sr is not None and path:
         best = None
-        for r in rows:
-            if not _is_gam_ad(r):
-                continue
+        near = idx.gam_ads_between(
+            target,
+            sr["wall_time"] - GAM_BEFORE_SLOT_S - WINDOW_SLACK_S,
+            sr["wall_time"] + GAM_AFTER_SLOT_S + WINDOW_SLACK_S,
+        )
+        for r in near:
             dt = r["wall_time"] - sr["wall_time"]
             if dt < -GAM_BEFORE_SLOT_S or dt > GAM_AFTER_SLOT_S:
                 continue
@@ -1058,9 +1090,8 @@ def _hook_auctions(
         pbs_by_tid[a["id"]] = calls
     for a, bidders in finished:
         t0 = (a["init"] or a["end"])["wall_time"]
-        rows = idx.requests.get(a["target"], [])
         for b in clients(bidders):
-            _link_client_requests(b, rows, idx, t0, a["id"], known)
+            _link_client_requests(b, a["target"], idx, t0, a["id"], known)
 
     out = []
     for a, bidders in finished:
@@ -1070,7 +1101,6 @@ def _hook_auctions(
         init_d = (a["init"] or {}).get("data") or {}
         end_d = (end_ev or {}).get("data") or {}
         timeout = init_d.get("timeout") or end_d.get("timeout")
-        rows = idx.requests.get(a["target"], [])
 
         # Prebid Server calls carrying the auction id ("tid"), plus those in the auction's
         # window ("time"): once TIDs show, only window calls with no auction id at all (no
@@ -1079,9 +1109,7 @@ def _hook_auctions(
         hook_by_code = {b["code"]: b for b in bidders}
         by_tid = pbs_by_tid[a["id"]]
         pbs_rows = [(r, "tid") for r in by_tid]
-        for r in rows:
-            if r["wall_time"] < t0 - REQUEST_LEAD_S or r["wall_time"] > window_end:
-                continue
+        for r in idx.requests_between(a["target"], t0 - REQUEST_LEAD_S, window_end):
             if r["id"] in idx.claimed or not _is_pbs(r):
                 continue
             if idx.row_tids.get(r["id"]) if by_tid else idx.foreign(r, a["id"], known):
@@ -1127,8 +1155,13 @@ def _hook_auctions(
         units = []
         for code, unit in a["units"].items():
             key = (a["target"], code)
-            later = [t for t in starts[key] if t > t0]
-            limit = min(later) if later else latest + NEXT_AUCTION_CAP_S
+            # `starts[key]` is in time order: the next start is the first one after t0.
+            next_start = bisect_right(starts[key], t0)
+            limit = (
+                starts[key][next_start]
+                if next_start < len(starts[key])
+                else latest + NEXT_AUCTION_CAP_S
+            )
             res = _unit_result(code, unit, a, t0, end_t, limit, idx, wins, a["renders"])
             res["refresh_index"] = refresh_seen[key]
             refresh_seen[key] += 1
