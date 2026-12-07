@@ -59,7 +59,10 @@ def main() -> int:
     args = ["capture", profile, "--review", "no", *(["--label", label] if label else [])]
     code = 0
     try:
-        app(args, standalone_mode=False)
+        # With standalone_mode=False click returns the exit code of a typer.Exit (a launch
+        # error, an early Ctrl+C) instead of raising it, so the return value must be read.
+        returned = app(args, standalone_mode=False)
+        code = returned if isinstance(returned, int) else 0
     except KeyboardInterrupt:
         code = 130  # a second Ctrl+C while the session was being saved
     except SystemExit as e:
@@ -81,6 +84,8 @@ def main() -> int:
                 print("Couldn't start the WinAd UI; the session is saved.")
         except Exception as e:
             print(f"\nCouldn't start the WinAd UI ({type(e).__name__}: {e}); the session is saved.")
+    else:
+        print(f"\nThe capture did not finish (exit code {code}), so the results are not opened.")
 
     print("\nDone. Later: uv run winad ui   (or winad check / winad report)")
     with contextlib.suppress(KeyboardInterrupt, EOFError):

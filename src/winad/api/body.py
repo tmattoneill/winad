@@ -10,11 +10,22 @@ from starlette.requests import Request
 from winad.api.store import ApiError, BadRequest
 
 
+def _is_json(request: Request) -> bool:
+    media_type = request.headers.get("content-type", "").split(";", 1)[0].strip().lower()
+    return media_type == "application/json"
+
+
 async def json_body(request: Request) -> dict[str, Any]:
-    """The request's JSON object body; an empty body is {}. Raises BadRequest otherwise."""
+    """The request's JSON object body; an empty body is {}. Raises BadRequest otherwise.
+
+    A body must be sent as application/json. A web page on another port can send text/plain
+    to us without a CORS preflight, so accepting it would let that page write settings.
+    """
     raw = await request.body()
     if not raw.strip():
         return {}
+    if not _is_json(request):
+        raise ApiError(415, "Send the body as application/json.", "unsupported_media_type")
     try:
         data = await request.json()
     except ValueError:

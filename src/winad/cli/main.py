@@ -9,7 +9,7 @@ import sys
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Annotated, Any
+from typing import TYPE_CHECKING, Annotated, Any, NoReturn
 
 import typer
 from rich.console import Console
@@ -32,6 +32,9 @@ from winad.launcher import (
 from winad.paths import data_dir
 from winad.probe import Probe, new_run_dir, print_verdict, write_summary
 from winad.profiles import load_profile
+
+if TYPE_CHECKING:
+    from winad.storage.db import Store
 
 app = typer.Typer(no_args_is_help=True, add_completion=False, help="WinAd ad-traffic monitor.")
 
@@ -380,6 +383,64 @@ def _analyse(db_path: Path, session_id: int) -> dict[str, int]:
         store.close()
 
 
+def _session_status(store: Store, session: int | None) -> tuple[int, bool]:
+    """(id, still_open) of the session asked for, or of the newest. Exits 1 with a message when
+    there is no such session. "Still open" means no end time: a capture is writing to it, or it
+    crashed before it could write one."""
+    session_id = store.resolve_session(session)
+    if session_id is None:
+        typer.echo("No sessions yet.")
+        raise typer.Exit(code=1)
+    row = store.db.execute("SELECT ended_at FROM sessions WHERE id = ?", (session_id,)).fetchone()
+    if row is None:
+        typer.echo(f"No session {session_id}. `winad sessions` lists them.", err=True)
+        raise typer.Exit(code=1)
+    return session_id, row["ended_at"] is None
+
+
+def _refuse_open_sessions(session_ids: list[int], action: str) -> NoReturn:
+    """Stop a command that would write to a session no one has ended. Every insert from a live
+    capture fails once its rows are gone, and analysis competes with the capture for the
+    database. A capture that crashed leaves the same mark, so say how to go on."""
+    many = len(session_ids) > 1
+    names = ", ".join(map(str, session_ids))
+    typer.echo(
+        f"Session{'s' if many else ''} {names} {'have' if many else 'has'} no end time: "
+        f"a capture is still writing {'to them' if many else 'to it'}, or it crashed. "
+        f"Refusing to {action}. If nothing is capturing, run it again with --force.",
+        err=True,
+    )
+    raise typer.Exit(code=1)
+
+
+def _open_analysed(db_path: Path, session: int | None) -> tuple[Store, int]:
+    """Open the store on a session that has been analysed, running the analysis first for one
+    captured before analysis existed. A session that is still capturing is never analysed:
+    the analysis writes to it, and it would miss the bids that have not arrived yet."""
+    from winad.storage.db import Store
+
+    store = Store(db_path)
+    try:
+        session_id, still_open = _session_status(store, session)
+        analysed = bool(store.parsed(session_id))
+    except BaseException:
+        store.close()
+        raise
+    if analysed:
+        return store, session_id
+    store.close()
+    if still_open:
+        typer.echo(
+            f"Session {session_id} is still capturing and has not been analysed. "
+            "Stop the capture and run this again. If the capture crashed, "
+            f"run `winad analyse {session_id} --force` first.",
+            err=True,
+        )
+        raise typer.Exit(code=1)
+    _analyse(db_path, session_id)
+    return Store(db_path), session_id
+
+
 def _describe_counts(counts: dict[str, int]) -> str:
     labels = {
         "bid_request": "bid requests",
@@ -479,9 +540,36 @@ def sessions_delete(
         bool, typer.Option(help="Keep the raw cdp.jsonl recordings on disk")
     ] = False,
     yes: Annotated[bool, typer.Option("--yes", "-y", help="Don't ask for confirmation")] = False,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Also delete sessions with no end time (a capture that crashed). Never use it"
+            " on a session that is still capturing",
+        ),
+    ] = False,
     db: DbOption = None,
 ) -> None:
     """Delete sessions and everything captured in them (and their raw recordings)."""
+    from winad.storage.db import Store
+
+    store = Store(_db_path(db))
+    try:
+        states = {
+            i: store.db.execute("SELECT ended_at FROM sessions WHERE id = ?", (i,)).fetchone()
+            for i in ids
+        }
+    finally:
+        store.close()
+    missing = [i for i, row in states.items() if row is None]
+    if missing:
+        typer.echo(
+            f"No session {', '.join(map(str, missing))}. `winad sessions` lists them.", err=True
+        )
+        raise typer.Exit(code=1)
+    still_open = [i for i, row in states.items() if row["ended_at"] is None]
+    if still_open and not force:
+        _refuse_open_sessions(still_open, "delete")
     if not yes and not typer.confirm(f"Delete session(s) {', '.join(map(str, ids))} permanently?"):
         raise typer.Exit(code=1)
     n, files = _delete_sessions(_db_path(db), ids, keep_recordings)
@@ -670,17 +758,8 @@ def check(
 
     from winad.analysis import checks
     from winad.cli import checks_view
-    from winad.storage.db import Store
 
-    store = Store(_db_path(db))
-    session_id = store.resolve_session(session)
-    if session_id is None:
-        typer.echo("No sessions yet.")
-        raise typer.Exit(code=1)
-    if not store.parsed(session_id):
-        store.close()
-        _analyse(_db_path(db), session_id)  # sessions captured before analysis ran
-        store = Store(_db_path(db))
+    store, session_id = _open_analysed(_db_path(db), session)
     data = checks.SessionData.load(store, session_id)
     store.close()
     console = Console(highlight=False)
@@ -793,17 +872,8 @@ def report(
 ) -> None:
     """Write a self-contained HTML report of a session (checks, video, IDs, creatives)."""
     from winad.export.report import build_report
-    from winad.storage.db import Store
 
-    store = Store(_db_path(db))
-    session_id = store.resolve_session(session)
-    if session_id is None:
-        typer.echo("No sessions yet.")
-        raise typer.Exit(code=1)
-    if not store.parsed(session_id):
-        store.close()
-        _analyse(_db_path(db), session_id)
-        store = Store(_db_path(db))
+    store, session_id = _open_analysed(_db_path(db), session)
     html = build_report(store, session_id)
     store.close()
     path = output or data_dir() / "reports" / f"session-{session_id}.html"
@@ -815,17 +885,26 @@ def report(
 @app.command()
 def analyse(
     session: Annotated[int | None, typer.Argument(help="Session id (default: the latest)")] = None,
+    force: Annotated[
+        bool,
+        typer.Option(
+            "--force",
+            help="Analyse a session with no end time (a capture that crashed). Never use it on"
+            " a session that is still capturing",
+        ),
+    ] = False,
     db: DbOption = None,
 ) -> None:
     """Re-run the parsers (and current vendor rules) over a stored session."""
     from winad.storage.db import Store
 
     store = Store(_db_path(db))
-    session_id = store.resolve_session(session)
-    store.close()
-    if session_id is None:
-        typer.echo("No sessions yet.")
-        raise typer.Exit(code=1)
+    try:
+        session_id, still_open = _session_status(store, session)
+    finally:
+        store.close()
+    if still_open and not force:
+        _refuse_open_sessions([session_id], "analyse")
     typer.echo(f"Session {session_id}: {_describe_counts(_analyse(_db_path(db), session_id))}")
 
 
