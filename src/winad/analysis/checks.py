@@ -396,11 +396,12 @@ def flags(data: SessionData, table: list[dict[str, Any]]) -> list[dict[str, Any]
     for row in table:
         v = row["vendor"]
         c = bidder_counts(row)
-        # Silent only when neither source saw a bid (a missed hook must not hide real bids).
-        # The threshold applies per source; fall back to the network when the hooks saw fewer
-        # than 5 bids requested (partial hooks, a late attach). The network counts only
-        # responses it could read: a request whose body was never stored says nothing.
-        got = max(row["bids"], row["hook_bids"])
+        # Silent only when no source saw a bid (a missed hook must not hide real bids, and a
+        # bidder that bid through Prebid Server did bid). The threshold applies per source;
+        # fall back to the network when the hooks saw fewer than 5 bids requested (partial
+        # hooks, a late attach). The network counts only responses it could read: a request
+        # whose body was never stored says nothing.
+        got = max(row["bids"], row["hook_bids"], row["pbs_bids"])
         if c["source"] == "hook" and c["asked"] >= 5:
             asked, source = c["asked"], "hook"
         else:
@@ -637,11 +638,11 @@ def vendor(data: SessionData, name: str) -> dict[str, Any]:
         if r["vendor"] in names or (r["vendor"] or "").startswith(name + " (")
     ]
     syncs = [r for r in own if r["category"] == "identity"]
+    direct_rows = {p["request_row"] for p in direct_reqs}
     other = Counter(
         r["category"]
         for r in own
-        if r["category"] not in ("identity",)
-        and r["id"] not in {p["request_row"] for p in direct_reqs}
+        if r["category"] not in ("identity",) and r["id"] not in direct_rows
     )
 
     result = {
@@ -668,7 +669,7 @@ def _verdict(v: dict[str, Any]) -> str:
         v["as_buyer"],
         v["syncs"],
     )
-    got = max(d["bids"], h["bids"])
+    got = max(d["bids"], h["bids"], pbs["seat_bids"])
     never = " (never bid)" if not got else ""
     if h["requested"]:  # one source per sentence: hook counts are per bid requested
         parts.append(f"bids requested: {h['requested']}, bids: {h['bids']}{never} (hooks)")

@@ -353,3 +353,94 @@ def test_failure_kinds() -> None:
         == "network"
     )
     assert checks.failure_kind(r(outcome="failed", canceled=True)) is None
+
+
+# -- P3: a bidder that bid through Prebid Server did not "never bid" -----------------------------
+
+IX_DIRECT = "https://htlb.casalemedia.com/openrtb/pbjs"
+OPENX_DIRECT = "https://rtb.openx.net/openrtbb/prebidjs"
+PBS_AUCTION = "https://pbs.example/openrtb2/auction"
+
+
+@pytest.fixture
+def pbs_only_bidder(tmp_path: Path) -> Iterator[tuple[Store, int]]:
+    """Index Exchange and OpenX each return nothing on their direct endpoints, six times.
+    Prebid Server's answer carries an `ix` seat bid, and none for OpenX."""
+    store = Store(tmp_path / "pbs.db")
+    sid = store.begin_session("medal", "test")
+    run = store.begin_run(sid)
+    pbs_response = {
+        "id": "x",
+        "seatbid": [{"seat": "ix", "bid": [{"price": 1.2, "w": 300, "h": 250, "adm": "<div/>"}]}],
+        "ext": {"responsetimemillis": {"ix_s2s": 300, "openx_s2s": 90}},
+    }
+    records = [
+        *[rec(f"i{i}", IX_DIRECT, request=banner_req(), response="") for i in range(6)],
+        *[rec(f"o{i}", OPENX_DIRECT, request=banner_req(), response="") for i in range(6)],
+        rec("p1", PBS_AUCTION, request=banner_req(), response=pbs_response),
+    ]
+    store.write_batch([Item("request", run, r) for r in records])
+    analyse_session(store, sid)
+    yield store, sid
+    store.close()
+
+
+def test_a_bidder_that_bid_through_prebid_server_is_not_flagged_as_never_bidding(
+    pbs_only_bidder: tuple[Store, int],
+) -> None:
+    store, sid = pbs_only_bidder
+    overview = checks.overview(checks.SessionData.load(store, sid))
+    rows = {r["vendor"]: r for r in overview["vendors"]}
+    assert rows["Index Exchange"]["pbs_bids"] == 1 and rows["Index Exchange"]["bids"] == 0
+    [silent] = [f for f in overview["flags"] if f["rule"] == "bidder.silent"]
+    assert [b["vendor"] for b in silent["facts"]["bidders"]] == ["OpenX"]
+    assert "Index Exchange" not in silent["message"]
+
+
+def test_vendor_verdict_counts_prebid_server_bids_as_bids(
+    pbs_only_bidder: tuple[Store, int],
+) -> None:
+    store, sid = pbs_only_bidder
+    data = checks.SessionData.load(store, sid)
+    ix = checks.vendor(data, "Index Exchange")
+    assert ix["via_prebid_server"]["seat_bids"] == 1
+    assert "never bid" not in ix["verdict"]
+    assert "never bid" in checks.vendor(data, "OpenX")["verdict"]
+
+
+# -- P3: the vendor check reads the "own requests" set once ------------------------------------
+
+
+class _CountingRow(dict):
+    """A parsed row that counts how often its request_row is read."""
+
+    reads = 0
+
+    def __getitem__(self, key: str) -> Any:
+        if key == "request_row":
+            _CountingRow.reads += 1
+        return super().__getitem__(key)
+
+
+def test_vendor_check_does_not_rebuild_the_direct_request_set_per_request(
+    tmp_path: Path,
+) -> None:
+    store = Store(tmp_path / "many.db")
+    sid = store.begin_session("medal", "test")
+    run = store.begin_run(sid)
+    n = 40
+    records = [
+        *[rec(f"o{i}", OPENX_DIRECT, request=banner_req(), response="") for i in range(n)],
+        # not bid requests: these are what the "other requests" count walks over
+        *[rec(f"t{i}", "https://rtb.openx.net/tag.js", method="GET") for i in range(n)],
+    ]
+    store.write_batch([Item("request", run, r) for r in records])
+    analyse_session(store, sid)
+    data = checks.SessionData.load(store, sid)
+    data.parsed["bid_request"] = [_CountingRow(p) for p in data.p("bid_request")]
+    store.close()
+    _CountingRow.reads = 0
+    result = checks.vendor(data, "OpenX")
+    assert result["other_requests"] == {"ssp": n}
+    # A few linear passes. Rebuilding the set for each of the n requests reads n * n rows.
+    assert _CountingRow.reads <= 5 * n

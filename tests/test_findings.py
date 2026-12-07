@@ -437,3 +437,58 @@ def test_failing_id_provider_whose_id_is_missing(tmp_path: Path) -> None:
     [f] = by_rule(_id_session(tmp_path, rampid_share=0.0))["ids.provider_failing"]
     assert f.severity == "critical"
     assert "RampID is in only 0% of 10 bid requests" in f.detail
+
+
+# -- late bids and the winner ---------------------------------------------------------------------
+
+
+def _late_session(tmp_path: Path, *, winner_cpm: float | None) -> findings.Result:
+    """One auction where Index Exchange answers 500 ms after auctionEnd with a $2.50 CPM.
+    `winner_cpm` is the CPM of the bidWon event, or None for an auction nobody won."""
+    store = Store(tmp_path / "late.db")
+    sid = store.begin_session("medal", "late")
+    run = store.begin_run(sid)
+    events = [
+        ev("auctionInit", 0, "A1"),
+        requested("A1", "ix", [("x1", "ad-1")], 0.1),
+        ev("auctionEnd", 2.0, "A1"),
+        outcome("bidResponse", "A1", "ix", "x1", "ad-1", 2.5, cpm=2.5, data={"adId": "X1"}),
+    ]
+    if winner_cpm is not None:
+        events.append(outcome("bidWon", "A1", "kueezrtb", "k1", "ad-1", 2.1, cpm=winner_cpm))
+    store.write_batch([Item("ad_event", run, e) for e in events])
+    store.end_session(sid, "test")
+    analyse_session(store, sid)
+    store.close()
+    db = sqlite3.connect(tmp_path / "late.db")
+    db.row_factory = sqlite3.Row
+    return findings.session_findings(db, sid, Classifier.load_default())
+
+
+def test_late_bid_in_an_auction_with_no_winner_is_not_higher_than_the_winner(
+    tmp_path: Path,
+) -> None:
+    result = _late_session(tmp_path, winner_cpm=None)
+    [late] = by_rule(result)["bid.late"]
+    assert "higher than the bid that won" not in late.detail
+    assert "no winning bid was recorded for that auction" in late.detail
+    [item] = findings.late_bids(result.context)
+    assert item["beats_winner"] is None
+
+
+def test_late_bid_is_compared_with_the_winner_when_there_is_one(tmp_path: Path) -> None:
+    higher = _late_session(tmp_path, winner_cpm=1.5)
+    [late] = by_rule(higher)["bid.late"]
+    assert "higher than the bid that won" in late.detail
+    assert "no winning bid" not in late.detail
+    [item] = findings.late_bids(higher.context)
+    assert item["beats_winner"] is True
+
+
+def test_late_bid_below_the_winner_says_nothing_about_the_winner(tmp_path: Path) -> None:
+    lower = _late_session(tmp_path, winner_cpm=4.0)
+    [late] = by_rule(lower)["bid.late"]
+    assert "higher than the bid that won" not in late.detail
+    assert "no winning bid" not in late.detail
+    [item] = findings.late_bids(lower.context)
+    assert item["beats_winner"] is False

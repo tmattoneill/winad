@@ -398,13 +398,13 @@ def _silent(ctx: Context, bidders: list[dict[str, Any]], f: dict[str, Any], tota
 
 def _silent_direct(ctx: Context, b: dict[str, Any], f: dict[str, Any]) -> Finding:
     v = b["vendor"]
-    row = ctx.rows.get(v, {})
-    via = "Prebid Server and other SSPs" if row.get("pbs_bids") else "other SSPs"
+    # A bidder with seat bids from Prebid Server is not silent (checks.flags), so its buys
+    # here come through other SSPs' creatives.
     return Finding(
         "bidder.silent_direct", "warn", v,
         f"{v} direct path returns nothing",
         f"Asked {b['asked']:,} times ({_unit(b['source'])}) with no bid, yet it bought "
-        f"{_plural(b['bought_via_others'], 'impression')} via {via}.",
+        f"{_plural(b['bought_via_others'], 'impression')} via other SSPs.",
         ctx.evidence("is:bid " + ctx.vendor_terms([v]), b["http_requests"],
                      f"{b['http_requests']:,} requests, 0 bids", "network"),
         {"wasted_requests": b["http_requests"]}, "network",
@@ -729,10 +729,13 @@ def late_bids(ctx: Context) -> list[dict[str, Any]]:
         for e in ctx.prebid
         if e["type"] == "auctionEnd" and e["auction_id"] and e["wall_time"]
     }
-    won: dict[str, float] = defaultdict(float)
+    # An auction with no bidWon has no winner to compare with; treating its winning CPM as 0
+    # would make every late bid "higher than the winner".
+    winners = {e["auction_id"] for e in ctx.prebid if e["type"] == "bidWon"}
+    won: dict[str, float] = {}
     for e in ctx.prebid:
         if e["type"] == "bidWon" and e["cpm"]:
-            won[e["auction_id"]] = max(won[e["auction_id"]], float(e["cpm"]))
+            won[e["auction_id"]] = max(won.get(e["auction_id"], 0.0), float(e["cpm"]))
     out = []
     for e in ctx.prebid:
         if e["type"] != "bidResponse":
@@ -748,7 +751,13 @@ def late_bids(ctx: Context) -> list[dict[str, Any]]:
                     "ad_unit": e["ad_unit"],
                     "auction_id": e["auction_id"],
                     "late_ms": round((e["wall_time"] - end) * 1000) if after_end and end else None,
-                    "beats_winner": bool(e["cpm"] and e["cpm"] > won.get(e["auction_id"], 0)),
+                    "winner_recorded": e["auction_id"] in winners,
+                    # None when the auction has no priced winner to compare with
+                    "beats_winner": (
+                        bool(e["cpm"] and e["cpm"] > won[e["auction_id"]])
+                        if e["auction_id"] in won
+                        else None
+                    ),
                 }
             )
     return out
@@ -769,6 +778,8 @@ def _late_bids(ctx: Context) -> list[Finding]:
         first += f", {b0['late_ms']:,} ms late"
     if b0["beats_winner"]:
         first += ", higher than the bid that won"
+    elif not b0["winner_recorded"]:
+        first += ", and no winning bid was recorded for that auction"
     auctions = {b["auction_id"] for b in late}
     risk_text = ", ".join(money(r["value"], r["currency"]) for r in risk)
     return [
