@@ -82,21 +82,21 @@ claude.ai WinAd project; `project/plan.md` is the working summary.
 
 > **IMPORTANT:** When starting a new conversation, greet the user with a brief summary of the project context below — current focus, branch, and any active todos. Keep it to 2-3 sentences. Do not skip this greeting.
 
-**Current Focus:** Rerun the Medal capture on the native x64 box to find the cause of the ~1.4 s client-side bid delay (median 1,641 ms vs 205 ms in Chrome): x64 emulation or Medal's ad view
+**Current Focus:** Code review P1 and P2 fixes merged (PRs #3-#12, 7 Dec). Next: re-analyse stored sessions and a real Medal capture on the VM to check the capture fixes, then the P3 findings
 
 **Project:** Observe, store and report advertising traffic from Electron desktop apps on Windows.
 
-**Branch:** `codereview`
-**Last Updated:** 05/12/2026, 16:34:18
+**Branch:** `main`
+**Last Updated:** 07/12/2026, 09:33:11
 
 ### Active Todos
 - [ ] [high] Smoke-test macOS launch path end-to-end now that feat/macos is merged (`main`)
-- [ ] [high] Fix P1 findings 1-4 from project/code-review-2026-12-05.md (write_batch, locked DB, run() try/finally, heartbeat) (`codereview`)
-- [ ] [high] Fix P1 findings 5-9 (analysis) and 10-11 (redaction) from project/code-review-2026-12-05.md (`codereview`)
-- [ ] [high] Run the Medal capture on the native x64 box and compare bid-delay timings against the emulated run (`codereview`)
+- [ ] [high] Re-run winad analyse on stored sessions (bid parser v5, VAST v3); ui_dist already rebuilt on main (cadb597) (`main`)
+- [ ] [high] Real Medal capture on the VM to check the code review capture fixes: slow heartbeats and start-up stalls must not close Medal; watch startup_errors and HOOK lines (`main`)
 - [ ] [medium] Verify price-label changes render correctly across existing recorded sessions (`main`)
-- [ ] [medium] Merge codereview branch into main now that the review commit is pushed (`codereview`)
-- [ ] [medium] Triage and prioritize the P2/P3 findings from code-review-2026-12-05.md not yet turned into todos (`codereview`)
-- [ ] [low] Populate TODO.md with concrete tasks derived from the P1/P2/P3 findings list (`codereview`)
+- [ ] [medium] Commit or revert the uncommitted AGENTS.md change before switching tasks (`main`)
+- [ ] [low] winad ui refuses to start with no database, so a first-time user never sees the UI's "No sessions yet" screen with Start capture (`main`)
+- [ ] [low] Delete merged fix/p3-* branches locally and on origin now that PRs #13-#19 are merged (`main`)
+- [ ] [low] Investigate and fix the new low-priority UI no-database startup issue (`main`)
 
 <!-- DEVCTX:END -->
