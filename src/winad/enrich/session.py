@@ -15,6 +15,7 @@ from winad.core.classifier import Classifier
 from winad.storage.codec import decompress
 
 MAX_BODIES = 500  # bid request bodies scanned for the declared site/app
+MAX_DECLARED = 300  # longest declared domain kept (a real one is at most 253)
 
 
 @dataclass
@@ -38,8 +39,13 @@ def _columns(db: sqlite3.Connection, table: str) -> set[str]:
 def _host(value: object) -> str | None:
     if not isinstance(value, str) or not value:
         return None
-    host = urlsplit(value if "//" in value else f"//{value}").hostname or ""
-    host = host.lower().removeprefix("www.")
+    try:
+        host = urlsplit(value if "//" in value else f"//{value}").hostname or ""
+    except ValueError:
+        # Something urlsplit refuses (a stray "["). Keep what was declared: the ads.txt source
+        # reports why it cannot fetch it, where a crash here would stop the whole run.
+        host = value.strip()
+    host = host.lower().removeprefix("www.")[:MAX_DECLARED]
     return host or None
 
 

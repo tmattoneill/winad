@@ -15,6 +15,7 @@ from __future__ import annotations
 import csv
 import io
 import json
+import math
 from typing import TYPE_CHECKING, Any
 
 from winad.enrich.config import SourceConfig
@@ -43,7 +44,11 @@ def parse_baseline(raw: bytes, suffix: str) -> tuple[list[BaselineRow], list[str
         if not isinstance(rec, dict):
             problems.append(f"row {n}: not an object")
             continue
-        rec = {str(k).strip().lower(): v for k, v in rec.items() if k is not None}
+        rec = {
+            str(k).strip().lower(): v.strip() if isinstance(v, str) else v
+            for k, v in rec.items()
+            if k is not None
+        }
         missing = [k for k in REQUIRED if rec.get(k) in (None, "")]
         if missing:
             problems.append(f"row {n}: missing {', '.join(missing)}")
@@ -56,6 +61,11 @@ def parse_baseline(raw: bytes, suffix: str) -> tuple[list[BaselineRow], list[str
             value = float(rec["value"])
         except (TypeError, ValueError):
             problems.append(f"row {n}: value {rec['value']!r} is not a number")
+            continue
+        if not math.isfinite(value):
+            # "nan" and "inf" parse as floats, but a baseline has no such figure (SQLite
+            # stores NaN as NULL, which the NOT NULL value column then refuses).
+            problems.append(f"row {n}: missing value ({rec['value']!r} is not a finite number)")
             continue
         dims = {d: str(rec.get(d) or "").strip() for d in DIMENSIONS}
         rows.append(

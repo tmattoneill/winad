@@ -430,8 +430,8 @@ def _enrich_raw() -> dict[str, Any]:
 
 
 def enrichment(request: Request) -> JSONResponse:
-    from winad.enrich.cli import effective_sources, mapping_path, option_enabled
-    from winad.enrich.config import ConfigError, load_config
+    from winad.enrich.cli import effective_sources, mapping_path
+    from winad.enrich.config import ConfigError, load_config, option_enabled
     from winad.enrich.sources import ALWAYS_ON, source_types
 
     try:
@@ -489,7 +489,7 @@ def _clean_option(key: str, value: Any) -> Any:
     """A setting value with the type its source reads. The safe string forms the old form
     saved ("false", "12", "a.com, b.com") are converted; anything else the source could not
     read is a 400 that names the setting."""
-    from winad.enrich import cli as enrich
+    from winad.enrich import config as enrich
 
     if key in enrich.FLAG_OPTIONS:
         flag = enrich.parse_bool(value)

@@ -6,8 +6,6 @@ Imported lazily by `winad.cli.main` inside the enrich commands only.
 from __future__ import annotations
 
 import contextlib
-import math
-import re
 import time
 from collections import defaultdict
 from dataclasses import replace
@@ -27,7 +25,16 @@ from winad.enrich.compare_adstxt import (
     AdsTxtComparison,
     compare,
 )
-from winad.enrich.config import CONFIG_NAME, ConfigError, EnrichConfig, SourceConfig, load_config
+from winad.enrich.config import (
+    CONFIG_NAME,
+    ConfigError,
+    EnrichConfig,
+    SourceConfig,
+    load_config,
+    normalise_options,
+    option_enabled,
+    option_list,
+)
 from winad.enrich.db import EnrichmentDB
 from winad.enrich.http import Fetcher, default_fetcher
 from winad.enrich.mapping import (
@@ -45,101 +52,6 @@ from winad.enrich.sources import ALWAYS_ON, SOURCES, Context, source_types
 
 def _store_path(cfg: EnrichConfig, store_path: Path | None) -> Path:
     return store_path or cfg.home / "winad.db"
-
-
-# -- option types -------------------------------------------------------------------------
-#
-# enrichment.yaml is edited by hand and by the Admin form, and an older form saved every
-# option as a string. A string "false" must still switch a source off, and a string of domains
-# must not be walked one letter at a time, so every option is read through these helpers.
-
-_TRUE_WORDS = frozenset({"true", "yes", "on"})
-_FALSE_WORDS = frozenset({"false", "no", "off"})
-
-# Options whose type the sources rely on; the Admin route checks the same set on save.
-FLAG_OPTIONS = ("enabled",)
-NUMBER_OPTIONS = ("ttl_hours",)
-LIST_OPTIONS = ("domains", "app_domains")
-TEXT_OPTIONS = ("path", "mapping", "key_env")
-
-
-def parse_bool(value: Any) -> bool | None:
-    """True or False for a bool, 0, 1 or the usual yes/no words; None for anything else."""
-    if isinstance(value, bool):
-        return value
-    if isinstance(value, int) and value in (0, 1):
-        return bool(value)
-    if isinstance(value, str):
-        word = value.strip().lower()
-        if word in _TRUE_WORDS or word == "1":
-            return True
-        if word in _FALSE_WORDS or word == "0":
-            return False
-    return None
-
-
-def parse_number(value: Any) -> int | float | None:
-    """A finite number of zero or more from a number or a numeric string; None otherwise."""
-    number: int | float
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int | float):
-        number = value
-    elif isinstance(value, str):
-        try:
-            number = int(value)
-        except ValueError:
-            try:
-                number = float(value)
-            except ValueError:
-                return None
-    else:
-        return None
-    return number if math.isfinite(number) and number >= 0 else None
-
-
-def parse_list(value: Any) -> list[str] | None:
-    """Whole values from a list of strings, or from a string split on commas and white space.
-    None for anything else (a number, a mapping, a list holding non-strings)."""
-    if value is None:
-        return []
-    if isinstance(value, str):
-        items = re.split(r"[\s,]+", value)
-    elif isinstance(value, list) and all(isinstance(v, str) for v in value):
-        items = value
-    else:
-        return None
-    return [item for item in (i.strip() for i in items) if item]
-
-
-def option_enabled(value: Any) -> bool:
-    """Whether an `enabled` option leaves the source on. Unset or unreadable means on, so a
-    typo cannot silently drop a source; the Admin route refuses such values on save."""
-    flag = parse_bool(value)
-    return True if flag is None else flag
-
-
-def option_list(value: Any) -> list[str]:
-    """A list option as a list of whole values, never a string to iterate."""
-    return parse_list(value) or []
-
-
-def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
-    """Options with the types the sources expect. An unreadable `enabled` means on and an
-    unreadable list means empty (so the source's default applies); an unreadable number stays
-    as written."""
-    out = dict(options)
-    for key in FLAG_OPTIONS:
-        if key in out:
-            out[key] = option_enabled(out[key])
-    for key in LIST_OPTIONS:
-        if key in out:
-            out[key] = option_list(out[key])
-    for key in NUMBER_OPTIONS:
-        number = parse_number(out[key]) if key in out else None
-        if number is not None:
-            out[key] = number
-    return out
 
 
 def effective_sources(cfg: EnrichConfig, *, include_disabled: bool = False) -> list[SourceConfig]:
@@ -249,14 +161,18 @@ def mapping_path(cfg: EnrichConfig, src: SourceConfig) -> Path:
 
 
 def bidder_weights(rows: list[BaselineRow]) -> dict[str, float]:
-    """Weight per bidder value: production impressions, else requests, else row count."""
+    """Weight per bidder value: production impressions, else requests, else row count.
+
+    A bidder with rows but none for the chosen metric stays in at weight 0: it has no volume,
+    but the map still lists it so it can be mapped before it matters."""
+    bidders = dict.fromkeys(r.bidder for r in rows if r.bidder)
     for metric in ("impressions", "requests"):
         weights: dict[str, float] = defaultdict(float)
         for r in rows:
             if r.bidder and r.metric == metric:
                 weights[r.bidder] += r.value
         if weights:
-            return dict(weights)
+            return {bidder: weights.get(bidder, 0.0) for bidder in bidders}
     counts: dict[str, float] = defaultdict(float)
     for r in rows:
         if r.bidder:
@@ -448,6 +364,10 @@ def _ads_txt_comparisons(
         )
         when = time.strftime("%d %b %H:%M", time.localtime(snap.fetched_at))
         console.print(Text(f"ads.txt for {domain}, fetched {when} from {snap.final_url}", "bold"))
+        if snap.is_stale(time.time()):
+            # ttl_hours says how long to trust a snapshot. Fetching stays the user's call
+            # (`winad enrich`), so an old one is used but flagged.
+            console.print(Text("  stale: past its expiry; run `winad enrich` to refresh", "yellow"))
         out.append(comparison)
     return out
 

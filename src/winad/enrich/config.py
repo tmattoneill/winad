@@ -7,6 +7,8 @@ name up in the environment, then secrets.env (set from the Admin panel).
 
 from __future__ import annotations
 
+import math
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -84,3 +86,98 @@ def parse_config(raw: Any, home: Path, path: Path) -> EnrichConfig:
         options = {k: v for k, v in settings.items() if k != "type"}
         sources.append(SourceConfig(str(name), str(settings["type"]), options, home))
     return EnrichConfig(home=home, path=path, sources=tuple(sources))
+
+
+# -- option types -------------------------------------------------------------------------
+#
+# enrichment.yaml is edited by hand and by the Admin form, and an older form saved every
+# option as a string. A string "false" must still switch a source off, and a string of domains
+# must not be walked one letter at a time, so every option is read through these helpers.
+
+_TRUE_WORDS = frozenset({"true", "yes", "on"})
+_FALSE_WORDS = frozenset({"false", "no", "off"})
+
+# Options whose type the sources rely on; the Admin route checks the same set on save.
+FLAG_OPTIONS = ("enabled",)
+NUMBER_OPTIONS = ("ttl_hours",)
+LIST_OPTIONS = ("domains", "app_domains")
+TEXT_OPTIONS = ("path", "mapping", "key_env")
+
+
+def parse_bool(value: Any) -> bool | None:
+    """True or False for a bool, 0, 1 or the usual yes/no words; None for anything else."""
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, int) and value in (0, 1):
+        return bool(value)
+    if isinstance(value, str):
+        word = value.strip().lower()
+        if word in _TRUE_WORDS or word == "1":
+            return True
+        if word in _FALSE_WORDS or word == "0":
+            return False
+    return None
+
+
+def parse_number(value: Any) -> int | float | None:
+    """A finite number of zero or more from a number or a numeric string; None otherwise."""
+    number: int | float
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int | float):
+        number = value
+    elif isinstance(value, str):
+        try:
+            number = int(value)
+        except ValueError:
+            try:
+                number = float(value)
+            except ValueError:
+                return None
+    else:
+        return None
+    return number if math.isfinite(number) and number >= 0 else None
+
+
+def parse_list(value: Any) -> list[str] | None:
+    """Whole values from a list of strings, or from a string split on commas and white space.
+    None for anything else (a number, a mapping, a list holding non-strings)."""
+    if value is None:
+        return []
+    if isinstance(value, str):
+        items = re.split(r"[\s,]+", value)
+    elif isinstance(value, list) and all(isinstance(v, str) for v in value):
+        items = value
+    else:
+        return None
+    return [item for item in (i.strip() for i in items) if item]
+
+
+def option_enabled(value: Any) -> bool:
+    """Whether an `enabled` option leaves the source on. Unset or unreadable means on, so a
+    typo cannot silently drop a source; the Admin route refuses such values on save."""
+    flag = parse_bool(value)
+    return True if flag is None else flag
+
+
+def option_list(value: Any) -> list[str]:
+    """A list option as a list of whole values, never a string to iterate."""
+    return parse_list(value) or []
+
+
+def normalise_options(options: dict[str, Any]) -> dict[str, Any]:
+    """Options with the types the sources expect. An unreadable `enabled` means on and an
+    unreadable list means empty (so the source's default applies); an unreadable number stays
+    as written."""
+    out = dict(options)
+    for key in FLAG_OPTIONS:
+        if key in out:
+            out[key] = option_enabled(out[key])
+    for key in LIST_OPTIONS:
+        if key in out:
+            out[key] = option_list(out[key])
+    for key in NUMBER_OPTIONS:
+        number = parse_number(out[key]) if key in out else None
+        if number is not None:
+            out[key] = number
+    return out

@@ -14,6 +14,7 @@ address here, and one CDN address can serve many hosts, so "seen" means the addr
 from __future__ import annotations
 
 import argparse
+import ipaddress
 import json
 import sqlite3
 import subprocess
@@ -30,7 +31,36 @@ from winad.profiles import load_profile
 
 POLL = 0.25  # seconds between connection polls
 DNS_EVERY = 5.0  # seconds between DNS cache reads (entries expire, so read often)
-LOCAL = ("127.", "::1", "0.0.0.0", "fe80:")
+
+
+def plain_ip(address: str) -> str:
+    """An IPv4-mapped IPv6 address (`::ffff:192.0.2.1`, how a dual-stack socket reports an IPv4
+    peer) as the plain IPv4 address. Anything else comes back unchanged."""
+    try:
+        ip = ipaddress.ip_address(address)
+    except ValueError:
+        return address
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped:
+        return str(ip.ipv4_mapped)
+    return address
+
+
+def is_local(address: str) -> bool:
+    """Loopback, private (LAN), link-local or unspecified: traffic that stays off the internet.
+    A string that is not an address counts as remote, so it is never hidden."""
+    try:
+        ip = ipaddress.ip_address(plain_ip(address))
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_private or ip.is_link_local or ip.is_unspecified
+
+
+def remote_endpoint(conn: Any) -> tuple[str, int] | None:
+    """(address, port) of a connection's far end, or None for a listener or a local peer."""
+    if not conn.raddr:
+        return None
+    ip = plain_ip(conn.raddr.ip)
+    return None if is_local(ip) else (ip, conn.raddr.port)
 
 
 def role(name: str, cmdline: list[str]) -> str:
@@ -95,12 +125,10 @@ def watch(patterns: tuple[str, ...], duration: float) -> dict[str, Any]:
                 except psutil.Error:
                     continue
                 for c in conns:
-                    if not c.raddr or c.raddr.ip.startswith(LOCAL):
+                    endpoint = remote_endpoint(c)
+                    if endpoint is None:
                         continue
-                    ip = c.raddr.ip.removeprefix("::ffff:")
-                    entry = seen.setdefault(
-                        (roles[key], ip, c.raddr.port), {"first": now, "last": now}
-                    )
+                    entry = seen.setdefault((roles[key], *endpoint), {"first": now, "last": now})
                     entry["last"] = now
             if now - last_dns >= DNS_EVERY:
                 last_dns = now
@@ -128,7 +156,7 @@ def compare(log: dict[str, Any], db: sqlite3.Connection) -> list[dict[str, Any]]
            WHERE s.started_at <= ? AND COALESCE(s.ended_at, ?) >= ?""",
         (log["ended"], log["ended"], log["started"]),
     ).fetchall()
-    ips = {(r[0] or "").strip("[]") for r in rows}
+    ips = {plain_ip((r[0] or "").strip("[]")) for r in rows}
     hosts = {r[1] for r in rows if r[1]}
     return [
         {**c, "seen_ip": c["ip"] in ips, "seen_host": bool(hosts & set(c["hosts"]))}

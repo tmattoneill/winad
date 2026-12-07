@@ -58,7 +58,11 @@ def status_class(status: int | None, outcome: str | None) -> str:
 
 def export(db: Path, out: Path, last: int | None) -> dict[str, int]:
     classifier = Classifier.load_default()
-    con = sqlite3.connect(f"file:{db}?mode=ro", uri=True)
+    if not db.is_file():
+        raise SystemExit(f"No store at {db}")
+    # as_uri() quotes `#`, `?` and `%` in the path. Pasted in raw, a `#` ends the URI early:
+    # `mode=ro` is lost and SQLite creates an empty database at the shortened path.
+    con = sqlite3.connect(f"{db.resolve().as_uri()}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
     q = "SELECT * FROM sessions ORDER BY started_at DESC"
     sessions = con.execute(q + (f" LIMIT {int(last)}" if last else "")).fetchall()

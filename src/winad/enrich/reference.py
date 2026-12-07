@@ -67,3 +67,7 @@ class Snapshot:
     @property
     def ok(self) -> bool:
         return self.error is None
+
+    def is_stale(self, now: float) -> bool:
+        """Past its expiry. A snapshot with no expiry never goes stale."""
+        return self.expires_at is not None and self.expires_at <= now

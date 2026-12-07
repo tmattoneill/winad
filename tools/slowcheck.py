@@ -30,7 +30,7 @@ from pathlib import Path
 from typing import Any
 
 import psutil
-from netlog import LOCAL, role  # pyright: ignore[reportMissingImports]
+from netlog import remote_endpoint, role  # pyright: ignore[reportMissingImports]
 
 from winad.launcher import close_processes, find_processes, resolve_exe
 from winad.paths import data_dir
@@ -84,8 +84,8 @@ def measure(
                 cpu[key] = (name, times.user + times.system)
                 rss += proc.memory_info().rss
                 for c in proc.net_connections(kind="tcp"):
-                    if c.raddr and not c.raddr.ip.startswith(LOCAL):
-                        addresses.add(c.raddr.ip)
+                    if endpoint := remote_endpoint(c):
+                        addresses.add(endpoint[0])
             except psutil.Error:
                 continue
         for proc in winad_processes():

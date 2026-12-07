@@ -135,3 +135,37 @@ def test_missing_file_is_skipped_quietly(tmp_path: Path) -> None:
     con = console()
     assert run_fetch(con, home=tmp_path) == 0
     assert "wrapper: skipped (file not found" in con.export_text()
+
+
+def test_nan_inf_and_blank_values_are_missing_not_a_crash() -> None:
+    text = (
+        "window_start,window_end,bidder,metric,value\n"
+        "a,b,alpha,cpm,nan\n"
+        "a,b,alpha,cpm,NaN\n"
+        "a,b,alpha,cpm,inf\n"
+        "a,b,alpha,cpm,-Infinity\n"
+        "a,b,alpha,cpm,\n"
+        "a,b,alpha,cpm,   \n"
+        "a,b,alpha,cpm,1.5\n"
+    )
+    rows, problems = parse_baseline(text.encode(), ".csv")
+    assert [r.value for r in rows] == [1.5]
+    assert len(problems) == 6 and all("missing" in p for p in problems)
+    data = '[{"window_start": "a", "window_end": "b", "metric": "cpm", "value": %s}]'
+    for bad in ("NaN", "Infinity", "-Infinity", "null", '""'):
+        assert parse_baseline((data % bad).encode(), ".json")[0] == []
+
+
+def test_a_nan_in_the_file_does_not_stop_the_snapshot_being_saved(tmp_path: Path) -> None:
+    (tmp_path / "w.csv").write_text(
+        "window_start,window_end,bidder,metric,value\na,b,alpha,cpm,nan\na,b,beta,cpm,2\n",
+        encoding="utf-8",
+    )
+    write_config(tmp_path, "sources:\n  wrapper: {type: file, path: w.csv}\n")
+    con = console()
+    assert run_fetch(con, home=tmp_path) == 0
+    assert "wrapper: 1 baseline rows" in con.export_text()
+    db = EnrichmentDB(tmp_path / "enrichment.db")
+    snap = db.latest("wrapper")
+    assert snap is not None and [r.bidder for r in snap.rows] == ["beta"] and len(snap.notes) == 1
+    db.close()
