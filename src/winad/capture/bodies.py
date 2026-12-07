@@ -9,7 +9,8 @@ Policy, for ad-classified requests and anything else the ad page (or a frame und
 - images: kept as creatives, once each, in the content-addressed blobs table; images under
   200 bytes are tracking pixels and only their size is recorded
 - text (JSON, JavaScript, HTML, XML/VAST, playlists) from classified vendors: stored, capped at
-  2 MB; from unclassified hosts only HTML documents (creative markup) are kept
+  2 MB; from unclassified hosts only HTML documents (creative markup), JSON, and other text a
+  page script fetches with XHR or fetch() (so a new bidder's bids survive until a rule names it)
 - fonts and ad library scripts (Prebid, GPT): size, MIME and SHA-256 only
 - media, or anything over the cap on the wire: not fetched; size and MIME only
 
@@ -53,7 +54,21 @@ _TEXT_TYPES = (
     "application/x-mpegurl",
     "application/dash+xml",
 )
+_SCRIPTED_FETCH = ("XHR", "Fetch")  # CDP resource types of requests a page script makes
 _FONT_TYPES = ("application/font", "application/x-font", "application/vnd.ms-fontobject")
+
+
+def _worth_keeping_unclassified(mime: str, resource_type: str | None) -> bool:
+    """Text from a host no rule names, seen under an ad page: keep what a bid could be in.
+
+    A rule added later can then read bids from a new bidder out of the stored bodies. Scripts
+    and stylesheets stay out (large, public, no bids), so ordinary page weight is not stored.
+    """
+    if resource_type == "Document":
+        return True  # creative markup
+    if mime == "application/json" or mime.endswith("+json"):
+        return True
+    return resource_type in _SCRIPTED_FETCH and "script" not in mime
 
 
 def body_policy(
@@ -78,7 +93,7 @@ def body_policy(
         return HASH
     is_text = mime.startswith("text/") or mime in _TEXT_TYPES or mime.endswith(("+json", "+xml"))
     if category is None:
-        return STORE if is_text and resource_type == "Document" else SKIP
+        return STORE if is_text and _worth_keeping_unclassified(mime, resource_type) else SKIP
     if category == "ad_library" and "javascript" in mime:
         return HASH  # Prebid, GPT and the like: large, public, identified by hash
     return STORE if is_text else HASH
@@ -104,7 +119,8 @@ class BodyCollector:
         self.counters: Counter[str] = Counter()
         self._queue: deque[tuple[str, RequestRecord]] = deque()
         self._in_flight = 0
-        self._tasks: set[asyncio.Task[Any]] = set()
+        # Running fetches and what each is for, so `abandon` can mark the right records.
+        self._tasks: dict[asyncio.Task[Any], tuple[str, RequestRecord]] = {}
 
     def register(self) -> None:
         self.tracker.finished_hooks.append(self.on_finished)
@@ -175,8 +191,8 @@ class BodyCollector:
             direction, record = self._queue.popleft()
             self._in_flight += 1
             task = asyncio.ensure_future(self._fetch(direction, record))
-            self._tasks.add(task)
-            task.add_done_callback(self._tasks.discard)
+            self._tasks[task] = (direction, record)
+            task.add_done_callback(lambda done: self._tasks.pop(done, None))
 
     async def _fetch(self, direction: str, record: RequestRecord) -> None:
         if direction == "response":
@@ -233,6 +249,25 @@ class BodyCollector:
             return BodyRecord(direction, mime, len(data), digest, None, base64=encoded)
         truncated = len(data) > self.cap
         return BodyRecord(direction, mime, len(data), digest, data[: self.cap], truncated, encoded)
+
+    def abandon(self, reason: str) -> None:
+        """Give up on the fetches still waiting, at the end of a run.
+
+        Each one's record gets a body carrying `reason` as its error, so a request cut off
+        here never looks like an empty response. The fetches are cancelled, so a late answer
+        cannot add a second body. Call it before the tracker closes its open requests.
+        """
+        waiting = list(self._queue)
+        self._queue.clear()
+        for task, fetch in self._tasks.items():
+            if not task.done():  # a finished one only waits for its done callback
+                task.cancel()
+                waiting.append(fetch)
+        for direction, record in waiting:
+            record.bodies.append(
+                BodyRecord(direction, record.mime_type, 0, None, None, error=reason)
+            )
+            self.counters[f"{direction}_error"] += 1
 
     async def drain(self, timeout: float = 5.0) -> None:
         """Wait for in-flight fetches (call before closing the tracker at session end)."""

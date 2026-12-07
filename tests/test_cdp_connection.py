@@ -161,6 +161,31 @@ def test_recorder_writes_both_directions(tmp_path: Path) -> None:
     assert lines[1]["msg"]["result"] == {"targetInfos": []}
 
 
+def test_recorder_never_appends_to_an_existing_recording(tmp_path: Path) -> None:
+    """A new database restarts its session numbers, so `session-1/run-1-cdp.jsonl` may be an
+    older database's recording. Mixing two runs in one file would corrupt both."""
+    wanted = tmp_path / "session-1" / "run-1-cdp.jsonl"
+    wanted.parent.mkdir()
+    wanted.write_text("old recording\n")
+    first, second = Recorder(wanted), Recorder(wanted)
+    first.write("out", '{"id":1}')
+    second.write("out", '{"id":2}')
+    first.close()
+    second.close()
+    assert wanted.read_text() == "old recording\n"
+    assert len({wanted, first.path, second.path}) == 3
+    for recorder, ident in ((first, 1), (second, 2)):
+        assert recorder.path.parent == wanted.parent
+        assert recorder.path.read_text().count('"id"') == 1
+        assert f'"id":{ident}' in recorder.path.read_text()
+
+
+def test_recorder_uses_the_requested_name_when_it_is_free(tmp_path: Path) -> None:
+    recorder = Recorder(tmp_path / "new" / "cdp.jsonl")
+    recorder.close()
+    assert recorder.path == tmp_path / "new" / "cdp.jsonl"
+
+
 def test_post_puts_commands_on_the_wire_in_call_order() -> None:
     async def scenario():
         t = FakeTransport()

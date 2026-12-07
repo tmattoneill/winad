@@ -180,6 +180,61 @@ def test_body_policy_for_unclassified_ad_page_requests() -> None:
     assert body_policy("image/gif", None, 43, decoded_size=43) == SKIP
 
 
+@pytest.mark.parametrize(
+    ("mime", "resource_type", "expected"),
+    [
+        # A bidder no rule names yet: its bids must stay recoverable once a rule is added.
+        ("application/json", "XHR", STORE),
+        ("application/json; charset=utf-8", "Fetch", STORE),
+        ("application/vnd.api+json", "Other", STORE),
+        ("application/json", None, STORE),
+        ("text/xml", "XHR", STORE),  # VAST fetched by script
+        ("text/plain", "Fetch", STORE),
+        # Code, styles and binary stay out: large, public and not a bid.
+        ("application/javascript", "XHR", SKIP),
+        ("text/javascript", "Fetch", SKIP),
+        ("application/javascript", "Script", SKIP),
+        ("text/css", "Stylesheet", SKIP),
+        ("text/plain", "Script", SKIP),
+        ("application/octet-stream", "XHR", SKIP),
+        ("video/mp4", "XHR", SKIP),
+    ],
+)
+def test_body_policy_keeps_json_and_xhr_from_unclassified_ad_page_hosts(
+    mime: str, resource_type: str | None, expected: str
+) -> None:
+    assert body_policy(mime, None, 1000, resource_type=resource_type) == expected
+
+
+def test_unclassified_json_over_the_cap_is_still_skipped() -> None:
+    assert body_policy("application/json", None, 3 * 1024 * 1024, resource_type="XHR") == SKIP
+
+
+def test_unclassified_xhr_json_is_stored_under_an_ad_page_and_ignored_elsewhere() -> None:
+    async def scenario(under_ad_page: bool):
+        h = Harness(respond=body_reply('{"seatbid": []}'))
+        if under_ad_page:
+            h.tracker.ad_context = lambda r: "ads.example" in (r.document_url or "")
+        h.conn.emit(
+            "Network.requestWillBeSent",
+            {
+                "requestId": "1",
+                "request": {"url": "https://newbidder.example/auction", "method": "GET"},
+                "documentURL": "https://ads.example/page.html",
+                "type": "XHR",
+                "timestamp": 1.0,
+            },
+            "PAGE",
+        )
+        h.finish("1")
+        await settle()
+        return h
+
+    [body] = asyncio.run(scenario(True)).records[0].bodies
+    assert body.data == b'{"seatbid": []}' and body.error is None
+    assert asyncio.run(scenario(False)).records[0].bodies == []  # not ad traffic: as before
+
+
 def test_media_is_not_fetched() -> None:
     async def scenario():
         h = Harness(respond=body_reply())
@@ -257,6 +312,46 @@ def test_detach_during_fetch_records_the_error() -> None:
     h = asyncio.run(scenario())
     [record] = h.records
     assert record.outcome == "finished" and "target detached" in (record.bodies[0].error or "")
+
+
+def test_abandon_records_an_error_on_pending_and_queued_bodies() -> None:
+    async def scenario():
+        h = Harness(held={"Network.getResponseBody"}, max_concurrent=1)
+        for rid in ("1", "2"):  # "1" is in flight, "2" is waiting for a free slot
+            h.request(rid)
+            h.finish(rid)
+        await settle()
+        assert h.records == []
+        h.bodies.abandon("capture ended before the body arrived")
+        h.tracker.close_all("test")
+        await settle()
+        for future in h.conn.futures:  # a late answer must not add a second body
+            if not future.done():
+                future.set_result({"body": "late", "base64Encoded": False})
+        await settle()
+        return h
+
+    h = asyncio.run(scenario())
+    assert sorted(r.request_id for r in h.records) == ["1", "2"]
+    for record in h.records:
+        [body] = record.bodies
+        assert body.direction == "response" and body.data is None and body.sha256 is None
+        assert body.error == "capture ended before the body arrived"
+    assert h.bodies.counters["response_error"] == 2
+    assert len([m for m, _, _ in h.conn.sent if m == "Network.getResponseBody"]) == 1
+
+
+def test_abandon_leaves_finished_fetches_alone() -> None:
+    async def scenario():
+        h = Harness(respond=body_reply())
+        h.request("1")
+        h.finish("1")
+        await settle()
+        h.bodies.abandon("capture ended before the body arrived")
+        return h
+
+    [body] = asyncio.run(scenario()).records[0].bodies
+    assert body.data == b'{"bid": 1}' and body.error is None
 
 
 def test_request_bodies_inline_and_fetched() -> None:

@@ -293,8 +293,9 @@ class CaptureSession:
         recorder = None
         record_path = None
         if self.record_dir is not None:
-            record_path = self.record_dir / f"session-{session_id}" / f"run-{run_number}-cdp.jsonl"
-            recorder = Recorder(record_path)
+            wanted = self.record_dir / f"session-{session_id}" / f"run-{run_number}-cdp.jsonl"
+            recorder = Recorder(wanted)
+            record_path = recorder.path  # the recorder moves to a free name if `wanted` is taken
         try:
             conn = await self.connect(info["webSocketDebuggerUrl"], recorder)
         except BaseException:

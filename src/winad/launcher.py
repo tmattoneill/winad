@@ -14,12 +14,13 @@ import time
 import urllib.error
 import urllib.request
 import xml.parsers.expat
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from glob import glob
 from pathlib import Path
 from typing import Any
 
+from winad import secrets
 from winad.paths import data_dir
 from winad.profiles import ExeSpec, Profile, expand_win_vars
 
@@ -225,6 +226,20 @@ def expand_launch_args(args: Iterable[str], env: dict[str, str] | None = None) -
     return [expand_win_vars(a, env) for a in args]
 
 
+def launch_env(environ: Mapping[str, str] | None = None) -> dict[str, str]:
+    """The environment to start the app with: ours, less WinAd's own keys.
+
+    The app is a third party's program, and anything it starts inherits what we pass. It gets
+    none of the keys WinAd reads from the environment (the known names and every name saved
+    in secrets.env, see `winad.secrets`) and none of WinAd's own `WINAD_*` settings. Everything
+    else stays: PATH, the profile folders and any proxy settings the app needs. `environ`
+    defaults to the process environment, which is left unchanged.
+    """
+    names = {status.name for status in secrets.status()}
+    env = dict(os.environ if environ is None else environ)
+    return {k: v for k, v in env.items() if k not in names and not k.startswith("WINAD_")}
+
+
 def launch(exe: Path, port: int, extra_args: Iterable[str] = ()) -> subprocess.Popen:
     """Start the app with the debugging port, detached so closing our terminal leaves it running."""
     args = [str(exe), f"--remote-debugging-port={port}", *expand_launch_args(extra_args)]
@@ -244,6 +259,7 @@ def launch(exe: Path, port: int, extra_args: Iterable[str] = ()) -> subprocess.P
             creationflags=flags,
             start_new_session=os.name != "nt",
             close_fds=True,
+            env=launch_env(),
         )
     except OSError as exc:
         raise LaunchError(f"Could not start {exe}: {exc}") from exc

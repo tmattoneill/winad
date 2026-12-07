@@ -142,6 +142,21 @@ def test_runs_until_duration_and_stores_traffic(tmp_path: Path) -> None:
     store.close()
 
 
+def test_a_new_database_does_not_reuse_an_old_recording(tmp_path: Path) -> None:
+    """Session numbers restart in a new database, so session-1/run-1 may already exist."""
+    old = tmp_path / "rec" / "session-1" / "run-1-cdp.jsonl"
+    old.parent.mkdir(parents=True)
+    old.write_text("an older database's recording\n")
+    session, _, _ = make(tmp_path, lambda n, c: None, duration=0.1, record_dir=tmp_path / "rec")
+    result = asyncio.run(session.run())
+    store = Store(tmp_path / "w.db")
+    [run] = store.runs(result.session_id)
+    store.close()
+    stored = Path(run["record_path"])
+    assert stored != old and stored.is_file() and stored.parent == old.parent
+    assert old.read_text() == "an older database's recording\n"
+
+
 def test_relaunches_after_the_app_exits(tmp_path: Path) -> None:
     def plan(n: int, conn: ClosableConn) -> None:
         if n == 1:
@@ -399,6 +414,39 @@ def test_recording_stops_before_open_requests_are_closed() -> None:
 
     asyncio.run(scenario())
     assert open_at_stop == [1]
+
+
+def test_body_still_pending_at_shutdown_is_stored_with_an_error() -> None:
+    """A held request used to be stored with no body and no error: it looked like an empty
+    response. The error says the fetch was cut off."""
+    stored: list[RequestRecord] = []
+
+    async def scenario() -> None:
+        conn = FakeConn(held={"Network.getResponseBody"})
+        pipeline = Pipeline(conn, Classifier.load_default(), None, 1, drain_timeout=0.05)
+        pipeline.tracker.record_sinks.append(stored.append)
+        conn.emit("Target.attachedToTarget", attach_event(session="S1", type_="page"))
+        conn.emit(
+            "Network.requestWillBeSent",
+            {"requestId": "1", "request": {"url": GAM, "method": "GET"}, "timestamp": 1.0},
+            "S1",
+        )
+        response = {"url": GAM, "status": 200, "headers": {}, "mimeType": "application/json"}
+        conn.emit(
+            "Network.responseReceived",
+            {"requestId": "1", "response": response, "hasExtraInfo": False},
+            "S1",
+        )
+        conn.emit("Network.loadingFinished", {"requestId": "1", "encodedDataLength": 40}, "S1")
+        await asyncio.sleep(0)
+        await pipeline.finish("test", connected=True)
+        await asyncio.sleep(0)
+
+    asyncio.run(scenario())
+    [record] = stored
+    [body] = record.bodies
+    assert body.direction == "response" and body.data is None
+    assert body.error == "capture ended before the body arrived"
 
 
 def test_ad_hook_events_are_stored(tmp_path: Path) -> None:
