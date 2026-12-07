@@ -10,7 +10,7 @@ from pathlib import Path
 import pytest
 from fakes import FakeConn, attach_event, settle
 
-from winad.capture.adevents import BINDING, AdEventCollector, hook_source
+from winad.capture.adevents import BINDING, PAYLOAD_CAP, AdEventCollector, hook_source
 from winad.cdp.sessions import RESUME, SessionManager, setup_with_hooks
 from winad.core.classifier import Classifier
 
@@ -220,14 +220,171 @@ def test_collector_maps_events_to_records() -> None:
     call({"lib": "prebid", "type": "noBid"}, name="somethingElse")  # not our binding
     conn.emit("Runtime.bindingCalled", {"name": BINDING, "payload": "{not json"}, "S1")
 
-    bid, render = records
+    bid, render, stub = records
     assert (bid.vendor, bid.bidder, bid.cpm, bid.source) == ("The Trade Desk", "ttd", 0.5, "s2s")
     assert bid.wall_time == 1_700_000_000.5 and bid.session_id == "S1"
     assert bid.payload is not None and bid.payload["data"]["timeToRespond"] == 211
     assert (render.library, render.ad_unit, render.status) == ("gpt", "/1/m", "empty")
-    assert collector.counters["bad_json"] == 1 and len(records) == 2
+    assert collector.counters["bad_json"] == 1
+    assert (stub.library, stub.type, stub.session_id) == ("winad", "hookDropped", "S1")
+    assert stub.payload is not None and stub.payload["reason"] == "bad_json"
 
 
 def test_hook_source_is_packaged() -> None:
     source = hook_source()
     assert "__winad" in source and Path(__file__).exists()
+
+
+# -- events over the size cap ---------------------------------------------------------------
+
+
+def collect() -> tuple[FakeConn, AdEventCollector, list]:
+    conn = FakeConn()
+    collector = AdEventCollector(conn, Classifier.load_default())
+    records: list = []
+    collector.sinks.append(records.append)
+    collector.register()
+    return conn, collector, records
+
+
+def send_raw(conn: FakeConn, raw: str) -> None:
+    conn.emit("Runtime.bindingCalled", {"name": BINDING, "payload": raw}, "S1")
+
+
+BIDDERS = [f"bidder{n:02d}" for n in range(25)]
+UNITS = [f"ad-{n}" for n in range(10)]
+
+
+def send_all_bids_targeting() -> dict:
+    """What getAdserverTargeting returns with enableSendAllBids: the winner's keys plus a copy
+    of every key for each bidder (hb_pb_bidder07 ...)."""
+    unit = {
+        "hb_bidder": "bidder00", "hb_adid": "ad00", "hb_pb": "0.50", "hb_size": "300x250",
+        "hb_format": "banner", "hb_source": "client", "hb_cache_id": "c" * 36,
+    }  # fmt: skip
+    for bidder in BIDDERS:
+        for key in ("hb_pb", "hb_adid", "hb_size", "hb_format", "hb_source", "hb_cache_id"):
+            unit[f"{key}_{bidder}"[:20]] = "x" * 36
+        unit[f"hb_bidder_{bidder}"[:20]] = bidder
+    return {code: dict(unit) for code in UNITS}
+
+
+def auction_end(targeting: dict) -> dict:
+    return {
+        "lib": "prebid", "type": "auctionEnd", "backfill": False, "instance": "pbjs",
+        "version": "9.19.0",
+        "data": {"auctionId": "A1", "timeout": 1800, "start": 1.7e12, "end": 1.7e12 + 1750,
+                 "adUnitCodes": UNITS, "bidsReceived": 31, "noBids": 12, "targeting": targeting},
+        "t": 1_700_000_000_500,
+    }  # fmt: skip
+
+
+def test_oversized_auction_end_is_kept_with_a_targeting_summary() -> None:
+    conn, collector, records = collect()
+    raw = json.dumps(auction_end(send_all_bids_targeting()), separators=(",", ":"))
+    assert len(raw) > PAYLOAD_CAP  # the case from the code review: this used to vanish
+    send_raw(conn, raw)
+
+    [record] = records
+    assert (record.library, record.type, record.auction_id) == ("prebid", "auctionEnd", "A1")
+    assert record.wall_time == 1_700_000_000.5
+    assert record.payload is not None
+    data = record.payload["data"]
+    # Everything the analysis reads from auctionEnd survives: the ad unit codes and, per unit,
+    # the winner's keys (hb_adid joins the unit to its GAM request, hb_pb buckets it).
+    assert data["adUnitCodes"] == UNITS and data["bidsReceived"] == 31 and data["timeout"] == 1800
+    unit = data["targeting"]["ad-3"]
+    assert unit["hb_adid"] == "ad00" and unit["hb_pb"] == "0.50" and unit["hb_bidder"] == "bidder00"
+    assert unit["hb_size"] == "300x250" and unit["hb_cache_id"] == "c" * 36
+    assert not any(key.startswith("hb_pb_") for key in unit)  # the per-bidder copies are cut
+    # The record says it was cut, and why.
+    cut = record.payload["truncated"]
+    assert cut["original_bytes"] == len(raw) and cut["limit_bytes"] == PAYLOAD_CAP
+    assert cut["fields"] == ["data.targeting"] and cut["keys_dropped"] > 0
+    assert len(json.dumps(record.payload)) < PAYLOAD_CAP
+    assert collector.counters["truncated"] == 1 and collector.counters["oversized"] == 0
+
+
+def test_an_event_under_the_cap_is_stored_whole() -> None:
+    conn, collector, records = collect()
+    event = auction_end({"ad-0": {"hb_pb": "0.50", "hb_pb_ttd": "0.50"}})
+    send_raw(conn, json.dumps(event))
+    [record] = records
+    assert record.payload is not None and "truncated" not in record.payload
+    assert record.payload["data"]["targeting"]["ad-0"]["hb_pb_ttd"] == "0.50"
+
+
+def test_another_oversized_field_is_cut_to_fit() -> None:
+    conn, collector, records = collect()
+    units = [
+        {"code": f"ad-{n}", "mediaTypes": ["banner"], "bidders": BIDDERS * 3} for n in range(300)
+    ]
+    event = {"lib": "prebid", "type": "auctionInit", "instance": "pbjs",
+             "data": {"auctionId": "A2", "timeout": 1800, "adUnits": units}, "t": 1_700_000_000_000}  # fmt: skip
+    raw = json.dumps(event)
+    assert len(raw) > PAYLOAD_CAP
+    send_raw(conn, raw)
+
+    [record] = records
+    assert (record.type, record.auction_id) == ("auctionInit", "A2")
+    assert record.payload is not None
+    assert isinstance(record.payload["data"]["adUnits"], list)  # still a list: readers iterate it
+    assert record.payload["data"]["timeout"] == 1800
+    assert record.payload["truncated"]["fields"] == ["data.adUnits"]
+    assert len(json.dumps(record.payload)) < PAYLOAD_CAP
+
+
+def test_an_event_too_big_to_keep_becomes_a_stub() -> None:
+    conn, collector, records = collect()
+    head = '{"type":"auctionEnd","backfill":false,"lib":"prebid","instance":"pbjs","data":'
+    raw = (
+        head + '{"auctionId":"A9","blob":"' + "z" * (5 * 1024 * 1024) + '"}' + ',"t":1700000001500}'
+    )
+    send_raw(conn, raw)
+
+    [stub] = records
+    assert (stub.library, stub.type, stub.auction_id) == ("winad", "hookDropped", "A9")
+    assert stub.wall_time == 1_700_000_001.5
+    assert stub.payload == {
+        "reason": "oversized", "bytes": len(raw), "lib": "prebid", "type": "auctionEnd",
+        "auction_id": "A9",
+    }  # fmt: skip
+    assert collector.counters["oversized"] == 1
+
+
+def test_an_event_that_stays_too_big_after_cutting_becomes_a_stub() -> None:
+    conn, collector, records = collect()
+    # Many small fields: none is worth cutting, but together they pass the cap.
+    data = {"auctionId": "A8", **{f"field{n}": "y" * 500 for n in range(200)}}
+    raw = json.dumps({"lib": "prebid", "type": "bidResponse", "data": data, "t": 1_700_000_000_000})
+    assert len(raw) > PAYLOAD_CAP
+    send_raw(conn, raw)
+
+    [stub] = records
+    assert (stub.library, stub.type, stub.auction_id) == ("winad", "hookDropped", "A8")
+    assert stub.payload is not None and stub.payload["reason"] == "oversized"
+    assert stub.payload["type"] == "bidResponse" and stub.payload["bytes"] == len(raw)
+    assert collector.counters["oversized"] == 1 and collector.counters["truncated"] == 0
+
+
+def test_malformed_payloads_become_stubs_with_a_reason() -> None:
+    conn, collector, records = collect()
+    send_raw(
+        conn, '{"type":"bidResponse","lib":"prebid","data":{"auctionId":"A5","cpm":'
+    )  # cut off
+    send_raw(conn, "[1, 2, 3]")  # JSON, but not an event
+    send_raw(conn, json.dumps({"lib": "gpt", "data": {}}))  # an event with no type
+
+    cut, array, untyped = records
+    assert [r.library for r in records] == ["winad"] * 3
+    assert [r.type for r in records] == ["hookDropped"] * 3
+    assert cut.payload is not None and cut.payload["reason"] == "bad_json"
+    # The readable start of a cut-off event still says what it was.
+    assert (cut.payload["lib"], cut.payload["type"], cut.auction_id) == (
+        "prebid",
+        "bidResponse",
+        "A5",
+    )
+    assert array.payload is not None and array.payload["reason"] == "bad_event"
+    assert untyped.payload is not None and untyped.payload["reason"] == "bad_event"
+    assert collector.counters["bad_json"] == 1 and collector.counters["bad_event"] == 2
