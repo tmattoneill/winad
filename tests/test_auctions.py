@@ -78,12 +78,14 @@ class Builder:
         self, t: float, auction: str, bidder: str, cpm: float, ad_id: str, **extra: Any
     ) -> None:
         data = {
-            "auctionId": auction, "bidder": bidder, "adUnitCode": "div-1", "cpm": cpm,
-            "currency": "USD", "size": "300x250", "mediaType": "banner",
+            "auctionId": auction, "bidder": bidder, "adUnitCode": extra.pop("unit", "div-1"),
+            "cpm": cpm, "currency": "USD", "size": "300x250", "mediaType": "banner",
             "source": extra.pop("source", "client"), "timeToRespond": extra.pop("ttr", None),
             "adId": ad_id, "meta": {"advertiserDomains": extra.pop("adomain", None),
                                     "dspName": extra.pop("dsp", None)},
         }  # fmt: skip
+        if "request_id" in extra:  # Prebid's requestId: the bidId its bidRequested carried
+            data["requestId"] = extra.pop("request_id")
         self.event("prebid", extra.pop("type", "bidResponse"), t, data, **extra)
 
     def close(self) -> None:
@@ -529,7 +531,8 @@ def test_count_matches_stitch_for_a_session_without_hooks(tmp_path: Path) -> Non
 def test_count_matches_stitch_for_a_mixed_session(tmp_path: Path) -> None:
     db = tmp_path / "winad.db"
     b = Builder(db)
-    # Run 1: hooks, plus an id seen only in a bidRequested (never an auction) and a render.
+    # Run 1: hooks, plus an auction seen only in a bidRequested (a partial one: both its init
+    # and its end were missed) and a render, which is no auction.
     b.event("prebid", "auctionInit", T0, {"auctionId": A1, "adUnits": []})
     b.event("prebid", "auctionEnd", T0 + 1, {"auctionId": A1, "adUnitCodes": []})
     b.event("prebid", "bidRequested", T0 + 2, {"auctionId": "orphan", "bidder": "ix"})
@@ -541,7 +544,8 @@ def test_count_matches_stitch_for_a_mixed_session(tmp_path: Path) -> None:
     session = b.session
     b.close()
     counts, auctions = _counts(db, session)
-    assert counts == _by_confidence(auctions) == {"hook": 1, "inferred": 3}
+    assert counts == _by_confidence(auctions) == {"hook": 2, "inferred": 3}
+    assert {a["id"] for a in auctions if a["confidence"] == "hook"} == {A1, "orphan"}
 
 
 @pytest.mark.skipif(not STARTUP.exists(), reason="fixture not generated")
@@ -666,3 +670,183 @@ def test_bid_id_joins_a_bidder_with_no_known_vendor(tmp_path: Path) -> None:
     m = _bidder(auctions[A1], "mysterybidder")
     assert m["vendor"] is None
     assert [r["row"] for r in m["requests"]] == [rows["m"]] and m["join"] == "bid_id"
+
+
+# -- GAM video calls (pubads, /gampad/live/ads) join like any GAM ad call --------------------
+
+VIDEO_PARAMS = "iu=%2F123%2Fvideo&sz=640x360&cust_params=hb_bidder%3Dix%26hb_adid%3Dad-v"
+GAM_VIDEO_URL = f"https://pubads.g.doubleclick.net/gampad/ads?{VIDEO_PARAMS}&output=vast"
+
+
+@pytest.mark.parametrize(
+    ("url", "category"),
+    [
+        (GAM_VIDEO_URL, "video"),  # the rules class pubads' calls as video
+        (f"https://pubads.g.doubleclick.net/gampad/live/ads?{VIDEO_PARAMS}", "video"),
+        (f"https://securepubads.g.doubleclick.net/gampad/live/ads?{VIDEO_PARAMS}", "ad_server"),
+    ],
+)
+def test_gam_video_call_joins_by_hb_adid(tmp_path: Path, url: str, category: str) -> None:
+    b = Builder(tmp_path / "winad.db")
+    b.event("prebid", "auctionInit", T0, {"auctionId": A1, "adUnits": [{"code": "div-1"}]})
+    _requested(b, T0 + 0.01, A1, "ix")
+    b.bid(T0 + 0.2, A1, "ix", 1.0, "ad-v")
+    b.event("prebid", "auctionEnd", T0 + 1.0, {
+        "auctionId": A1, "adUnitCodes": ["div-1"],
+        "targeting": {"div-1": {"hb_adid": "ad-v", "hb_pb": "1.00"}},
+    })  # fmt: skip
+    b.request("gam", T0 + 1.1, url, "Google Ad Manager (video)", category, 90, method="GET")
+    rows, auctions = _stitched(b)
+    (unit,) = auctions[A1]["ad_units"]
+    assert unit["gam"] is not None
+    assert unit["gam"]["row"] == rows["gam"] and unit["gam"]["join"] == "hb_adid"
+    assert unit["gam"]["hb"]["hb_adid"] == "ad-v"
+    assert auctions[A1]["summary"]["gam"] is True
+
+
+def test_gam_video_call_anchors_a_burst_in_a_run_without_hooks(tmp_path: Path) -> None:
+    """Hook-less traffic: a bid, a video GAM call 1.5 s later, a bid 1.5 s after that make one
+    burst only if the video call counts as an anchor. The count and the stitcher agree."""
+    b = Builder(tmp_path / "winad.db")
+    b.request("bid1", T0, PUBMATIC_URL, "PubMatic", "ssp", 100)
+    b.request("gam", T0 + 1.5, GAM_VIDEO_URL, "Google Ad Manager (video)", "video", 90,
+              method="GET")  # fmt: skip
+    b.request("bid2", T0 + 3.0, PUBMATIC_URL, "PubMatic", "ssp", 100)
+    rows, session, db = dict(b.rows), b.session, b.db
+    b.close()
+    counts, auctions = _counts(db, session)
+    assert counts == _by_confidence(auctions) == {"hook": 0, "inferred": 1}
+    (unit,) = auctions[0]["ad_units"]
+    assert unit["gam"]["row"] == rows["gam"] and unit["gam"]["join"] == "inferred"
+
+
+# -- pairing a hook bid with the bidder's own bid: by id first, price last -------------------
+
+
+def test_pair_bid_uses_the_request_id_before_size_or_price() -> None:
+    from winad.analysis.auctions import _pair_bid
+
+    hook = {"cpm": 1.36, "request_id": "req-b", "size": "300x250"}
+    net = [
+        {"cpm": 1.36, "bid_id": "req-a", "size": "300x250"},  # the closest price, another imp's
+        {"cpm": 0.50, "bid_id": "req-b", "size": "300x250"},
+    ]
+    assert _pair_bid(hook, net) is net[1]
+    # OpenRTB's own name for the id
+    by_impid = [{"cpm": 0.5, "impid": "req-b"}, {"cpm": 1.4, "impid": "req-a"}]
+    assert _pair_bid(hook, by_impid) is by_impid[0]
+    # Two bids answer the one imp: the closest price among those
+    twice = [{"cpm": 1.0, "bid_id": "req-b"}, {"cpm": 1.3, "bid_id": "req-b"}, {"cpm": 1.36}]
+    assert _pair_bid(hook, twice) is twice[1]
+
+
+def test_pair_bid_keeps_its_old_rules_when_an_id_matches_nothing() -> None:
+    from winad.analysis.auctions import _pair_bid
+
+    # Ids on both sides that never meet prove nothing (PBS names imps by ad unit): the old
+    # rules apply, and several bids with nothing to tell them apart still pair with none.
+    hook = {"cpm": 1.0, "request_id": "zz"}
+    assert _pair_bid(hook, [{"cpm": 1.0, "bid_id": "a"}, {"cpm": 2.0, "bid_id": "b"}]) is None
+    only = [{"cpm": 1.2, "bid_id": "a"}]
+    assert _pair_bid(hook, only) is only[0]
+
+
+def test_pair_bid_reads_a_prebid_server_imp_id_as_the_ad_unit() -> None:
+    from winad.analysis.auctions import _pair_bid
+
+    hook = {"cpm": 0.9, "unit": "div-1"}
+    net = [{"cpm": 0.5, "bid_id": "div-2"}, {"cpm": 0.95, "bid_id": "div-1"}]
+    assert _pair_bid(hook, net, via="pbs") is net[1]
+    # a client adapter's imp id is the bidId, never an ad unit code
+    assert _pair_bid(hook, net) is None
+
+
+def test_hook_bids_pair_with_the_bidders_bids_by_request_id(tmp_path: Path) -> None:
+    """One bidder, two ad units, two bids of the same size; the price of unit 1's bid is
+    nearer to the other unit's bid than to its own, so only the ids tell them apart."""
+    b = Builder(tmp_path / "winad.db")
+    b.event("prebid", "auctionInit", T0, {"auctionId": A1, "adUnits": []})
+    b.event("prebid", "bidRequested", T0 + 0.01, {
+        "auctionId": A1, "bidder": "pubmatic", "bids": [
+            {"adUnitCode": "div-1", "bidId": "pm-req-1"},
+            {"adUnitCode": "div-2", "bidId": "pm-req-2"},
+        ],
+    })  # fmt: skip
+    b.request("pm", T0 + 0.02, PUBMATIC_URL, "PubMatic", "ssp", 150, parsed={
+        **_ids(bid_ids=["pm-req-1", "pm-req-2"]),
+        "bid_response": {"no_bid": False, "bids": [
+            {"price": 1.30, "currency": "USD", "size": "300x250", "bid_id": "pm-req-1"},
+            {"price": 1.06, "currency": "USD", "size": "300x250", "bid_id": "pm-req-2"},
+        ]},
+    })  # fmt: skip
+    b.bid(T0 + 0.2, A1, "pubmatic", 1.00, "ad-1", unit="div-1", request_id="pm-req-1")
+    b.bid(T0 + 0.2, A1, "pubmatic", 1.05, "ad-2", unit="div-2", request_id="pm-req-2")
+    b.event("prebid", "auctionEnd", T0 + 1.0, {"auctionId": A1, "adUnitCodes": ["div-1", "div-2"]})
+    _, auctions = _stitched(b)
+    bids = {x["unit"]: x for x in _bidder(auctions[A1], "pubmatic")["bids"]}
+    assert bids["div-1"]["request_id"] == "pm-req-1"
+    assert bids["div-1"]["bidder_bid"] == {"cpm": 1.30, "currency": "USD", "via": "bidder"}
+    assert bids["div-2"]["bidder_bid"] == {"cpm": 1.06, "currency": "USD", "via": "bidder"}
+
+
+# -- partial auctions: kept, and marked ------------------------------------------------------
+
+
+def test_an_auction_with_neither_init_nor_end_is_kept_and_marked_partial(tmp_path: Path) -> None:
+    """Attached after the auction began, and stopped before it closed."""
+    b = Builder(tmp_path / "winad.db")
+    _requested(b, T0 + 0.01, A1, "pubmatic", bid_id="pm-req-1")
+    b.bid(T0 + 0.2, A1, "pubmatic", 1.0, "ad-1")
+    b.bid(T0 + 0.3, A1, "pubmatic", 1.0, "ad-1", type="bidWon")
+    b.event("prebid", "adRenderSucceeded", T0 + 0.4,
+            {"adId": None, "bid": {"adId": "ad-1", "auctionId": A1}})  # fmt: skip
+    db, session = b.db, b.session
+    b.close()
+    counts, auctions = _counts(db, session)
+    assert counts == _by_confidence(auctions) == {"hook": 1, "inferred": 0}
+    a = auctions[0]
+    assert a["id"] == A1 and a["confidence"] == "hook"
+    assert a["partial"] == ["auctionInit", "auctionEnd"]
+    # It starts at the first event seen; with no init or end, its length and timeout are unknown.
+    assert a["time"] == T0 + 0.01 and a["ended"] is False
+    assert a["duration_ms"] is None and a["timeout_ms"] is None
+    assert [u["code"] for u in a["ad_units"]] == ["div-1"]  # from the bid events
+    assert a["ad_units"][0]["prebid_render"]["ok"] is True
+    p = _bidder(a, "pubmatic")
+    assert p["outcome"] == "won" and p["start_ms"] == 0.0 and p["top"]["t_ms"] == 190.0
+    assert a["summary"]["result"] == "rendered"  # Prebid's own render, seen without a close
+    assert any("auctionInit" in n["text"] and "auctionEnd" in n["text"] for n in a["notes"])
+    assert list_row(a)["partial"] == ["auctionInit", "auctionEnd"]
+
+
+def test_an_auction_without_its_init_starts_at_the_first_event_seen(tmp_path: Path) -> None:
+    """A late attach: the hooks saw a bid, then the end. Times run from the first event, not
+    from the end (which put every bid before time zero)."""
+    b = Builder(tmp_path / "winad.db")
+    b.bid(T0 + 0.2, A1, "pubmatic", 1.0, "ad-1")
+    b.event("prebid", "auctionEnd", T0 + 1.0, {"auctionId": A1, "adUnitCodes": ["div-1"]})
+    _, auctions = _stitched(b)
+    a = auctions[A1]
+    assert a["partial"] == ["auctionInit"] and a["ended"] is True
+    assert a["time"] == T0 + 0.2 and a["end_time"] == T0 + 1.0
+    assert a["duration_ms"] is None  # the start was missed, so the length is not known
+    assert _bidder(a, "pubmatic")["top"]["t_ms"] == 0.0
+    assert [n["text"] for n in a["notes"] if "auctionInit" in n["text"]]
+
+
+def test_an_auction_without_its_end_is_marked_partial(tmp_path: Path) -> None:
+    """A capture stopped mid-auction: the init and the bids it saw."""
+    b = Builder(tmp_path / "winad.db")
+    b.event("prebid", "auctionInit", T0, {"auctionId": A1, "timeout": 1500, "adUnits": []})
+    _requested(b, T0 + 0.01, A1, "pubmatic")
+    b.bid(T0 + 0.2, A1, "pubmatic", 1.0, "ad-1")
+    _, auctions = _stitched(b)
+    a = auctions[A1]
+    assert a["partial"] == ["auctionEnd"] and a["ended"] is False
+    assert a["time"] == T0 and a["timeout_ms"] == 1500
+    assert [n["text"] for n in a["notes"] if "auctionEnd" in n["text"]]
+
+
+def test_a_whole_auction_is_not_partial(built: dict[str, Any]) -> None:
+    a = _auction(built, A1)
+    assert "partial" not in a and list_row(a)["partial"] == []
