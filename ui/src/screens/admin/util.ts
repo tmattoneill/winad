@@ -15,6 +15,15 @@ export function splitList(text: string): string[] {
     .filter(Boolean);
 }
 
+/** One value per line: commas and spaces stay inside the value.
+ * "sizes=300x250,728x90\nslot=a b" -> ["sizes=300x250,728x90", "slot=a b"] */
+export function splitLines(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+}
+
 /** A match value (string or list) as editable text. */
 export function joinList(value: string | string[] | undefined): string {
   if (value === undefined) return "";

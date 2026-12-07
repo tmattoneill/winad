@@ -33,6 +33,12 @@ function KeyRow({ s, local }: { s: SecretStatus; local: boolean }) {
     setError(null);
     save.mutate({ name: s.name, value }, { onSuccess: () => setValue(""), onError: (e) => setError(errorText(e)) });
   };
+  // The value cannot be read back, so a cleared key is gone until it is pasted in again.
+  const clearKey = () => {
+    if (!window.confirm(`Clear ${s.name} from secrets.env?\n\nWinAd cannot show it again. Paste the key in again to restore it.`)) return;
+    setError(null);
+    clear.mutate(s.name, { onError: (e) => setError(errorText(e)) });
+  };
   return (
     <tr>
       <td>
@@ -69,7 +75,7 @@ function KeyRow({ s, local }: { s: SecretStatus; local: boolean }) {
               type="button"
               className="btn"
               disabled={!local || clear.isPending}
-              onClick={() => clear.mutate(s.name, { onError: (e) => setError(errorText(e)) })}
+              onClick={clearKey}
             >
               Clear
             </button>
