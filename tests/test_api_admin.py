@@ -129,7 +129,8 @@ def test_bad_bidder_input_is_400(client: TestClient) -> None:
     assert client.put("/api/admin/bidders", headers=H, json={"code": ""}).status_code == 400
     assert client.put("/api/admin/bidders", headers=H, json={"code": "a b"}).status_code == 400
     assert client.put("/api/admin/bidders", headers=H, json={"code": "x"}).status_code == 400
-    r = client.put("/api/admin/bidders", headers=H, content=b"not json")
+    json_type = {**H, "Content-Type": "application/json"}
+    r = client.put("/api/admin/bidders", headers=json_type, content=b"not json")
     assert r.status_code == 400 and r.json()["message"] == "Body must be JSON."
 
 

@@ -381,6 +381,11 @@ Every capture first deletes unlabelled sessions older than 14 days. Label the on
 to keep (`--label`). `winad analyse` re-applies the current `rules.yaml`, so after adding a
 vendor, older sessions pick it up too.
 
+`analyse`, `check`, `report` and `sessions delete` leave a session alone while it is still
+capturing (it has no end time yet). If a capture crashed and left that mark, `winad analyse 3
+--force` and `winad sessions delete 3 --force` go ahead, and `check` and `report` work once it
+has been analysed.
+
 **Privacy:** captures may hold cookies, user IDs, account data and first-party targeting from
 the app and sites you use. They stay on this machine. Never commit them; only small, redacted
 fixtures go in `tests/fixtures/`.

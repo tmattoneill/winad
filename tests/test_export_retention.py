@@ -163,6 +163,7 @@ def test_cli_sessions_delete_and_prune(tmp_path: Path, monkeypatch) -> None:
     outside.write_text("{}\n")
     store = Store(db)
     sid, run = populate(store)
+    store.end_session(sid, "test")  # `sessions delete` refuses a session with no end time
     store.db.execute("UPDATE runs SET record_path = ? WHERE id = ?", (str(recording), run))
     other, run2 = populate(store, started=time.time() - 40 * 86400)
     store.db.execute("UPDATE runs SET record_path = ? WHERE id = ?", (str(outside), run2))

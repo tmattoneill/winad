@@ -135,7 +135,8 @@ def create_app(
     app = Starlette(
         routes=routes,
         lifespan=_lifespan,
-        middleware=[Middleware(auth.TokenMiddleware, token=token)],
+        # Token check first (it also adds the security headers), then the cross-site check.
+        middleware=[Middleware(auth.TokenMiddleware, token=token), Middleware(auth.CrossSiteGuard)],
         exception_handlers={
             ApiError: _api_error,
             HTTPException: _http_error,
