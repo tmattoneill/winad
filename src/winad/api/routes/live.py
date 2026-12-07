@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
+import heapq
 import json
 import sqlite3
 import time
@@ -293,6 +294,29 @@ def _session_info(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
+class _Tail:
+    """The newest `keep` events by time (all of them when `keep` is None), without holding
+    the rest. Events at the same time stay in the order they were added."""
+
+    def __init__(self, keep: int | None):
+        self.keep = keep
+        self._heap: list[tuple[float, int, dict[str, Any]]] = []
+        self._added = 0
+
+    def add(self, event: dict[str, Any]) -> None:
+        if self.keep == 0:
+            return
+        self._added += 1
+        item = (event.get("t") or 0, self._added, event)
+        if self.keep is None or len(self._heap) < self.keep:
+            heapq.heappush(self._heap, item)
+        else:
+            heapq.heappushpop(self._heap, item)
+
+    def events(self) -> list[dict[str, Any]]:
+        return [event for _, _, event in sorted(self._heap, key=lambda item: item[:2])]
+
+
 class StoreFeed:
     """One session read from the store incrementally: the polling fallback, and (read in one
     go) the after-the-fact snapshot. `poll()` is blocking; run it in a thread."""
@@ -321,25 +345,44 @@ class StoreFeed:
     def live(self) -> bool:
         return bool(self.session.get("live"))
 
-    def poll(self) -> list[dict[str, Any]]:
-        """New matching tail events (oldest first); folds every new row into the board."""
-        out: list[dict[str, Any]] = []
+    def poll(self, keep: int | None = None) -> list[dict[str, Any]]:
+        """New matching tail events (oldest first); folds every new row into the board.
+
+        The first poll of a long session reads all of it, so it is bounded two ways. `keep`
+        limits the events handed back to the newest few (the stream shows a tail, the bidder
+        snapshot none), so they are not all held and sorted. And the first read skips requests
+        that are neither ad traffic nor under an ad page: they cannot change the board or
+        enter the tail, and their times come from one MIN/MAX query instead."""
+        first = self.polls == 0
+        tail = _Tail(keep)
         with connect(self.db_path) as db:
             row = db.execute("SELECT * FROM sessions WHERE id = ?", (self.session_id,)).fetchone()
             if row is None:
-                return out
+                return []
             self.session = _session_info(row)
             runs = "SELECT id FROM runs WHERE session_id = ?"
+            only_ads = ""
+            if first:
+                only_ads = "AND (q.category IS NOT NULL OR q.ad_context = 1)"
+                first_t, last_t = db.execute(
+                    f"SELECT MIN(q.wall_time), MAX(q.wall_time) FROM requests q"
+                    f" WHERE q.run_id IN ({runs})",
+                    (self.session_id,),
+                ).fetchone()
+                for t in (first_t, last_t):
+                    self.board._seen(t)  # the board's span, as if every row had been added
+                    self._seen(t)
             for r in db.execute(
                 f"""SELECT {_REQUEST_COLS}, CASE WHEN {self.compiled.where} THEN 1 ELSE 0 END AS m
-                    FROM requests q WHERE q.run_id IN ({runs}) AND q.id > ? ORDER BY q.id""",
+                    FROM requests q WHERE q.run_id IN ({runs}) AND q.id > ? {only_ads}
+                    ORDER BY q.id""",
                 [*self.compiled.params, self.session_id, self.last_request],
             ):
                 self.last_request = r["id"]
                 ev = request_row_event(r)
                 self.board.add_request(ev)
                 if r["m"] and ad_relevant(ev["category"], ev["ad_context"]):
-                    out.append(ev)
+                    tail.add(ev)
                 self._seen(ev["t"])
             for r in db.execute(
                 f"SELECT * FROM ad_events WHERE run_id IN ({runs}) AND id > ? ORDER BY id",
@@ -349,7 +392,7 @@ class StoreFeed:
                 ev = ad_event_row_event(r)
                 self.board.add_ad_event(ev)
                 if self.filter.match(ev):
-                    out.append(ev)
+                    tail.add(ev)
                 self._seen(ev["t"])
             for r in db.execute(
                 f"""SELECT id, run_id, kind, level, source, text, url, wall_time FROM console
@@ -359,13 +402,12 @@ class StoreFeed:
                 self.last_console = r["id"]
                 ev = console_row_event(r)
                 if is_console_error(ev) and self.filter.match(ev):
-                    out.append(ev)
+                    tail.add(ev)
                 self._seen(ev["t"])
             if self.polls == 0 and not self.live:
                 self._buyers(db)
         self.polls += 1
-        out.sort(key=lambda e: e.get("t") or 0)
-        return out
+        return tail.events()
 
     def _seen(self, t: float | None) -> None:
         if t is not None and (self.last_row_at is None or t > self.last_row_at):
@@ -433,7 +475,23 @@ def _bus_session(ctl: CaptureController | None, value: str | None) -> int | None
         return None
 
 
-def bidders(request: Request) -> JSONResponse:
+def _store_snapshot(
+    app: Any, value: str | None, compiled: Compiled, live_filter: LiveFilter
+) -> dict[str, Any]:
+    """Blocking: read the session from the store into a fresh board and build its view."""
+    info = _resolve(app.state.db_path, value)
+    feed = StoreFeed(app.state.db_path, info["id"], app.state.classifier, compiled, live_filter)
+    feed.poll(keep=0)  # the snapshot has no tail
+    view = _board_view(
+        feed.board, live_filter, now=feed.now(), live=feed.live, started_at=info["started_at"]
+    )
+    return {"session_id": info["id"], "live": feed.live, "source": "store", **view}
+
+
+async def bidders(request: Request) -> JSONResponse:
+    # Async so the bus board is read on the event loop, where the capture's tasks change it.
+    # Read from a worker thread, it raced them ("dictionary changed size during iteration").
+    # The store path builds its own board and reads blocking, so it runs in a thread.
     app = request.app
     q = request.query_params.get("q", "")
     compiled = compile_query(q, app.state.classifier.resolve)
@@ -449,16 +507,8 @@ def bidders(request: Request) -> JSONResponse:
             {"session_id": bus_sid, "live": True, "source": "bus", **view,
              "query": _query_info(q, compiled)}
         )  # fmt: skip
-    info = _resolve(app.state.db_path, value)
-    feed = StoreFeed(app.state.db_path, info["id"], app.state.classifier, compiled, live_filter)
-    feed.poll()
-    view = _board_view(
-        feed.board, live_filter, now=feed.now(), live=feed.live, started_at=info["started_at"]
-    )
-    return JSONResponse(
-        {"session_id": info["id"], "live": feed.live, "source": "store", **view,
-         "query": _query_info(q, compiled)}
-    )  # fmt: skip
+    snapshot = await asyncio.to_thread(_store_snapshot, app, value, compiled, live_filter)
+    return JSONResponse({**snapshot, "query": _query_info(q, compiled)})
 
 
 # -- the stream ------------------------------------------------------------------------------
@@ -533,7 +583,7 @@ async def live_events(
 
     info = await asyncio.to_thread(_resolve, db_path, session)
     feed = StoreFeed(db_path, info["id"], classifier, compiled, live_filter)
-    first = await asyncio.to_thread(feed.poll)
+    first = await asyncio.to_thread(feed.poll, TAIL_LIMIT)
     source = "poll" if feed.live else "store"
     yield "hello", {"source": source, "session": feed.session, "live": feed.live,
                     "query": query, "interval": interval}  # fmt: skip
@@ -562,7 +612,7 @@ async def live_events(
                 yield None, "keepalive"
         # Ended while we watched: one more full read for the final numbers (incl. buyers).
         feed = StoreFeed(db_path, info["id"], classifier, compiled, live_filter)
-        first = await asyncio.to_thread(feed.poll)
+        first = await asyncio.to_thread(feed.poll, TAIL_LIMIT)
     view = _board_view(
         feed.board, live_filter, now=feed.now(), live=False, started_at=info["started_at"]
     )

@@ -33,6 +33,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Route
 
 from winad.api.body import json_body
+from winad.api.freshness import clear_app_caches
 from winad.api.store import ApiError, BadRequest
 from winad.capture.bus import BidderBoard, LiveBus, Subscription, is_console_error
 from winad.capture.session import AppControl, CaptureSession, ConnectFn, LiveApp, SessionResult
@@ -98,8 +99,12 @@ class CaptureController:
         analyse: Analyse | None = None,
         profile_loader: Callable[[str], Profile] = load_profile,
         session_options: dict[str, Any] | None = None,
+        on_analysed: Callable[[], None] | None = None,
     ):
         self.db_path = Path(db_path)
+        # Called once analysis is over (done or failed): it rewrites rows in place, so the
+        # server drops the results it cached while the analysis was running.
+        self.on_analysed = on_analysed
         self.classifier = classifier or Classifier.load_default()
         self.app_factory = app_factory or _default_app
         self.connect = connect
@@ -247,6 +252,11 @@ class CaptureController:
             except Exception as exc:  # analysis can be re-run with `winad analyse`
                 log.exception("Analysis failed")
                 self.error = f"analysis failed: {type(exc).__name__}: {exc}"
+            finally:
+                # Opening the Brief or Auctions while this ran cached results without the
+                # parsed bids; a failed run may have left rows half rewritten.
+                if self.on_analysed is not None:
+                    self.on_analysed()
         except LaunchError as exc:
             self.error = f"launch failed: {exc}"
         except Exception as exc:
@@ -281,10 +291,14 @@ class CaptureController:
 def get_controller(app: Any, *, create: bool = True) -> CaptureController | None:
     live = getattr(app.state, "live", None)
     if isinstance(live, CaptureController):
+        if live.on_analysed is None:  # a controller passed to `create_app`
+            live.on_analysed = lambda: clear_app_caches(app)
         return live
     if not create:
         return None
-    live = CaptureController(app.state.db_path, app.state.classifier)
+    live = CaptureController(
+        app.state.db_path, app.state.classifier, on_analysed=lambda: clear_app_caches(app)
+    )
     app.state.live = live
     return live
 

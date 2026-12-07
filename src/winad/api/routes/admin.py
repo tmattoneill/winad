@@ -48,7 +48,7 @@ from starlette.routing import BaseRoute, Route
 
 from winad import secrets
 from winad.api.body import is_loopback, json_body, require_loopback
-from winad.api.routes import auctions
+from winad.api.freshness import clear_caches as _clear_caches
 from winad.api.routes.capture import get_controller
 from winad.api.store import ApiError, BadRequest, NotFound, connect, resolve_session
 from winad.configio import read_yaml, write_yaml_atomic
@@ -80,14 +80,6 @@ def _controller(request: Request) -> Any:
 def _capture_busy(request: Request) -> bool:
     ctl = _controller(request)
     return bool(ctl is not None and (ctl.running or ctl.state == "analysing"))
-
-
-def _clear_caches(request: Request) -> None:
-    """Drop results computed with the old rules (findings, auctions)."""
-    cache = getattr(request.app.state, "findings_cache", None)
-    if cache is not None:
-        cache.clear()
-    auctions._cache.clear()
 
 
 def reload_rules(request: Request) -> dict[str, Any]:
