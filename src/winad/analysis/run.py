@@ -10,11 +10,14 @@ from collections import Counter
 from typing import Any
 
 from winad.analysis import bids, gam, vast
+from winad.analysis.auctions import BID_RESOURCE_TYPES
 from winad.core.classifier import Classifier
 from winad.storage.codec import decompress
 from winad.storage.db import Store
 
 BID_CATEGORIES = ("ssp", "prebid_server")
+
+ParsedRow = tuple[int, str, int, Any]
 
 
 def _text(data: bytes | None) -> str | None:
@@ -112,7 +115,12 @@ def analyse_session(
     revendored = resolve_ad_event_vendors(store, session_id, classifier)
     ad_context = mark_ad_context(store, session_id, ad_pages)
     rows = store.db.execute(
-        """SELECT q.id, q.url, q.method, q.category, q.status, q.mime_type,
+        """SELECT q.id, q.url, q.method, q.category, q.status, q.mime_type, q.resource_type,
+                  (EXISTS (SELECT 1 FROM bodies e WHERE e.request_row = q.id
+                           AND e.direction = 'response' AND e.size = 0 AND e.sha256 IS NOT NULL
+                           AND e.error IS NULL)
+                   -- capture/bodies.py fetches nothing when no bytes arrived at all
+                   OR (q.encoded_data_length = 0 AND q.data_length = 0)) AS empty_response,
                   b.direction, b.codec, b.data
            FROM requests q
            JOIN runs r ON r.id = q.run_id
@@ -132,6 +140,8 @@ def analyse_session(
                 "category": row["category"],
                 "status": row["status"],
                 "mime": row["mime_type"] or "",
+                "resource_type": row["resource_type"],
+                "empty_response": bool(row["empty_response"]),
                 "request": None,
                 "response": None,
             },
@@ -139,12 +149,17 @@ def analyse_session(
         if row["direction"] and row["data"] is not None:
             entry[row["direction"]] = _text(decompress(row["data"], row["codec"]))
 
-    out: list[tuple[int, str, int, Any]] = []
+    out: list[ParsedRow] = []
+    unparsed = 0
     for row_id, r in requests.items():
-        out.extend(_parse_one(row_id, r, classifier))
+        parsed_rows, response_unread = _parse_one(row_id, r, classifier)
+        out.extend(parsed_rows)
+        unparsed += response_unread
     store.clear_parsed(session_id)
     store.replace_parsed(out)
     counts = dict(Counter(parser for _, parser, _, _ in out))
+    if unparsed:
+        counts["bid_unparsed"] = unparsed
     if reclassified:
         counts["reclassified"] = reclassified
     if revendored:
@@ -156,26 +171,83 @@ def analyse_session(
 
 def _parse_one(
     row_id: int, r: dict[str, Any], classifier: Classifier
-) -> list[tuple[int, str, int, Any]]:
-    out: list[tuple[int, str, int, Any]] = []
+) -> tuple[list[ParsedRow], bool]:
+    """The parsed rows for one request, and whether it was a bid request whose response could
+    not be read (no stored body, or not JSON), so the caller can count those."""
+    out: list[ParsedRow] = []
+    unread = False
     url, response = r["url"], r["response"]
     if gam.is_gam_request(url):
         out.append((row_id, "gam_request", gam.VERSION, gam.parse_gam_request(url)))
         ldjh = gam.parse_ldjh(response) if response and response.lstrip().startswith("{") else None
         if ldjh:
             out.append((row_id, "gam_response", gam.VERSION, ldjh))
-    elif r["category"] in BID_CATEGORIES and r["method"] == "POST" and r["request"]:
-        request = bids.parse_bid_request(r["request"], url=url)
-        if request is not None:
-            out.append((row_id, "bid_request", bids.VERSION, request))
-            if r["status"] is not None:
-                parsed = bids.parse_bid_response(
-                    response, r["status"], classifier, url=url, request=r["request"]
-                )
-                if parsed is not None:
-                    out.append((row_id, "bid_response", bids.VERSION, parsed))
+    elif r["category"] in BID_CATEGORIES:
+        bid_rows, unread = _parse_bid(row_id, r, classifier)
+        out.extend(bid_rows)
     if vast.looks_like_vast(response):
         parsed_vast = vast.parse_vast(response)
         if parsed_vast is not None:
             out.append((row_id, "vast", vast.VERSION, parsed_vast))
-    return out
+    return out, unread
+
+
+def _parse_bid(
+    row_id: int, r: dict[str, Any], classifier: Classifier
+) -> tuple[list[ParsedRow], bool]:
+    """Bid request and response rows for a request to a bidder, and whether its response
+    could not be read. A POST carries its request in the body; a GET bidder carries it in the
+    query string."""
+    if r["method"] == "POST" and r["request"]:
+        return _parse_post_bid(row_id, r, classifier)
+    if r["method"] == "GET" and r["resource_type"] in BID_RESOURCE_TYPES:
+        return _parse_get_bid(row_id, r, classifier)
+    return [], False
+
+
+def _response_text(r: dict[str, Any]) -> str | None:
+    """The stored response body. A zero-length body is kept as a hash with no data, which is
+    an empty answer (the bidder said no), not a missing one."""
+    if r["response"] is None and r["empty_response"]:
+        return ""
+    return r["response"]
+
+
+def _parse_post_bid(
+    row_id: int, r: dict[str, Any], classifier: Classifier
+) -> tuple[list[ParsedRow], bool]:
+    request = bids.parse_bid_request(r["request"], url=r["url"])
+    if request is None:
+        return [], False
+    out: list[ParsedRow] = [(row_id, "bid_request", bids.VERSION, request)]
+    if r["status"] is None:
+        return out, False
+    parsed = bids.parse_bid_response(
+        _response_text(r), r["status"], classifier, url=r["url"], request=r["request"]
+    )
+    if parsed is None:
+        return out, 200 <= r["status"] < 300
+    out.append((row_id, "bid_response", bids.VERSION, parsed))
+    return out, False
+
+
+def _parse_get_bid(
+    row_id: int, r: dict[str, Any], classifier: Classifier
+) -> tuple[list[ParsedRow], bool]:
+    """Sharethrough, Sonobi, GumGum, Kargo, Yieldmo and Adform can bid over GET. The same hosts
+    also take GET syncs, so only a successful fetch or XHR with a JSON answer counts as a bid
+    exchange: an empty or failed GET could be a sync and says nothing about bidding."""
+    status = r["status"]
+    if status is None or not 200 <= status < 300:
+        return [], False
+    parsed = bids.parse_bid_response(_response_text(r), status, classifier, url=r["url"])
+    if parsed is None:
+        return [], True
+    if parsed["format"] == "empty":
+        return [], False
+    out: list[ParsedRow] = []
+    request = bids.parse_get_bid_request(r["url"])
+    if request is not None:
+        out.append((row_id, "bid_request", bids.VERSION, request))
+    out.append((row_id, "bid_response", bids.VERSION, parsed))
+    return out, False

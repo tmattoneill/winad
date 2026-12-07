@@ -1307,7 +1307,7 @@ def _inferred_auctions(
             elif resp is not None:
                 outcome = "no_bid"
             else:
-                outcome = "no_response"  # no parsed response: GET bid, sync, or no body
+                outcome = "no_response"  # no parsed response: no body, a sync, or a GET not in JSON
             ref = _req_ref(r, t0)
             ref["network_bids"] = nbids
             ref["network_no_bid"] = outcome == "no_bid"
