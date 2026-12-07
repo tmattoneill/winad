@@ -13,7 +13,7 @@ import statistics
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from winad.analysis.ids import provider
 from winad.core import outcome
@@ -23,6 +23,15 @@ from winad.storage.db import Store
 BID_CATEGORIES = ("ssp", "prebid_server")
 VIDEO_PLAYERS = ("Google IMA SDK", "JW Player")
 TRACKING_EVENTS = ("start", "firstQuartile", "midpoint", "thirdQuartile", "complete")
+# GAM sends every video event to one /pagead/interaction/ URL and names the event in `label`;
+# other trackers use `event` or `e`.
+TRACKING_EVENT_PARAMS = ("label", "event", "e")
+
+
+def _event_params(url: str) -> tuple[tuple[str, str], ...]:
+    """The query parameters that name which event a tracking URL reports."""
+    query = parse_qs(urlsplit(url).query)
+    return tuple((name, query[name][0]) for name in TRACKING_EVENT_PARAMS if name in query)
 
 
 def _median(values: list[float]) -> float | None:
@@ -716,24 +725,47 @@ def video(data: SessionData) -> dict[str, Any]:
     ]
     ad_media = [r for r in media if r["ad_context"] or r["category"]]
 
-    # Tracking: VAST impression / quartile URLs matched against later requests (path match,
-    # since cache busters and macros change the query).
+    # Tracking: VAST impression / quartile URLs matched against later requests (host and path,
+    # since cache busters and macros change the query). Where several expected URLs share host
+    # and path but name different events, as every GAM event does, the event parameter must
+    # match too, or one fired event would mark them all.
     def key(url: str) -> str:
         parts = urlsplit(url)
         return f"{parts.hostname}{parts.path}"
 
-    fired = {key(r["url"]) for r in data.requests}
-    tracking: Counter[str] = Counter()
-    expected: Counter[str] = Counter()
+    expected_urls: list[tuple[str, str]] = []
     for v in vasts:
         for ad in v["data"].get("ads", []):
-            for url in ad.get("impressions", []):
-                expected["impression"] += 1
-                tracking["impression"] += int(key(url) in fired)
+            expected_urls.extend(("impression", url) for url in ad.get("impressions", []))
             for event, urls in (ad.get("tracking") or {}).items():
                 if event in TRACKING_EVENTS:
-                    expected[event] += len(urls)
-                    tracking[event] += sum(int(key(u) in fired) for u in urls)
+                    expected_urls.extend((event, url) for url in urls)
+
+    event_params_by_key: dict[str, set[tuple[tuple[str, str], ...]]] = defaultdict(set)
+    for _, url in expected_urls:
+        event_params_by_key[key(url)].add(_event_params(url))
+    told_apart_by_params = {k for k, found in event_params_by_key.items() if len(found) > 1}
+
+    fired = {key(r["url"]) for r in data.requests}
+    fired_params: dict[str, list[set[tuple[str, str]]]] = defaultdict(list)
+    for r in data.requests:
+        if key(r["url"]) in told_apart_by_params:
+            fired_params[key(r["url"])].append(set(_event_params(r["url"])))
+
+    def was_fired(url: str) -> bool:
+        url_key = key(url)
+        if url_key in told_apart_by_params:
+            # Only the event parameters the expected URL names must match: a fired URL may
+            # carry more than the VAST template had.
+            wanted = set(_event_params(url))
+            return any(wanted <= params for params in fired_params[url_key])
+        return url_key in fired
+
+    tracking: Counter[str] = Counter()
+    expected: Counter[str] = Counter()
+    for event, url in expected_urls:
+        expected[event] += 1
+        tracking[event] += int(was_fired(url))
 
     steps = [
         {"step": "video slots offered", "count": len(offers),
