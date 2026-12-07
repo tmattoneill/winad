@@ -22,7 +22,7 @@ from typing import Any, Protocol
 
 from winad import launcher
 from winad.capture.bus import LiveBus
-from winad.capture.pipeline import Output, Pipeline
+from winad.capture.pipeline import START_TIMEOUTS, Output, Pipeline
 from winad.cdp.connection import CdpError, Recorder
 from winad.core.classifier import Classifier
 from winad.profiles import Profile
@@ -31,7 +31,6 @@ from winad.storage.db import StoreWriter
 log = logging.getLogger(__name__)
 
 APP_EXITED = "app exited"
-HEARTBEAT_FAILED = "heartbeat failed"
 DURATION = "duration reached"
 STOPPED = "stopped by user"
 RELAUNCH_WINDOW = 600.0
@@ -171,6 +170,7 @@ class CaptureSession:
         full: bool = False,
         heartbeat_every: float = 30.0,
         heartbeat_timeout: float = 10.0,
+        start_timeouts: tuple[float, ...] = START_TIMEOUTS,
         health_every: float = 60.0,
         tick_every: float = 1.0,
         max_relaunches: int = 5,
@@ -199,6 +199,7 @@ class CaptureSession:
         self.full = full
         self.heartbeat_every = heartbeat_every
         self.heartbeat_timeout = heartbeat_timeout
+        self.start_timeouts = start_timeouts
         self.health_every = health_every
         self.tick_every = tick_every
         self.max_relaunches = max_relaunches
@@ -228,7 +229,7 @@ class CaptureSession:
                 )
                 first = False
                 result.runs.append(run_info)
-                if reason not in (APP_EXITED, HEARTBEAT_FAILED):
+                if reason != APP_EXITED:
                     result.reason = reason
                     break
                 if self.on_exit == "stop":
@@ -324,6 +325,7 @@ class CaptureSession:
             ad_pages=self.profile.ad_pages,
             bus=self.bus,
             full=self.full,
+            start_timeouts=self.start_timeouts,
         )
         reason = STOPPED
         try:
@@ -334,8 +336,11 @@ class CaptureSession:
         except asyncio.CancelledError:
             _uncancel()  # Ctrl+C: finish this run cleanly, then stop
             reason = STOPPED
-        except (CdpError, ConnectionError, TimeoutError):
-            reason = APP_EXITED if conn.closed.is_set() else HEARTBEAT_FAILED
+        except ConnectionError:
+            # The socket closed under a command: the app is gone. Nothing else ends a run
+            # early, because the relaunch closes the app. A slow or refused start-up step is
+            # recorded by the pipeline, a slow heartbeat by `_heartbeat`, and the run goes on.
+            reason = APP_EXITED
         finally:
             connected = not conn.closed.is_set()
             with contextlib.suppress(asyncio.CancelledError):

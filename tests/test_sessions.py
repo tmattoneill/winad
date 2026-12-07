@@ -139,6 +139,30 @@ def test_start_attaches_to_targets_auto_attach_missed() -> None:
     assert attaches == [{"targetId": "T9", "flatten": True}]
 
 
+def test_start_steps_run_in_order_with_the_given_timeout() -> None:
+    timeouts: list[tuple[str, float]] = []
+
+    async def scenario():
+        manager, conn = make(FakeConn())
+        send = conn.send
+
+        async def recording_send(method, params=None, session_id=None, timeout=30.0):
+            timeouts.append((method, timeout))
+            return await send(method, params, session_id, timeout)
+
+        conn.send = recording_send
+        await manager.start(timeout=7.0)
+        return conn
+
+    conn = asyncio.run(scenario())
+    assert [m for m, _, _ in conn.sent] == [
+        "Target.setDiscoverTargets",
+        "Target.setAutoAttach",
+        "Target.getTargets",
+    ]
+    assert {t for _, t in timeouts} == {7.0}
+
+
 def test_target_auto_attached_in_time_is_not_attached_again() -> None:
     results = {"Target.getTargets": {"targetInfos": [{"targetId": "T1", "type": "page"}]}}
 

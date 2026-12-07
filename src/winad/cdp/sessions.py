@@ -175,10 +175,25 @@ class SessionManager:
         on("Target.targetCreated", self.on_target_created)
         on("Target.targetInfoChanged", self.on_target_info_changed)
 
-    async def start(self) -> None:
-        await self.conn.send("Target.setDiscoverTargets", {"discover": True})
-        await self.conn.send("Target.setAutoAttach", AUTO_ATTACH)
-        result = await self.conn.send("Target.getTargets")
+    async def start(self, timeout: float = 30.0) -> None:
+        """Run the three start-up steps in order; the first failure raises. A caller that must
+        go on past a failed step runs them one at a time (see `Pipeline.start`)."""
+        await self.discover_targets(timeout)
+        await self.auto_attach(timeout)
+        await self.attach_existing(timeout)
+
+    async def discover_targets(self, timeout: float = 30.0) -> None:
+        """Ask for targetCreated events. Only the late-attach fallback needs them."""
+        await self.conn.send("Target.setDiscoverTargets", {"discover": True}, timeout=timeout)
+
+    async def auto_attach(self, timeout: float = 30.0) -> None:
+        """Attach to every new target, paused until our setup is in. Without it, only
+        targets we attach to ourselves are captured."""
+        await self.conn.send("Target.setAutoAttach", AUTO_ATTACH, timeout=timeout)
+
+    async def attach_existing(self, timeout: float = 30.0) -> None:
+        """Attach to targets that exist already and that auto-attach did not pick up."""
+        result = await self.conn.send("Target.getTargets", timeout=timeout)
         for info in result.get("targetInfos", []):
             self.known_targets[info["targetId"]] = info
             if info.get("type") in TOP_LEVEL_TYPES:

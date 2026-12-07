@@ -5,9 +5,10 @@ from pathlib import Path
 from typing import Any
 
 import pytest
-from fakes import FakeConn, attach_event
+from fakes import Collect, FakeConn, attach_event
 
-from winad.capture.pipeline import Pipeline
+from winad.capture.pipeline import LiveOutput, Pipeline
+from winad.capture.records import RequestRecord
 from winad.capture.session import (
     APP_EXITED,
     DURATION,
@@ -15,6 +16,7 @@ from winad.capture.session import (
     CaptureSession,
     LiveApp,
 )
+from winad.cdp.sessions import SessionManager
 from winad.core.classifier import Classifier
 from winad.profiles import ExeSpec, Profile
 from winad.storage.db import Store
@@ -200,6 +202,135 @@ def test_slow_heartbeats_never_end_the_run(tmp_path: Path) -> None:
     assert any("has not answered DevTools" in m for m in said)
 
 
+class Said:
+    """What the session tells the user."""
+
+    def __init__(self) -> None:
+        self.messages: list[str] = []
+
+    def text(self, message: str, style: str = "") -> None:
+        self.messages.append(message)
+
+    def line(self, *args: Any) -> None:
+        pass
+
+
+START_TIMEOUTS = (0.02, 0.04, 0.08)  # the start-up timeouts, short enough for a test
+
+
+def test_a_stalled_optional_start_up_step_does_not_end_the_run(tmp_path: Path) -> None:
+    """A start-up command that times out while the socket is open must not end the run: the
+    relaunch would close the app. Target discovery is only a fallback, so the run goes on
+    after one try, and the failure is recorded and shown."""
+    said = Said()
+
+    def plan(n: int, conn: ClosableConn) -> None:
+        conn.held.add("Target.setDiscoverTargets")
+
+    session, app, conns = make(
+        tmp_path, plan, duration=0.4, start_timeouts=START_TIMEOUTS, out=said
+    )
+    result = asyncio.run(session.run())
+    assert result.reason == DURATION and app.starts == 1 and app.exits == 0
+    [run] = result.runs
+    assert run["reason"] == DURATION
+    [error] = run["startup_errors"]
+    assert "Target.setDiscoverTargets" in error and "no answer" in error
+    sent = conns[0].methods()
+    assert sent.count("Target.setDiscoverTargets") == 1  # optional: one try
+    assert "Target.setAutoAttach" in sent and "Target.getTargets" in sent  # the rest still ran
+    assert any("Target.setDiscoverTargets" in m for m in said.messages)
+    store = Store(tmp_path / "w.db")
+    assert json.loads(store.runs(result.session_id)[0]["stats"])["startup_errors"] == [error]
+    store.close()
+
+
+def test_a_stalled_essential_step_is_retried_with_a_longer_timeout(tmp_path: Path) -> None:
+    said = Said()
+    timeouts: list[float] = []
+    answered = 0
+
+    def respond(method: str, params: dict, session_id: str | None) -> dict | None:
+        nonlocal answered
+        if method == "Target.setAutoAttach" and session_id is None:
+            answered += 1
+            return {} if answered >= 3 else None  # answers on the third try
+        return None
+
+    def plan(n: int, conn: ClosableConn) -> None:
+        conn.held.add("Target.setAutoAttach")
+        conn.respond = respond
+        send = conn.send
+
+        async def recording_send(method, params=None, session_id=None, timeout=30.0):
+            if method == "Target.setAutoAttach":
+                timeouts.append(timeout)
+            return await send(method, params, session_id, timeout)
+
+        conn.send = recording_send  # type: ignore[method-assign]
+
+    session, app, conns = make(
+        tmp_path, plan, duration=0.4, start_timeouts=START_TIMEOUTS, out=said
+    )
+    result = asyncio.run(session.run())
+    assert result.reason == DURATION and app.starts == 1 and app.exits == 0
+    assert timeouts == list(START_TIMEOUTS)
+    assert result.runs[0]["startup_errors"] == []
+    assert any("trying again" in m for m in said.messages)
+    assert "Target.getTargets" in conns[0].methods()  # the steps after it still ran
+
+
+def test_an_essential_step_that_never_answers_still_keeps_the_app_open(tmp_path: Path) -> None:
+    """Without auto-attach nothing is captured, but the app is not ours to close: say so
+    loudly, record it, and keep the run going so the socket's owner decides."""
+    said = Said()
+
+    def plan(n: int, conn: ClosableConn) -> None:
+        conn.held.update({"Target.setAutoAttach", "Target.getTargets"})
+
+    session, app, conns = make(
+        tmp_path, plan, duration=0.5, start_timeouts=START_TIMEOUTS, out=said
+    )
+    result = asyncio.run(session.run())
+    assert result.reason == DURATION and app.starts == 1 and app.exits == 0
+    assert [r["reason"] for r in result.runs] == [DURATION]
+    errors = result.runs[0]["startup_errors"]
+    assert (
+        len(errors) == 2
+        and "Target.setAutoAttach" in errors[0]
+        and "Target.getTargets" in errors[1]
+    )
+    assert conns[0].methods().count("Target.setAutoAttach") == len(START_TIMEOUTS)
+    assert any("incomplete" in m for m in said.messages)
+
+
+def test_an_error_reply_to_a_start_up_step_is_recorded_not_retried(tmp_path: Path) -> None:
+    def plan(n: int, conn: ClosableConn) -> None:
+        conn.failing.add("Target.getTargets")
+
+    session, app, conns = make(tmp_path, plan, duration=0.3, start_timeouts=START_TIMEOUTS)
+    result = asyncio.run(session.run())
+    assert result.reason == DURATION and app.starts == 1
+    [error] = result.runs[0]["startup_errors"]
+    assert "Target.getTargets" in error and "not found" in error
+    assert conns[0].methods().count("Target.getTargets") == 1
+
+
+def test_a_socket_that_closes_during_start_up_still_ends_the_run(tmp_path: Path) -> None:
+    """Only a closed socket ends a run: that is how an app that quit during start-up shows."""
+
+    def plan(n: int, conn: ClosableConn) -> None:
+        if n == 1:
+            conn.held.add("Target.setAutoAttach")
+            close_after(conn, 0.01)
+
+    session, app, _ = make(tmp_path, plan, duration=0.5, start_timeouts=START_TIMEOUTS)
+    result = asyncio.run(session.run())
+    assert [r["reason"] for r in result.runs] == [APP_EXITED, DURATION]
+    assert app.starts == 2 and app.exits == 1
+    assert result.runs[0]["startup_errors"] == []  # an exit is not a start-up failure
+
+
 def test_failed_connect_still_ends_the_session(tmp_path: Path) -> None:
     async def connect(url: str, recorder) -> ClosableConn:
         raise RuntimeError("handshake failed")
@@ -299,6 +430,86 @@ def test_ad_hook_events_are_stored(tmp_path: Path) -> None:
     [event] = store.ad_events(result.session_id)
     assert (event["type"], event["bidder"], event["vendor"]) == ("noBid", "ttd", "The Trade Desk")
     store.close()
+
+
+def test_oversized_hook_events_are_stored_and_the_user_is_told(tmp_path: Path) -> None:
+    lines: list[tuple[str, str]] = []
+
+    class Out:
+        def text(self, message: str, style: str = "") -> None:
+            pass
+
+        def line(self, tag: str, label: str, message: str, style: str = "") -> None:
+            lines.append((tag, message))
+
+    copies = {f"hb_pb_b{n:04d}": "0.50" for n in range(4000)}  # over 64 KB in all
+    unit = {"hb_adid": "ad00", "hb_pb": "0.50", **copies}
+    end = {
+        "lib": "prebid", "type": "auctionEnd", "t": 1.7e12,
+        "data": {"auctionId": "A1", "adUnitCodes": ["ad-1"], "targeting": {"ad-1": unit}},
+    }  # fmt: skip
+
+    def plan(n: int, conn: ClosableConn) -> None:
+        def traffic() -> None:
+            conn.emit("Target.attachedToTarget", attach_event(session="S1", type_="page"))
+            for payload in (json.dumps(end), "{not json"):
+                conn.emit("Runtime.bindingCalled", {"name": "__winad", "payload": payload}, "S1")
+
+        asyncio.get_running_loop().call_later(0.02, traffic)
+
+    session, _, _ = make(tmp_path, plan, duration=0.2, out=Out())
+    result = asyncio.run(session.run())
+    assert result.runs[0]["ad_events"] == 2
+    store = Store(tmp_path / "w.db")
+    kept, stub = store.ad_events(result.session_id)
+    assert (kept["type"], kept["auction_id"]) == ("auctionEnd", "A1")
+    assert kept["payload"]["truncated"]["fields"] == ["data.targeting"]
+    assert (stub["library"], stub["type"]) == ("winad", "hookDropped")
+    store.close()
+    tags = [tag for tag, _ in lines]
+    assert tags.count("HOOK") == 2
+    assert any("cut" in m and "auctionEnd" in m for _, m in lines)
+    assert any("dropped" in m and "bad_json" in m for _, m in lines)
+
+
+class StyledOut(Collect):
+    def __init__(self) -> None:
+        super().__init__()
+        self.styles: list[str] = []
+
+    def line(self, tag, label, message, style="") -> None:
+        super().line(tag, label, message, style)
+        self.styles.append(style)
+
+
+def live_line(**fields: Any) -> tuple[str, str, str]:
+    """The (tag, message, style) the live console prints for one finished ad request."""
+    out = StyledOut()
+    record = RequestRecord(
+        request_id="1", seq=1, hop=0, session_id="S1", url=GAM, method="GET", category="ad_server"
+    )
+    for name, value in fields.items():
+        setattr(record, name, value)
+    LiveOutput(out, SessionManager(FakeConn())).request(record)
+    [(tag, _, message)] = out.lines
+    return tag, message, out.styles[0]
+
+
+def test_live_console_does_not_show_a_cancelled_request_as_failed() -> None:
+    """core.outcome is the one definition of failed. Medal reloads its ad page often, and
+    those cancelled requests are not failures (review finding 22)."""
+    tag, message, style = live_line(outcome="failed", canceled=True, error_text="net::ERR_ABORTED")
+    assert tag == "REQ" and "canceled" in message and "failed" not in message
+    assert style == "green"
+
+
+def test_live_console_shows_a_4xx_and_a_network_error_as_failed() -> None:
+    tag, message, style = live_line(outcome="finished", status=404)
+    assert tag == "REQ" and message.startswith("404") and style == "red"
+    tag, message, style = live_line(outcome="failed", error_text="net::ERR_NAME_NOT_RESOLVED")
+    assert tag == "FAIL" and "ERR_NAME_NOT_RESOLVED" in message and style == "red"
+    assert live_line(outcome="finished", status=200)[2] == "green"
+    assert live_line(outcome="finished", status=451)[2] == "green"  # a legal decline is an answer
 
 
 # -- ending a session ------------------------------------------------------------------------

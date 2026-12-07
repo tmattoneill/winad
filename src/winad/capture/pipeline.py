@@ -7,7 +7,7 @@ and (optionally) the live terminal output.
 from __future__ import annotations
 
 import time
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from typing import Any, Protocol
 
 from winad.capture.adevents import AdEventCollector, hook_source
@@ -16,6 +16,7 @@ from winad.capture.bus import BusTargets, LiveBus
 from winad.capture.console import ConsoleCollector
 from winad.capture.network import NetworkTracker
 from winad.capture.records import AdEventRecord, ConsoleRecord, RequestRecord
+from winad.cdp.connection import CdpError
 from winad.cdp.sessions import (
     Connection,
     SessionManager,
@@ -25,10 +26,15 @@ from winad.cdp.sessions import (
     setup_with_hooks,
 )
 from winad.core.classifier import Classifier
+from winad.core.outcome import is_failed
 from winad.storage.db import StoreWriter
 
 # Target types that only print with --verbose (Medal's ads create 100+ of these per session).
 QUIET_TYPES = {"iframe", "worker", "service_worker", "shared_worker"}
+
+# How long each start-up try waits for the app. An essential step that stalls is tried again
+# with the next, longer timeout: under x64 emulation a browser can go quiet for a while.
+START_TIMEOUTS = (30.0, 90.0, 180.0)
 
 
 class Output(Protocol):
@@ -52,8 +58,12 @@ class Pipeline(TargetListener):
         hooks: bool = True,
         bus: LiveBus | None = None,
         full: bool = False,
+        start_timeouts: tuple[float, ...] = START_TIMEOUTS,
     ):
         self.writer = writer
+        self.out = out
+        self.start_timeouts = start_timeouts
+        self.startup_errors: list[str] = []  # start-up steps that failed; the run went on
         # Live UI (U2): an observer only; publishing never blocks and is a no-op unsubscribed.
         self.bus = bus
         # Called just before open requests are closed at run end. The capture session stops
@@ -94,9 +104,60 @@ class Pipeline(TargetListener):
             self.sessions.listen(self.live)
 
     async def start(self) -> None:
+        """Run the start-up steps. A step that times out or is refused while the socket is open
+        is recorded and shown, never raised: ending the run would relaunch, and the relaunch
+        closes the app. Only a closed socket raises (ConnectionError), and the caller ends
+        the run on that.
+
+        Auto-attach and attaching to existing targets are essential (without them little or
+        nothing is captured), so they are tried again with longer timeouts. Target discovery
+        only feeds the late-attach fallback, so it gets one try.
+        """
         if self.bus is not None:
             self.bus.run("begin", self.run_id)
-        await self.sessions.start()
+        await self._start_step("Target.setDiscoverTargets", self.sessions.discover_targets, False)
+        await self._start_step("Target.setAutoAttach", self.sessions.auto_attach, True)
+        await self._start_step("Target.getTargets", self.sessions.attach_existing, True)
+
+    async def _start_step(
+        self, name: str, step: Callable[[float], Awaitable[None]], essential: bool
+    ) -> None:
+        timeouts = self.start_timeouts if essential else self.start_timeouts[:1]
+        for attempt, timeout in enumerate(timeouts):
+            try:
+                await step(timeout)
+                return
+            except CdpError as exc:
+                # The app answered: asking again will not change that.
+                self._start_failed(name, f"refused: {exc.message}", essential)
+                return
+            except TimeoutError:
+                if self.sessions.conn.closed.is_set():
+                    raise ConnectionError(f"DevTools closed during {name}") from None
+                if attempt + 1 < len(timeouts):
+                    self._tell(
+                        f"{name} has not been answered in {timeout:g} s; trying again "
+                        f"with {timeouts[attempt + 1]:g} s ...",
+                        "yellow",
+                    )
+        self._start_failed(
+            name, f"no answer in {', '.join(f'{t:g}' for t in timeouts)} s", essential
+        )
+
+    def _start_failed(self, name: str, why: str, essential: bool) -> None:
+        self.startup_errors.append(f"{name}: {why}")
+        if essential:
+            self._tell(
+                f"WARNING: {name} failed ({why}). The app is still running and WinAd is "
+                "still connected, but the capture may be incomplete.",
+                "bold red",
+            )
+        else:
+            self._tell(f"{name} failed ({why}); carrying on without it.", "yellow")
+
+    def _tell(self, message: str, style: str) -> None:
+        if self.out is not None:
+            self.out.text(message, style)
 
     def tick(self) -> None:
         self.tracker.tick()
@@ -148,6 +209,7 @@ class Pipeline(TargetListener):
             "bodies": dict(self.bodies.counters),
             "console_levels": dict(self.console.counters),
             "ad_event_types": dict(self.ad_events.counters),
+            "startup_errors": list(self.startup_errors),
             "health": self.health,
         }
 
@@ -220,11 +282,13 @@ class LiveOutput(TargetListener):
             self.out.line("NAV", state.label, state.url, "cyan")
 
     def request(self, r: RequestRecord) -> None:
-        bad = r.outcome in ("failed", "incomplete") or (r.status or 0) >= 400
-        if not (r.is_ad or self.verbose or (bad and r.is_ad)):
+        # core.outcome is the one definition of "failed": a cancelled request (Medal reloads its
+        # ad page often) and a legal decline (451) are not failures.
+        bad = is_failed(r.outcome, r.status, r.canceled)
+        if not (r.is_ad or self.verbose):
             return
         what = f"{r.category}/{r.vendor}" if r.is_ad else (r.resource_type or "request")
-        if r.outcome == "failed":
+        if bad and r.outcome == "failed":
             reason = r.blocked_reason or r.error_text or "failed"
             status = f" {r.status}" if r.status else ""
             self.out.line(
@@ -234,7 +298,7 @@ class LiveOutput(TargetListener):
         size = _size(r.encoded_data_length)
         ms = f"{(r.end_ts - r.start_ts) * 1000:.0f}ms" if r.start_ts and r.end_ts else ""
         body = " +body" if any(b.data is not None for b in r.bodies) else ""
-        status = r.status if r.status is not None else r.outcome
+        status = r.status if r.status is not None else ("canceled" if r.canceled else r.outcome)
         style = "red" if bad else ("green" if r.is_ad else "")
         self.out.line(
             "REQ",
@@ -254,6 +318,15 @@ class LiveOutput(TargetListener):
         who = e.bidder or ""
         where = e.ad_unit or ""
         backfill = "  (earlier)" if (e.payload or {}).get("backfill") else ""
+        cut = (e.payload or {}).get("truncated")
+        if isinstance(cut, dict):  # set by AdEventCollector; a page can send any payload
+            self.out.line(
+                "HOOK",
+                self._label(e.session_id),
+                f"cut {e.library} {e.type} from {_size(cut.get('original_bytes'))} to fit "
+                f"({', '.join(cut.get('fields') or [])})",
+                "yellow",
+            )
         if e.type == "bidResponse":
             cpm = f"{e.cpm:.2f} {e.currency or ''}".strip() if e.cpm is not None else "?"
             ttr = f"  {e.time_to_respond:.0f} ms" if e.time_to_respond is not None else ""
@@ -288,6 +361,11 @@ class LiveOutput(TargetListener):
         elif e.library == "winad" and e.type == "hookError":
             msg = str((e.payload or {}).get("message"))
             self.out.line("HOOK", self._label(e.session_id), f"hook error: {msg}", "red")
+        elif e.library == "winad" and e.type == "hookDropped":
+            detail = e.payload or {}
+            what = f"{detail.get('lib') or ''} {detail.get('type') or 'event'}".strip()
+            msg = f"dropped {what} ({detail.get('reason')}, {_size(detail.get('bytes'))}); stub stored"
+            self.out.line("HOOK", self._label(e.session_id), msg, "red")
 
 
 def _size(n: int | None) -> str:
