@@ -19,7 +19,9 @@ GET /api/sessions/{id}/findings[?baseline=N|none]
 
 The baseline defaults to the previous session with the same profile; `?baseline=none` turns
 it off. Computed at request time from a read-only connection (analysis/findings.py) and
-cached in memory until the session changes (no findings table in UI Phase I).
+cached in memory until the session changes, or analysis rewrites it (no findings table in UI
+Phase I). A bad `baseline` or session id is a 400 or 404; anything else that fails inside the
+analysis is a bug and reaches the server's 500 handler.
 """
 
 from __future__ import annotations
@@ -32,12 +34,15 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Route
 
-from winad.analysis.findings import brief
+from winad.analysis.findings import baseline_session, brief
+from winad.api.freshness import analysis_stamp
 from winad.api.store import BadRequest, NotFound, connect, resolve_session
 
 # A 2-hour session takes a few seconds to analyse (most of it running the evidence queries).
 # Results are cached per app, keyed on everything that can change them: the session's end,
-# its newest request and hook event (a live session grows), and the baseline asked for.
+# its newest request and hook event (a live session grows), the baseline asked for, and what
+# analysis wrote for the session and its baseline (it rewrites vendors and parser output in
+# place, so a re-analysis moves no id).
 _CACHE_SIZE = 16
 
 
@@ -63,20 +68,33 @@ def _version(db: sqlite3.Connection, session_id: int) -> tuple[Any, ...]:
     )
 
 
+def _check_baseline(db: sqlite3.Connection, session_id: int, baseline: str | None) -> int | None:
+    """The baseline session id, or a 400 (not a number) or 404 (no such session). Only this
+    call is translated: a ValueError or LookupError from `brief` itself is a bug."""
+    try:
+        return baseline_session(db, session_id, baseline)
+    except ValueError as exc:
+        raise BadRequest(str(exc)) from None
+    except LookupError as exc:
+        raise NotFound(str(exc)) from None
+
+
 def session_findings(request: Request) -> JSONResponse:
     baseline = request.query_params.get("baseline") or None
     with connect(request.app.state.db_path) as db:
         session_id = resolve_session(db, request.path_params["session"])
-        key = (session_id, baseline, *_version(db, session_id))
+        baseline_id = _check_baseline(db, session_id, baseline)
+        key = (
+            session_id,
+            baseline,
+            *_version(db, session_id),
+            analysis_stamp(db, session_id),
+            analysis_stamp(db, baseline_id) if baseline_id is not None else None,
+        )
         cache = _cache(request)
         payload = cache.get(key)
         if payload is None:
-            try:
-                payload = brief(db, session_id, request.app.state.classifier, baseline)
-            except ValueError as exc:
-                raise BadRequest(str(exc)) from None
-            except LookupError as exc:
-                raise NotFound(str(exc)) from None
+            payload = brief(db, session_id, request.app.state.classifier, baseline)
             cache[key] = payload
             while len(cache) > _CACHE_SIZE:
                 cache.popitem(last=False)

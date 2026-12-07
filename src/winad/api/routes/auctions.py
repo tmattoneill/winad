@@ -28,7 +28,8 @@ Filter language for `q` (a subset of spec section 6, applied to auctions):
 Unknown fields and bad values come back in `query.errors`, never silently ignored.
 
 Stitching runs at request time over the read-only store and is cached per session until the
-session's rows change (a live capture), so paging and opening auctions stays fast on a soak.
+session's rows change (a live capture) or analysis rewrites them, so paging and opening
+auctions stays fast on a soak.
 """
 
 from __future__ import annotations
@@ -46,6 +47,7 @@ from starlette.responses import JSONResponse
 from starlette.routing import BaseRoute, Route
 
 from winad.analysis.auctions import list_row, stitch_session
+from winad.api.freshness import analysis_stamp, register_cache
 from winad.api.store import BadRequest, NotFound, connect, page, page_params, resolve_session
 from winad.core.classifier import Classifier
 from winad.core.query import QueryError, tokenize
@@ -72,8 +74,17 @@ _cache: OrderedDict[tuple[Any, ...], list[dict[str, Any]]] = OrderedDict()
 _lock = threading.Lock()
 
 
+def _clear() -> None:
+    with _lock:
+        _cache.clear()
+
+
+register_cache(_clear)
+
+
 def _version(db: sqlite3.Connection, session_id: int) -> tuple[Any, ...]:
-    """Changes whenever the session gains rows (a live capture) or is re-analysed."""
+    """Changes whenever the session gains rows (a live capture) or is re-analysed. Analysis
+    changes values in place and moves no id, which the stamp catches."""
     req = db.execute(
         """SELECT COUNT(*), MAX(q.id) FROM requests q JOIN runs u ON u.id = q.run_id
            WHERE u.session_id = ?""",
@@ -84,12 +95,7 @@ def _version(db: sqlite3.Connection, session_id: int) -> tuple[Any, ...]:
            WHERE u.session_id = ?""",
         (session_id,),
     ).fetchone()
-    parsed = db.execute(
-        """SELECT COUNT(*) FROM parsed p JOIN requests q ON q.id = p.request_row
-           JOIN runs u ON u.id = q.run_id WHERE u.session_id = ?""",
-        (session_id,),
-    ).fetchone()
-    return (tuple(req), tuple(ev), parsed[0])
+    return (tuple(req), tuple(ev), analysis_stamp(db, session_id))
 
 
 def session_auctions(

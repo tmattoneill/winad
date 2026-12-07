@@ -122,6 +122,12 @@ images): the UI cannot load remote resources even by mistake.
   `where` (over `requests q`), `params`, `errors`, `terms`. Echo `errors` back as the requests
   endpoint does. A screen that filters something other than requests (console, ad events)
   should add its fields in its own module, reusing `tokenize` and the error shape.
+- Caching: analysis rewrites vendors, categories and parser output in place, so a cache key
+  made of row counts and max ids misses it. Put `analysis_stamp(db, session_id)` from
+  `winad.api.freshness` in the key of anything costly (findings, auctions); keep numbers for
+  ended sessions in a `ClosedSessionCache` (the session list and summary do), which expires
+  after a minute. Register a module-level cache with `register_cache`, so `clear_caches` (rules
+  reload, re-analyse, the end of a UI capture's analysis) drops it too.
 - Tests: `tests/test_api_<area>.py`; `tests/test_api_core.py` shows the fixture (replay the
   redacted recording, `analyse_session`, `TestClient(create_app(db, TOKEN, ui_dist=...))`,
   header `X-WinAd-Token`). The redacted fixture keeps no response bodies and no hook events, so
