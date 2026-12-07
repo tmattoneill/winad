@@ -1014,6 +1014,12 @@ def _free_port(host: str, preferred: int) -> int:
 
     for port in [*range(preferred, preferred + 20), 0]:
         with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+            # Probe the way uvicorn binds. Without SO_REUSEADDR a port whose last server just
+            # stopped still looks taken (its connections sit in TIME_WAIT), and a restarted
+            # `winad ui` would move to the next port, out of reach of every open tab. On
+            # Windows the flag would let us share a port in use, so it stays off there.
+            if sys.platform != "win32":
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
             try:
                 sock.bind((host, port))
             except OSError:

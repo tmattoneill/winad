@@ -38,6 +38,15 @@ describe("serverUnreachable", () => {
     expect(serverUnreachable([poll({ error: unauthorized, errorUpdatedAt: 20 })])).toBe(false);
     expect(serverUnreachable([poll({ error: new Error("odd"), errorUpdatedAt: 20 })])).toBe(false);
   });
+
+  it("is false once any poll gets an HTTP answer after the failure, even an error", () => {
+    // A restarted `winad ui` has a new token, so every poll gets a 401; the summary of a closed
+    // session never polls again and keeps its old network error. The server is back all the same.
+    const unauthorized = new ApiError(401, "unauthorized", "no token");
+    const stale = poll({ error: network, errorUpdatedAt: 20, dataUpdatedAt: 5 });
+    expect(serverUnreachable([stale, poll({ error: unauthorized, errorUpdatedAt: 30, dataUpdatedAt: 5 })])).toBe(false);
+    expect(serverUnreachable([stale, poll({ error: unauthorized, errorUpdatedAt: 15 })])).toBe(true);
+  });
 });
 
 let serverUp: boolean;

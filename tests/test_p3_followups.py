@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import json
+import socket
+import sys
 from pathlib import Path
 from typing import Any
+
+import pytest
 
 from winad.capture.bus import ad_event_payload
 from winad.storage.db import Store
@@ -59,3 +63,21 @@ def test_ending_a_session_keeps_the_analysis_stamp(tmp_path: Path) -> None:
     assert stats["analysed_at"] == 100.0
     assert stats["parser_versions"] == {"bids": 6}
     assert stats["runs"] == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="TIME_WAIT does not block bind on Windows")
+def test_ui_keeps_its_port_after_a_restart() -> None:
+    # A stopped `winad ui` leaves the browser's connections in TIME_WAIT on its port. The real
+    # server binds with SO_REUSEADDR, so the probe must too, or a restart hops to the next port
+    # and strands every open tab.
+    from winad.cli.main import _free_port
+
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        listener.listen()
+        port = listener.getsockname()[1]
+        client = socket.create_connection(("127.0.0.1", port))
+        conn, _ = listener.accept()
+        conn.close()  # the server side closes first, so its end sits in TIME_WAIT
+        client.close()
+    assert _free_port("127.0.0.1", port) == port

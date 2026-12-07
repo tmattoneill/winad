@@ -22,14 +22,25 @@ function noAnswer(error: unknown): boolean {
   return error instanceof ApiError && error.status === 0;
 }
 
-/** True when some poll gave up with no answer and no poll has worked since. The latest word
- * wins, so one slow or failed request next to a working one does not raise the alarm, and the
- * alarm clears by itself as soon as any poll gets through again. */
+/** An HTTP error: the server answered, even if only to refuse. */
+function answered(error: unknown): boolean {
+  return error instanceof ApiError && error.status !== 0;
+}
+
+/** True when some poll gave up with no answer and no poll has heard from the server since. The
+ * latest word wins, so one slow or failed request next to a working one does not raise the alarm,
+ * and the alarm clears by itself as soon as any poll gets through again. An HTTP error counts as
+ * getting through: a restarted `winad ui` has a new token and answers every poll with 401, and
+ * the screens say "not signed in", which is the real problem. */
 export function serverUnreachable(polls: readonly PollState[]): boolean {
   const lastFailure = Math.max(0, ...polls.filter((p) => noAnswer(p.error)).map((p) => p.errorUpdatedAt));
   if (lastFailure === 0) return false;
-  const lastSuccess = Math.max(0, ...polls.map((p) => p.dataUpdatedAt));
-  return lastFailure >= lastSuccess;
+  const lastAnswer = Math.max(
+    0,
+    ...polls.map((p) => p.dataUpdatedAt),
+    ...polls.filter((p) => answered(p.error)).map((p) => p.errorUpdatedAt),
+  );
+  return lastFailure >= lastAnswer;
 }
 
 /** False while the server has stopped answering. Cheap to call from several components: it reads
