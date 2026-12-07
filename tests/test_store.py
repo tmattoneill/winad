@@ -344,3 +344,93 @@ def test_parsed_rows_replace_and_clear(store: Store) -> None:
     assert parsed["vendor"] == "Google Ad Manager"
     store.clear_parsed(sid)
     assert store.parsed(sid) == []
+
+
+LONE = "\ud83d"  # half an emoji, as Chromium sends a console string cut mid-character
+
+
+def test_lone_surrogate_costs_nothing(store: Store) -> None:
+    run = store.begin_run(store.begin_session("medal", None))
+    items = [Item("request", run, request(str(i))) for i in range(20)]
+    items.append(
+        Item("console", run, ConsoleRecord("console", "log", f"cut {LONE}", "S1", wall_time=1.0))
+    )
+    items.append(Item("request", run, request("p", post_data=f"x{LONE}", has_post_data=True)))
+    assert store.write_batch(items) == 0
+    assert len(store.requests()) == 21
+    assert store.db.execute("SELECT text FROM console").fetchone()[0] == "cut �"
+
+
+def test_one_bad_record_costs_only_itself(store: Store) -> None:
+    run = store.begin_run(store.begin_session("medal", None))
+    items = [
+        Item("request", run, request("1")),
+        Item("nonsense", run, None),
+        Item("request", run, request("2")),
+    ]
+    assert store.write_batch(items) == 1
+    assert {r["request_id"] for r in store.requests()} == {"1", "2"}
+
+
+def test_locked_database_fails_the_batch_once_not_per_row(tmp_path: Path) -> None:
+    store = Store(tmp_path / "w.db")
+    run = store.begin_run(store.begin_session("medal", None))
+    store.db.execute("PRAGMA busy_timeout=100")
+    other = sqlite3.connect(tmp_path / "w.db", isolation_level=None)
+    other.execute("BEGIN IMMEDIATE")
+    try:
+        started = time.monotonic()
+        with pytest.raises(sqlite3.OperationalError, match="locked"):
+            store.write_batch([Item("request", run, request(str(i))) for i in range(50)])
+        assert time.monotonic() - started < 2.0
+    finally:
+        other.execute("ROLLBACK")
+        other.close()
+    assert store.requests() == []
+    assert store.write_batch([Item("request", run, request("1"))]) == 0
+    store.close()
+
+
+def test_writer_retries_a_batch_the_database_refused(tmp_path: Path) -> None:
+    async def scenario() -> StoreWriter:
+        writer = StoreWriter(tmp_path / "w.db", retry_delays=(0.01, 0.01))
+        await writer.start()
+        run = await writer.call("begin_run", await writer.call("begin_session", "medal", None))
+        assert writer._store is not None
+        real = writer._store.write_batch
+        refusals = iter([True, True])
+
+        def flaky(items):
+            if next(refusals, False):
+                raise sqlite3.OperationalError("database is locked")
+            return real(items)
+
+        writer._store.write_batch = flaky  # type: ignore[method-assign]
+        writer.submit("request", run, request("1"))
+        await writer.flush()
+        await writer.close()
+        return writer
+
+    writer = asyncio.run(scenario())
+    assert writer.stats()["written"] == 1 and writer.stats()["failed"] == 0
+    assert writer.stats()["retries"] == 2
+
+
+def test_writer_gives_up_after_its_retries(tmp_path: Path) -> None:
+    async def scenario() -> StoreWriter:
+        writer = StoreWriter(tmp_path / "w.db", retry_delays=(0.01,))
+        await writer.start()
+        assert writer._store is not None
+
+        def refuse(items):
+            raise sqlite3.OperationalError("disk I/O error")
+
+        writer._store.write_batch = refuse  # type: ignore[method-assign]
+        writer.submit("request", 1, request("1"))
+        writer.submit("request", 1, request("2"))
+        await writer.flush()
+        await writer.close()
+        return writer
+
+    writer = asyncio.run(scenario())
+    assert writer.stats()["failed"] == 2 and writer.stats()["retries"] == 1

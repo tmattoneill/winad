@@ -27,6 +27,7 @@ from urllib.parse import urlsplit
 from winad.capture.records import AdEventRecord, ConsoleRecord, FrameRecord, RequestRecord
 from winad.cdp.sessions import TargetState
 from winad.core.images import image_size
+from winad.core.text import scrub
 from winad.storage.codec import DEFAULT_CODEC, compress, decompress
 
 log = logging.getLogger(__name__)
@@ -281,12 +282,17 @@ class Store:
                 self.db.execute(f"PRAGMA user_version={target + 1}")
 
     @contextlib.contextmanager
-    def transaction(self):
-        self.db.execute("BEGIN")
+    def transaction(self, mode: str = ""):
+        """`mode` "IMMEDIATE" takes the write lock up front, so a busy database fails at
+        BEGIN rather than part way through."""
+        self.db.execute(f"BEGIN {mode}".strip())
         try:
             yield
         except BaseException:
-            self.db.execute("ROLLBACK")
+            # SQLite rolls back by itself on some errors (disk full, I/O); a second
+            # ROLLBACK would raise and hide the original error.
+            if self.db.in_transaction:
+                self.db.execute("ROLLBACK")
             raise
         else:
             self.db.execute("COMMIT")
@@ -345,27 +351,52 @@ class Store:
     # -- writes -----------------------------------------------------------------------
 
     def write_batch(self, items: Iterable[Item]) -> int:
-        """Insert a batch in one transaction. Returns the number of rows that failed."""
+        """Insert a batch in one transaction. Returns the number of records that failed.
+
+        Each record has its own savepoint, so a bad record costs only itself. A record with
+        a lone UTF-16 surrogate is retried once with its strings repaired. An
+        `OperationalError` (database locked, disk full) is about the database, not the
+        record: the whole batch is rolled back and the error raised, so the caller can
+        retry it.
+        """
         failed = 0
-        with self.transaction():
+        with self.transaction("IMMEDIATE"):
             for item in items:
-                try:
-                    if item.kind == "request":
-                        self._insert_request(item.run_id, item.record)
-                    elif item.kind == "frame":
-                        self._insert_frame(item.run_id, item.record)
-                    elif item.kind == "console":
-                        self._insert_console(item.run_id, item.record)
-                    elif item.kind == "target":
-                        self._insert_target(item.run_id, item.record)
-                    elif item.kind == "ad_event":
-                        self._insert_ad_event(item.run_id, item.record)
-                    else:
-                        raise ValueError(f"unknown item kind {item.kind!r}")
-                except sqlite3.Error:
+                if not self._insert_item(item):
                     failed += 1
-                    log.exception("Could not store %s", item.kind)
         return failed
+
+    def _insert_item(self, item: Item) -> bool:
+        self.db.execute("SAVEPOINT item")
+        try:
+            try:
+                self._insert(item.kind, item.run_id, item.record)
+            except UnicodeEncodeError:
+                self.db.execute("ROLLBACK TO item")
+                self._insert(item.kind, item.run_id, scrub(item.record))
+        except sqlite3.OperationalError:
+            raise
+        except Exception:
+            log.exception("Could not store %s", item.kind)
+            self.db.execute("ROLLBACK TO item")
+            self.db.execute("RELEASE item")
+            return False
+        self.db.execute("RELEASE item")
+        return True
+
+    def _insert(self, kind: str, run_id: int, record: Any) -> None:
+        if kind == "request":
+            self._insert_request(run_id, record)
+        elif kind == "frame":
+            self._insert_frame(run_id, record)
+        elif kind == "console":
+            self._insert_console(run_id, record)
+        elif kind == "target":
+            self._insert_target(run_id, record)
+        elif kind == "ad_event":
+            self._insert_ad_event(run_id, record)
+        else:
+            raise ValueError(f"unknown item kind {kind!r}")
 
     def _insert_request(self, run_id: int, r: RequestRecord) -> None:
         duration = None
@@ -755,9 +786,14 @@ class StoreWriter:
         batch_size: int = 500,
         flush_interval: float = 0.25,
         codec: str = DEFAULT_CODEC,
+        retry_delays: tuple[float, ...] = (0.5, 1.0, 2.0, 4.0, 8.0),
     ):
         self.path = path
         self.codec = codec
+        # Waits between tries of a batch the database refused; each try can also wait
+        # the 5 s busy_timeout, so the default gives up after about 45 s.
+        self.retry_delays = retry_delays
+        self.retries = 0
         self.batch_size = batch_size
         self.flush_interval = flush_interval
         self.queue: asyncio.Queue[Item | _Marker] = asyncio.Queue(maxsize=max_queue)
@@ -826,11 +862,26 @@ class StoreWriter:
 
     async def _write(self, batch: list[Item]) -> None:
         assert self._store is not None
-        try:
-            failed = await self._run(self._store.write_batch, batch)
-        except Exception:
-            log.exception("Batch of %d records could not be written", len(batch))
-            failed = len(batch)
+        failed = len(batch)
+        for attempt, delay in enumerate((*self.retry_delays, None), start=1):
+            try:
+                failed = await self._run(self._store.write_batch, batch)
+                break
+            except sqlite3.OperationalError as exc:
+                # Locked by another writer (a UI delete, `winad analyse`, a VACUUM) or a
+                # full disk: the records are fine, so wait and write the batch again.
+                if delay is None:
+                    log.error(
+                        "Batch of %d records not written after %d tries: %s",
+                        len(batch), attempt, exc,
+                    )  # fmt: skip
+                    break
+                log.warning("Database busy (%s); retrying batch in %.1fs", exc, delay)
+                self.retries += 1
+                await asyncio.sleep(delay)
+            except Exception:
+                log.exception("Batch of %d records could not be written", len(batch))
+                break
         self.failed += failed
         self.written += len(batch) - failed
 
@@ -858,5 +909,6 @@ class StoreWriter:
             "written": self.written,
             "dropped": self.dropped,
             "failed": self.failed,
+            "retries": self.retries,
             "max_queue_depth": self.max_depth,
         }

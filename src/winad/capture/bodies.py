@@ -33,6 +33,7 @@ from winad.capture.network import NetworkTracker
 from winad.capture.records import BodyRecord, RequestRecord
 from winad.cdp.connection import CdpError
 from winad.cdp.sessions import Connection
+from winad.core.text import utf8_bytes
 
 log = logging.getLogger(__name__)
 
@@ -156,7 +157,7 @@ class BodyCollector:
     def _request_body(self, record: RequestRecord) -> None:
         if record.post_data is not None:
             record.bodies.append(
-                self._make("request", None, record.post_data.encode("utf-8"), False, STORE)
+                self._make("request", None, utf8_bytes(record.post_data), False, STORE)
             )
             self.counters["request_inline"] += 1
         elif record.has_post_data:
@@ -190,7 +191,7 @@ class BodyCollector:
                 raise CdpError(method, {"message": "no body in reply"})
             encoded = bool(result.get("base64Encoded"))
             raw = result[key]
-            data = base64.b64decode(raw) if encoded else raw.encode("utf-8")
+            data = base64.b64decode(raw) if encoded else utf8_bytes(raw)
             mime = record.mime_type if direction == "response" else None
             # Same decision as before the fetch (size on the wire); a text body that is
             # larger once decoded is stored truncated, not dropped.
@@ -204,6 +205,16 @@ class BodyCollector:
             record.bodies.append(
                 BodyRecord(direction, record.mime_type, 0, None, None, error=message)
             )
+            self.counters[f"{direction}_error"] += 1
+        except Exception as exc:
+            # A bug here must not lose the body without trace: record why on the body.
+            log.exception("Body fetch for %s failed", record.url)
+            record.bodies.append(
+                BodyRecord(
+                    direction, record.mime_type, 0, None, None,
+                    error=f"internal error: {type(exc).__name__}: {exc}",
+                )
+            )  # fmt: skip
             self.counters[f"{direction}_error"] += 1
         finally:
             self._in_flight -= 1

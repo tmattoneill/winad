@@ -56,6 +56,7 @@ Unix/macOS experience; Windows is the new part.
 | `project/ui-phase-1.md` | UI Phase I build plan, file ownership, U0 as built (API, adding routes/screens) |
 | `project/ui-ux-spec.md` | UI/UX spec for the WinAd terminal; Phase I mockups in `project/ui/canvases/` |
 | `project/enrichment.md` | Optional enrichment (Sincera, wrapper baselines): scope rules, name mapping, milestones |
+| `project/code-review-2026-12-05.md` | First full code review: findings ranked P1 to P3 |
 | `project/reference/aditude-insights-api.md` | Aditude Insights API v2 reference (key in `.env.local`) |
 | `project/reference/sincera-api.md` | Sincera publisher API reference (key in `.env.local`) |
 | `TODO.md` | Current tasks and backlog |
