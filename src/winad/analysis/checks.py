@@ -743,16 +743,18 @@ def video(data: SessionData) -> dict[str, Any]:
     told_apart_by_params = {k for k, found in event_params_by_key.items() if len(found) > 1}
 
     fired = {key(r["url"]) for r in data.requests}
-    fired_with_params = {
-        (key(r["url"]), _event_params(r["url"]))
-        for r in data.requests
-        if key(r["url"]) in told_apart_by_params
-    }
+    fired_params: dict[str, list[set[tuple[str, str]]]] = defaultdict(list)
+    for r in data.requests:
+        if key(r["url"]) in told_apart_by_params:
+            fired_params[key(r["url"])].append(set(_event_params(r["url"])))
 
     def was_fired(url: str) -> bool:
         url_key = key(url)
         if url_key in told_apart_by_params:
-            return (url_key, _event_params(url)) in fired_with_params
+            # Only the event parameters the expected URL names must match: a fired URL may
+            # carry more than the VAST template had.
+            wanted = set(_event_params(url))
+            return any(wanted <= params for params in fired_params[url_key])
         return url_key in fired
 
     tracking: Counter[str] = Counter()

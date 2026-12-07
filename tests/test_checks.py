@@ -242,6 +242,15 @@ def test_shared_path_is_told_apart_by_label_event_or_e(tmp_path: Path, name: str
     assert detail == {"impression": "1/1", "start": "1/1", "complete": "0/1"}
 
 
+def test_fired_url_may_carry_event_parameters_the_template_lacked(tmp_path: Path) -> None:
+    base = "https://pubads.g.doubleclick.net/pagead/interaction/"
+    vast = vast_with(f"{base}?label=imp", {
+        "start": f"{base}?label=start", "complete": f"{base}?label=complete",
+    })  # fmt: skip
+    detail = tracking_detail(tmp_path, vast, [f"{base}?label=start&e=1"])
+    assert detail == {"impression": "0/1", "start": "1/1", "complete": "0/1"}
+
+
 def test_distinct_paths_still_match_loosely_despite_cache_busters_and_macros(
     tmp_path: Path,
 ) -> None:
