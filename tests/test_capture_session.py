@@ -1,15 +1,16 @@
 import asyncio
 import json
+import threading
 from pathlib import Path
 from typing import Any
 
+import pytest
 from fakes import FakeConn, attach_event
 
 from winad.capture.pipeline import Pipeline
 from winad.capture.session import (
     APP_EXITED,
     DURATION,
-    HEARTBEAT_FAILED,
     STOPPED,
     CaptureSession,
     LiveApp,
@@ -166,15 +167,70 @@ def test_relaunch_limit(tmp_path: Path) -> None:
     assert app.starts == 3 and len(result.runs) == 3
 
 
-def test_failed_heartbeat_counts_as_an_exit(tmp_path: Path) -> None:
+def test_error_reply_to_heartbeat_is_still_alive(tmp_path: Path) -> None:
     def plan(n: int, conn: ClosableConn) -> None:
-        if n == 1:
-            conn.failing.add("Browser.getVersion")
+        conn.failing.add("Browser.getVersion")
 
-    session, app, _ = make(tmp_path, plan, duration=0.3, heartbeat_every=0.02)
+    session, app, _ = make(tmp_path, plan, duration=0.2, heartbeat_every=0.02)
     result = asyncio.run(session.run())
-    assert result.runs[0]["reason"] == HEARTBEAT_FAILED
-    assert app.starts >= 2
+    assert result.reason == DURATION and app.starts == 1
+
+
+def test_slow_heartbeats_never_end_the_run(tmp_path: Path) -> None:
+    """Under x64 emulation a 10 s stall is ordinary; ending the run would make the relaunch
+    close every copy of the app. While the socket is open, keep capturing."""
+    said: list[str] = []
+
+    class Out:
+        def text(self, message: str, style: str = "") -> None:
+            said.append(message)
+
+        def line(self, *args: Any) -> None:
+            pass
+
+    def plan(n: int, conn: ClosableConn) -> None:
+        conn.held.add("Browser.getVersion")
+
+    session, app, _ = make(
+        tmp_path, plan, duration=0.4, heartbeat_every=0.01, heartbeat_timeout=0.01, out=Out()
+    )
+    result = asyncio.run(session.run())
+    assert result.reason == DURATION and app.starts == 1 and app.exits == 0
+    assert [r["reason"] for r in result.runs] == [DURATION]
+    assert any("has not answered DevTools" in m for m in said)
+
+
+def test_failed_connect_still_ends_the_session(tmp_path: Path) -> None:
+    async def connect(url: str, recorder) -> ClosableConn:
+        raise RuntimeError("handshake failed")
+
+    session = CaptureSession(PROFILE, FakeApp(), tmp_path / "w.db", connect=connect)
+    with pytest.raises(RuntimeError, match="handshake"):
+        asyncio.run(session.run())
+    [row] = Store(tmp_path / "w.db").sessions()
+    assert row["ended_at"] is not None and "handshake failed" in row["end_reason"]
+    assert not [t for t in threading.enumerate() if t.name.startswith("winad-db")]
+
+
+def test_failed_reconnect_ends_the_session_with_what_was_captured(tmp_path: Path) -> None:
+    calls = 0
+
+    async def connect(url: str, recorder) -> ClosableConn:
+        nonlocal calls
+        calls += 1
+        if calls > 1:
+            raise RuntimeError("handshake failed")
+        conn = ClosableConn()
+        close_after(conn, 0.05)
+        return conn
+
+    app = FakeApp()
+    session = CaptureSession(PROFILE, app, tmp_path / "w.db", connect=connect, tick_every=0.01)
+    result = asyncio.run(session.run())
+    assert result.reason.startswith("failed: RuntimeError") and len(result.runs) == 1
+    assert session.result is result and app.closes == 0
+    [row] = Store(tmp_path / "w.db").sessions()
+    assert row["ended_at"] is not None and row["end_reason"] == result.reason
 
 
 def test_health_samples_recorded(tmp_path: Path) -> None:

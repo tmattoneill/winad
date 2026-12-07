@@ -332,3 +332,37 @@ def test_codec_round_trip(codec: str) -> None:
     assert decompress(packed, codec) == data
     if codec != "none":
         assert len(packed) < len(data)
+
+
+def test_body_with_a_lone_surrogate_is_kept() -> None:
+    async def scenario():
+        h = Harness(respond=body_reply('{"ad": "cut \ud83d"}'))
+        h.request("1", post='{"q": "\ud83d"}')
+        h.finish("1")
+        await settle()
+        return h
+
+    h = asyncio.run(scenario())
+    [record] = h.records
+    request_body, response_body = record.bodies
+    assert request_body.data == '{"q": "�"}'.encode()
+    assert response_body.data == '{"ad": "cut �"}'.encode() and response_body.error is None
+
+
+def test_unexpected_fetch_failure_is_recorded_on_the_body() -> None:
+    def respond(method, params, session):
+        if method == "Network.getResponseBody":
+            return {"body": 42, "base64Encoded": False}  # not a string: .encode fails
+        return None
+
+    async def scenario():
+        h = Harness(respond=respond)
+        h.request("1")
+        h.finish("1")
+        await settle()
+        return h
+
+    h = asyncio.run(scenario())
+    [body] = h.records[0].bodies
+    assert body.data is None and (body.error or "").startswith("internal error")
+    assert h.bodies.counters["response_error"] == 1

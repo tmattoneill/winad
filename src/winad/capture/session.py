@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import logging
 import subprocess
 import time
 from collections import deque
@@ -27,12 +28,15 @@ from winad.core.classifier import Classifier
 from winad.profiles import Profile
 from winad.storage.db import StoreWriter
 
+log = logging.getLogger(__name__)
+
 APP_EXITED = "app exited"
 HEARTBEAT_FAILED = "heartbeat failed"
 DURATION = "duration reached"
 STOPPED = "stopped by user"
 RELAUNCH_WINDOW = 600.0
 NO_PAGES_AFTER = 30.0  # a browser capture with no website by then gets a warning
+HEARTBEAT_WARN_AFTER = 3  # missed heartbeats in a row before the user is told
 
 
 class AppControl(Protocol):
@@ -166,6 +170,7 @@ class CaptureSession:
         verbose: bool = False,
         full: bool = False,
         heartbeat_every: float = 30.0,
+        heartbeat_timeout: float = 10.0,
         health_every: float = 60.0,
         tick_every: float = 1.0,
         max_relaunches: int = 5,
@@ -193,6 +198,7 @@ class CaptureSession:
         self.verbose = verbose
         self.full = full
         self.heartbeat_every = heartbeat_every
+        self.heartbeat_timeout = heartbeat_timeout
         self.health_every = health_every
         self.tick_every = tick_every
         self.max_relaunches = max_relaunches
@@ -202,11 +208,16 @@ class CaptureSession:
     async def run(self) -> SessionResult:
         writer = StoreWriter(self.db_path)
         await writer.start()
-        session_id = await writer.call("begin_session", self.profile.name, self.label)
+        try:
+            session_id = await writer.call("begin_session", self.profile.name, self.label)
+        except BaseException:
+            await writer.close()
+            raise
         self.session_id = session_id
         if self.bus is not None:
             self.bus.session(session_id)
         result = SessionResult(session_id, STOPPED)
+        error: Exception | None = None
         deadline = self._clock() + self.duration if self.duration > 0 else None
         relaunches: deque[float] = deque()
         try:
@@ -243,21 +254,31 @@ class CaptureSession:
             result.reason = STOPPED
         except launcher.LaunchError as exc:
             result.reason = f"launch failed: {exc}"
-            if not result.runs:
-                await self._close(writer, session_id, result)
-                raise
+            error = exc
+        except Exception as exc:
+            # For example the websocket handshake failing because the app restarted. The
+            # session is still saved and ended, with the error as its reason.
+            log.exception("Capture session %d failed", session_id)
+            result.reason = f"failed: {type(exc).__name__}: {exc}"
+            error = exc
         await self._close(writer, session_id, result)
         self.result = result
+        if error is not None and not result.runs:
+            raise error  # nothing was captured: the caller reports the failure
         if self.close_app and result.reason in (STOPPED, DURATION):
             await self.app.close()
         return result
 
     async def _close(self, writer: StoreWriter, session_id: int, result: SessionResult) -> None:
-        await writer.flush()
-        result.writer = writer.stats()
-        stats = {"runs": len(result.runs), "writer": result.writer}
-        await writer.call("end_session", session_id, result.reason, stats)
-        await writer.close()
+        """Flush, end the session and stop the writer; the writer stops even if ending the
+        session fails, so its thread and connection never outlive the session."""
+        try:
+            await writer.flush()
+            result.writer = writer.stats()
+            stats = {"runs": len(result.runs), "writer": result.writer}
+            await writer.call("end_session", session_id, result.reason, stats)
+        finally:
+            await writer.close()
 
     async def _one_run(
         self,
@@ -273,7 +294,12 @@ class CaptureSession:
         if self.record_dir is not None:
             record_path = self.record_dir / f"session-{session_id}" / f"run-{run_number}-cdp.jsonl"
             recorder = Recorder(record_path)
-        conn = await self.connect(info["webSocketDebuggerUrl"], recorder)
+        try:
+            conn = await self.connect(info["webSocketDebuggerUrl"], recorder)
+        except BaseException:
+            if recorder is not None:
+                recorder.close()
+            raise
         run_id = await writer.call(
             "begin_run",
             session_id,
@@ -326,6 +352,7 @@ class CaptureSession:
         self, conn: Any, pipeline: Pipeline, deadline: float | None, writer: StoreWriter
     ) -> str:
         last_beat = last_health = started = self._clock()
+        missed = 0
         # Only browsers: an Electron app's own pages may all be file:// ones.
         check_pages = self.profile.on_exit == "stop"
         while True:
@@ -344,16 +371,40 @@ class CaptureSession:
                         "bold red",
                     )
             if now - last_beat >= self.heartbeat_every:
-                try:
-                    await conn.send("Browser.getVersion", timeout=10.0)
-                except (CdpError, ConnectionError, TimeoutError):
-                    return APP_EXITED if conn.closed.is_set() else HEARTBEAT_FAILED
+                missed = await self._heartbeat(conn, missed)
                 last_beat = self._clock()
             if now - last_health >= self.health_every:
                 self._health(pipeline, writer)
                 last_health = now
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(conn.closed.wait(), timeout=self.tick_every)
+
+    async def _heartbeat(self, conn: Any, missed: int) -> int:
+        """Ping the browser; return the count of heartbeats missed in a row.
+
+        A slow reply is not an exit. Under x64 emulation a 10 s stall is ordinary, and
+        ending the run would make the relaunch close every copy of the app. While the
+        DevTools socket is open the run goes on; only a closed socket ends it, which
+        `_watch` sees through `conn.closed`.
+        """
+        try:
+            await conn.send("Browser.getVersion", timeout=self.heartbeat_timeout)
+        except CdpError:
+            pass  # an error reply is still a reply: the browser is alive
+        except (ConnectionError, TimeoutError):
+            if conn.closed.is_set():
+                return missed
+            missed += 1
+            if missed == HEARTBEAT_WARN_AFTER:
+                self._say(
+                    f"{self.profile.display_name} has not answered DevTools for "
+                    f"{missed} heartbeats; still capturing.",
+                    "yellow",
+                )
+            return missed
+        if missed >= HEARTBEAT_WARN_AFTER:
+            self._say(f"{self.profile.display_name} is answering DevTools again.", "green")
+        return 0
 
     def _health(self, pipeline: Pipeline, writer: StoreWriter) -> None:
         """A per-minute sample for soak tests: memory, backlog, open requests."""
