@@ -42,6 +42,12 @@ export interface ScopeState extends Route {
 
 const NO_FEEDBACK: QueryFeedback = { text: null, errors: [] };
 
+/** A request row belongs to one session, so a session change closes it. Pinning only means
+ * "keep it across screens", so a pinned drawer loses its request too and stays pinned. */
+function drawerAfterSessionChange(drawer: DrawerState): DrawerState {
+  return drawer.row === null ? drawer : { ...drawer, row: null };
+}
+
 export const useScope = create<ScopeState>()((set) => ({
   session: null,
   screen: DEFAULT_SCREEN,
@@ -55,15 +61,25 @@ export const useScope = create<ScopeState>()((set) => ({
     set((s) => {
       // The Admin panel keeps the session scope (it has none of its own).
       if (route.admin) return { admin: route.admin, drawer: s.drawer.pinned ? s.drawer : { ...s.drawer, row: null } };
+      const sessionChanged = route.session !== s.session;
       return {
         ...route,
         admin: null,
-        // Leaving a screen closes an unpinned drawer.
-        drawer: route.screen !== s.screen && !s.drawer.pinned ? { ...s.drawer, row: null } : s.drawer,
-        feedback: route.screen !== s.screen || route.q !== s.q ? NO_FEEDBACK : s.feedback,
+        // Leaving a screen closes an unpinned drawer; another session closes it for good.
+        drawer: sessionChanged
+          ? drawerAfterSessionChange(s.drawer)
+          : route.screen !== s.screen && !s.drawer.pinned
+            ? { ...s.drawer, row: null }
+            : s.drawer,
+        feedback: sessionChanged || route.screen !== s.screen || route.q !== s.q ? NO_FEEDBACK : s.feedback,
       };
     }),
-  setSession: (session) => set((s) => (s.session === session ? s : { session, run: null, auction: null })),
+  setSession: (session) =>
+    set((s) =>
+      s.session === session
+        ? s
+        : { session, run: null, auction: null, feedback: NO_FEEDBACK, drawer: drawerAfterSessionChange(s.drawer) },
+    ),
   setScreen: (screen) =>
     set((s) =>
       s.screen === screen && !s.admin

@@ -1,22 +1,18 @@
 // Analysis rewrites a session's stored rows after the capture ends: it adds the parser output,
 // fills in vendors and builds the auctions. Anything the UI fetched while the capture ran (an
 // opened request, findings, auction lists) is then out of date, and a stored request would
-// otherwise keep saying "No parser output". This hook marks it stale when the capture ends.
+// otherwise keep saying "No parser output". This hook marks it stale when the capture ends,
+// and when the server comes back after a gap.
 
-import { useQueryClient, type QueryClient } from "@tanstack/react-query";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 import { useSummary } from "../api/core";
 import { useCaptureStatus, type CaptureStatus } from "../api/live";
+import { invalidateSessionData } from "../api/sessionData";
+import { useServerReachable } from "./serverStatus";
 import { useScope } from "./store";
 
-/** Query keys that hold no session data: settings and capture control. */
-const NOT_SESSION_DATA = new Set(["admin", "capture-status", "capture-profiles"]);
-
-/** Mark every query that holds session data stale; the ones on screen refetch at once, the
- * rest when they are next used. */
-export function invalidateSessionData(client: QueryClient): Promise<void> {
-  return client.invalidateQueries({ predicate: (query) => !NOT_SESSION_DATA.has(String(query.queryKey[0])) });
-}
+export { invalidateSessionData };
 
 /** A live session just got an end (the capture stopped, though analysis may still run). */
 export function captureStopped(wasLive: boolean | undefined, isLive: boolean | undefined): boolean {
@@ -51,6 +47,15 @@ export function useRefreshAfterCapture(): void {
       void invalidateSessionData(client);
     }
   }, [client, sessionId, live]);
+
+  // After a gap in which the server did not answer, whatever is on screen may be out of date.
+  const reachable = useServerReachable();
+  const wasReachable = useRef(reachable);
+  useEffect(() => {
+    const was = wasReachable.current;
+    wasReachable.current = reachable;
+    if (!was && reachable) void invalidateSessionData(client);
+  }, [client, reachable]);
 
   const state = status.data?.state;
   const lastState = useRef(state);

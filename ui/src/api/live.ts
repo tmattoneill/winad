@@ -248,7 +248,9 @@ export function useCaptureStatus() {
     queryFn: ({ signal }) => apiGet<CaptureStatus>("capture/status", undefined, { signal }),
     refetchInterval: (query) => {
       const state = query.state.data?.state;
-      return state === "running" || state === "analysing" ? 2000 : 10000;
+      if (state === "running" || state === "analysing") return 2000;
+      // After a failed poll, look again soon: this is the shell's heartbeat (app/serverStatus.ts).
+      return query.state.status === "error" ? 3000 : 10000;
     },
   });
 }

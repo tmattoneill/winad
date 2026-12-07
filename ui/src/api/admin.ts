@@ -4,6 +4,7 @@
 
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiDelete, apiGet, apiPost, apiPut } from "./client";
+import { invalidateSessionData } from "./sessionData";
 
 export interface ReloadResult {
   reloaded: boolean;
@@ -251,15 +252,25 @@ export function useUnmapped(session: number | null) {
   });
 }
 
-/** A save that refreshes every admin query (and anything computed with the old rules). */
-function useAdminMutation<V, R>(fn: (vars: V) => Promise<R>, refreshAll = true) {
+/** True for a "check only" call: the server validated the change and wrote nothing. */
+function isDryRun(vars: unknown, result: unknown): boolean {
+  const flag = (value: unknown) => typeof value === "object" && value !== null && (value as { dry_run?: unknown }).dry_run === true;
+  return flag(vars) || flag(result);
+}
+
+/** A save. A dry run changes nothing on the server, so it refreshes nothing. A real save
+ * refreshes the admin panel's own queries. `rules` saves (anything that changes how requests
+ * get a vendor) also mark the session data stale, because findings, auctions, the live board
+ * and request vendors were computed with the old rules; secrets, enrichment sources and their
+ * mappings leave session data alone. Capture status and the profile list are never touched. */
+function useAdminMutation<V, R>(fn: (vars: V) => Promise<R>, affects: "rules" | "settings" = "rules") {
   const client = useQueryClient();
   return useMutation({
     mutationFn: fn,
-    onSuccess: () => {
+    onSuccess: (result, vars) => {
+      if (isDryRun(vars, result)) return;
       void client.invalidateQueries({ queryKey: KEY });
-      // Findings, auctions, the live board and request vendors were computed with the old rules.
-      if (refreshAll) void client.invalidateQueries({ predicate: (q) => q.queryKey[0] !== "admin" });
+      if (affects === "rules") void invalidateSessionData(client);
     },
   });
 }
@@ -275,19 +286,19 @@ export const useSaveRules = () =>
 export const useSaveIgnoreHosts = () => useAdminMutation((local: string[]) => apiPut<SaveResult>("admin/ignore-hosts", { local }));
 export const useSaveBuyers = () => useAdminMutation((local: Buyer[]) => apiPut<SaveResult>("admin/buyers", { local }));
 export const useSetSecret = () =>
-  useAdminMutation((v: { name: string; value: string }) => apiPut<{ ok: boolean; item: SecretStatus }>("admin/secrets", v), false);
+  useAdminMutation((v: { name: string; value: string }) => apiPut<{ ok: boolean; item: SecretStatus }>("admin/secrets", v), "settings");
 export const useDeleteSecret = () =>
   useAdminMutation(
     (name: string) => apiDelete<{ ok: boolean; removed: boolean }>(`admin/secrets/${encodeURIComponent(name)}`),
-    false,
+    "settings",
   );
 export const useSaveSource = () =>
-  useAdminMutation((v: { name: string; settings: Record<string, unknown> | null }) => apiPut<SaveResult>("admin/enrichment/sources", v), false);
+  useAdminMutation((v: { name: string; settings: Record<string, unknown> | null }) => apiPut<SaveResult>("admin/enrichment/sources", v), "settings");
 export const useSaveMapping = (source: string) =>
   useAdminMutation(
     (v: { section: MappingSection; key: string; value: string | boolean | null; remove?: boolean }) =>
       apiPut<SaveResult>(`admin/mappings/${encodeURIComponent(source)}`, v),
-    false,
+    "settings",
   );
 export const useReload = () => useAdminMutation(() => apiPost<ReloadResult>("admin/reload"));
 export const useReanalyse = () =>

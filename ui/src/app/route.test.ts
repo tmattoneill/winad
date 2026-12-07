@@ -49,3 +49,25 @@ describe("auction deep link", () => {
     expect(parseLocation("/s/5/auctions", "?a=").auction).toBeNull();
   });
 });
+
+describe("malformed percent-encoding", () => {
+  it("keeps the raw text instead of throwing", () => {
+    expect(() => parseLocation("/s/5/%E0%A4%A", "")).not.toThrow();
+    expect(parseLocation("/s/5/100%", "").screen).toBe("100%");
+    expect(parseLocation("/s/5/%E0%A4%A", "").session).toBe(5);
+  });
+
+  it("still decodes a good escape next to a bad one", () => {
+    expect(parseLocation("/s/5/a%20b%", "").screen).toBe("a b%");
+  });
+
+  it("covers the Admin tab as well", () => {
+    expect(parseLocation("/admin/%zz", "").admin).toBe("%zz");
+    expect(parseLocation("/admin/bidders", "").admin).toBe("bidders");
+  });
+
+  it("tolerates a bad escape in the query string", () => {
+    expect(() => parseLocation("/s/5/brief", "?q=100%&run=2")).not.toThrow();
+    expect(parseLocation("/s/5/brief", "?q=100%&run=2").run).toBe(2);
+  });
+});

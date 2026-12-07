@@ -196,6 +196,17 @@
   align-self: flex-start;
   margin-top: 6px;
 }
+.empty-capture {
+  margin-top: 12px;
+}
+.empty-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+.empty-actions .btn {
+  margin-top: 0;
+}
 
 /* -- table -- */
 .table-wrap {
@@ -268,4 +279,15 @@
 .table tbody tr.selected {
   background: var(--row-selected);
   box-shadow: inset 2px 0 0 var(--accent);
+}
+
+/* -- server not reachable (header pill) -- */
+.status-pill.offline {
+  color: var(--state-crit);
+}
+/* A hollow ring, so it never reads as the solid red dot of a live capture. */
+.status-pill.offline .dot {
+  box-sizing: border-box;
+  background: transparent;
+  border: 2px solid var(--state-crit);
 }

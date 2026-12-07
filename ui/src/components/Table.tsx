@@ -52,6 +52,15 @@ function cellClass(c: { align?: "left" | "right"; mono?: boolean; wrap?: boolean
   return parts.filter(Boolean).join(" ") || undefined;
 }
 
+/** True when `target` is a control inside the table that needs `key` for itself: a field takes
+ * every key (typing `j` must not move the selection), a button or link keeps Enter and Space
+ * (the "Load more" button in the footer). The table wrapper itself owns all its keys. */
+function controlOwnsKey(target: EventTarget, wrapper: HTMLElement, key: string): boolean {
+  if (!(target instanceof HTMLElement) || target === wrapper) return false;
+  if (target.closest("input, select, textarea, [contenteditable='true']")) return true;
+  return (key === "Enter" || key === " ") && target.closest("button, a[href], [role='button']") !== null;
+}
+
 /** Dense table: 24 px rows, sortable headers, keyboard selection (↑ ↓ j k, Home, End,
  * Enter to activate). Virtualisation can come later; screens should page (cursor) instead
  * of rendering tens of thousands of rows. */
@@ -90,6 +99,7 @@ export default function Table<T>({
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey) return;
+    if (controlOwnsKey(e.target, e.currentTarget, e.key)) return;
     const keys: Record<string, () => void> = {
       ArrowDown: () => move(1),
       j: () => move(1),

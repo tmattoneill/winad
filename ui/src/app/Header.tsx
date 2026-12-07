@@ -3,6 +3,7 @@ import { useSessions, useSummary } from "../api/core";
 import Chip from "../components/Chip";
 import { fmtClock } from "../components/format";
 import { runAppliesTo, runIgnoredReason } from "./runScope";
+import { SERVER_DOWN_TITLE, useServerReachable } from "./serverStatus";
 import { useScope } from "./store";
 
 export const QUERY_INPUT_ID = "winad-query";
@@ -152,15 +153,25 @@ function Breadcrumb() {
 function StatusPill() {
   const session = useScope((s) => s.session);
   const summary = useSummary(session);
+  const reachable = useServerReachable();
   const s = summary.data?.session;
-  if (!s) return <div className="status-pill" />;
+  // The last summary may say LIVE, but it is old: the server stopped answering.
+  if (!reachable) {
+    return (
+      <div className="status-pill offline" role="status" title={SERVER_DOWN_TITLE}>
+        <span className="dot" />
+        NOT REACHABLE
+      </div>
+    );
+  }
+  if (!s) return <div className="status-pill" role="status" />;
   return s.live ? (
-    <div className="status-pill live" title="No end recorded yet: live, or the capture stopped without closing">
+    <div className="status-pill live" role="status" title="No end recorded yet: live, or the capture stopped without closing">
       <span className="dot" />
       LIVE
     </div>
   ) : (
-    <div className="status-pill" title={s.end_reason ?? undefined}>
+    <div className="status-pill" role="status" title={s.end_reason ?? undefined}>
       <span className="dot" />
       ENDED {fmtClock(s.ended_at, false)}
     </div>
