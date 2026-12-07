@@ -3,6 +3,10 @@
 
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { apiGet } from "./client";
+import { dedupePages, liveListInterval } from "./pages";
+
+/** How long an opened request counts as fresh, in ms. */
+const REQUEST_DETAIL_STALE_MS = 30_000;
 
 export type SessionRef = number | "latest";
 
@@ -255,6 +259,14 @@ export function useSummary(session: SessionRef | null) {
   });
 }
 
+/** True while the session has no end. Reads the summary every screen shares, so it costs no
+ * request of its own. */
+export function useSessionLive(session: SessionRef | null): boolean {
+  return useSummary(session).data?.session.live ?? false;
+}
+
+/** Requests, paged. While the session is live the loaded pages refetch every few seconds, and a
+ * row that a later page repeats (new rows pushed it down) shows once. */
 export function useRequests(
   session: SessionRef | null,
   q: string,
@@ -262,6 +274,7 @@ export function useRequests(
 ) {
   const sort = opts?.sort ?? "time";
   const run = opts?.run ?? null;
+  const live = useSessionLive(session);
   return useInfiniteQuery({
     queryKey: keys.requests(session ?? "latest", q, sort, run),
     queryFn: ({ pageParam, signal }) =>
@@ -272,16 +285,22 @@ export function useRequests(
       ),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor,
+    select: dedupePages,
+    refetchInterval: (query) => liveListInterval(live, query.state.data?.pages.length ?? 0),
     enabled: session !== null,
     placeholderData: keepPreviousData,
   });
 }
 
+/** One request with its headers, bodies and parser output. The request itself never changes,
+ * but analysis adds the parser output and rewrites the vendor after the capture ends, so an
+ * opened request goes stale after a short while. The shell also invalidates it when a capture
+ * or its analysis finishes (app/freshness.ts). */
 export function useRequestDetail(row: number | null) {
   return useQuery({
     queryKey: keys.request(row ?? -1),
     queryFn: ({ signal }) => apiGet<RequestDetail>(`requests/${row}`, undefined, { signal }),
     enabled: row !== null,
-    staleTime: Infinity, // stored requests never change
+    staleTime: REQUEST_DETAIL_STALE_MS,
   });
 }

@@ -24,15 +24,79 @@ export function languageOf(mime: string | null | undefined, text: string): "xml"
   return "text";
 }
 
-/** Pretty-print JSON when the text parses as JSON (whatever the declared type). */
+const INDENT = "  ";
+const WHITESPACE = /[ \t\n\r]*/y;
+// A number or literal (true, false, null): everything up to the next structural character.
+const BARE_TOKEN = /[^ \t\n\r{}[\],:"]+/y;
+
+/** Re-indent well-formed JSON text. Every token is copied as it arrived (strings with their
+ * escapes, numbers with their digits, keys in their order, repeated keys); only the whitespace
+ * between tokens changes. Parsing and printing would round big integers, drop a trailing zero,
+ * reorder numeric keys, merge repeated keys and decode escapes: the viewer must not do that. */
+function reindent(text: string): string {
+  const out: string[] = [];
+  const end = text.length;
+  let depth = 0;
+  let at = 0;
+  const lineBreak = () => out.push("\n" + INDENT.repeat(depth));
+  const skipWhitespace = (from: number): number => {
+    WHITESPACE.lastIndex = from;
+    return from + (WHITESPACE.exec(text)?.[0].length ?? 0);
+  };
+  while (at < end) {
+    const ch = text.charAt(at);
+    if (ch === " " || ch === "\t" || ch === "\n" || ch === "\r") {
+      at = skipWhitespace(at);
+    } else if (ch === '"') {
+      let stop = at + 1;
+      while (stop < end && text.charAt(stop) !== '"') stop += text.charAt(stop) === "\\" ? 2 : 1;
+      out.push(text.slice(at, stop + 1));
+      at = stop + 1;
+    } else if (ch === "{" || ch === "[") {
+      const close = ch === "{" ? "}" : "]";
+      const next = skipWhitespace(at + 1);
+      if (text.charAt(next) === close) {
+        out.push(ch + close);
+        at = next + 1;
+      } else {
+        depth += 1;
+        out.push(ch);
+        lineBreak();
+        at += 1;
+      }
+    } else if (ch === "}" || ch === "]") {
+      depth -= 1;
+      lineBreak();
+      out.push(ch);
+      at += 1;
+    } else if (ch === ",") {
+      out.push(",");
+      lineBreak();
+      at += 1;
+    } else if (ch === ":") {
+      out.push(": ");
+      at += 1;
+    } else {
+      BARE_TOKEN.lastIndex = at;
+      const token = BARE_TOKEN.exec(text)?.[0] ?? ch;
+      out.push(token);
+      at += token.length;
+    }
+  }
+  return out.join("");
+}
+
+/** Pretty-print JSON when the text is well-formed JSON (whatever the declared type), without
+ * changing any value in it. Returns null for anything else, so the caller shows the raw text. */
 export function prettyJson(text: string): string | null {
   const t = text.trim();
   if (!t || !(t.startsWith("{") || t.startsWith("[")) || t.length > PRETTY_LIMIT) return null;
   try {
-    return JSON.stringify(JSON.parse(t), null, 2);
+    JSON.parse(t); // only a well-formedness check; the parsed value is thrown away
   } catch {
     return null;
   }
+  return reindent(t);
 }
 
 export function bodyView(body: Body | null | undefined): BodyView {

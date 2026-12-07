@@ -11,6 +11,7 @@ import Admin from "../screens/admin/Admin";
 import Header from "./Header";
 import Nav from "./Nav";
 import Ticker from "./Ticker";
+import { useRefreshAfterCapture } from "./freshness";
 import { useHotkeys } from "./hotkeys";
 import { buildLocation } from "./route";
 import { findScreen } from "./screens";
@@ -62,6 +63,7 @@ export default function App() {
   useUrlSync();
   useHotkeys();
   useResolveLatest();
+  useRefreshAfterCapture();
   return (
     <div className="shell">
       <Header />

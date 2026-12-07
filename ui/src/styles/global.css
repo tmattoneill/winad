@@ -142,6 +142,12 @@ button {
   background: var(--surface-2);
 }
 
+/* The Run choice on a screen that covers every run: dimmed, with a tooltip saying why. */
+.crumb-select:disabled {
+  color: var(--fg-3);
+  cursor: help;
+}
+
 .querybar {
   flex: 1 1 280px;
   display: flex;

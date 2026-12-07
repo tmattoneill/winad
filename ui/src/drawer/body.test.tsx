@@ -1,7 +1,7 @@
 import { cleanup, render } from "@testing-library/react";
 import { afterEach, describe, expect, it } from "vitest";
 import type { Body } from "../api/core";
-import { bodyView, prettyJson } from "./body";
+import { bodyView, prettyAny, prettyJson } from "./body";
 import { BodyBlock } from "./tabs";
 import { timingPhases } from "./timing";
 
@@ -53,6 +53,79 @@ describe("bodyView", () => {
     expect(bodyView(null).kind).toBe("empty");
     expect(bodyView(body({ encoding: "none", text: null, error: "evicted" }))).toEqual({ kind: "empty", note: "Not captured: evicted" });
     expect(bodyView(body({ encoding: "base64", text: null, base64: "AA==" })).kind).toBe("binary");
+  });
+});
+
+describe("prettyJson", () => {
+  it("re-indents like JSON.stringify with two spaces", () => {
+    expect(prettyJson('{"a":1,"b":[1,2,{"c":null}],"d":"x"}')).toBe(
+      '{\n  "a": 1,\n  "b": [\n    1,\n    2,\n    {\n      "c": null\n    }\n  ],\n  "d": "x"\n}',
+    );
+    expect(prettyJson(" \n[true,false]\n ")).toBe("[\n  true,\n  false\n]");
+  });
+
+  it("lays out ordinary documents exactly as JSON.stringify does", () => {
+    const doc = {
+      id: "abc",
+      imp: [{ banner: { format: [{ w: 300, h: 250 }], pos: 1 }, ext: { prebid: {}, bidder: { a: [] } } }],
+      site: { page: "https://example.com/a?b=1&c=ü", keywords: "x, y: z {w}", cat: null, ok: true },
+      tmax: 1500.5,
+    };
+    expect(prettyJson(JSON.stringify(doc))).toBe(JSON.stringify(doc, null, 2));
+    expect(prettyJson(JSON.stringify(doc, null, 4))).toBe(JSON.stringify(doc, null, 2));
+  });
+
+  it("copies numbers verbatim: big integers, trailing zeros, exponents", () => {
+    expect(prettyJson('{"id":9007199254740993,"cpm":1.50,"x":1E+2,"y":-0.0}')).toBe(
+      '{\n  "id": 9007199254740993,\n  "cpm": 1.50,\n  "x": 1E+2,\n  "y": -0.0\n}',
+    );
+    expect(prettyJson("[12345678901234567890123]")).toBe("[\n  12345678901234567890123\n]");
+  });
+
+  it("keeps keys in the order they arrived, numeric ones too", () => {
+    expect(prettyJson('{"b":1,"2":2,"a":3,"1":4}')).toBe('{\n  "b": 1,\n  "2": 2,\n  "a": 3,\n  "1": 4\n}');
+  });
+
+  it("keeps a duplicated key, which is a wrapper bug worth seeing", () => {
+    expect(prettyJson('{"a":1,"a":2}')).toBe('{\n  "a": 1,\n  "a": 2\n}');
+  });
+
+  it("copies strings verbatim: escaped quotes, backslashes, unicode escapes, inner punctuation", () => {
+    const key = String.raw`"k\"q"`;
+    const value = String.raw`"say \"hi\" \\ é 😀  {,:} [x]"`;
+    expect(prettyJson(`{${key}:${value}}`)).toBe(`{\n  ${key}: ${value}\n}`);
+    expect(prettyJson(String.raw`["A","\/","\n"]`)).toBe(String.raw`[
+  "A",
+  "\/",
+  "\n"
+]`);
+  });
+
+  it("writes empty objects and arrays on one line, nested or spaced", () => {
+    expect(prettyJson('{"a":{},"b":[],"c":[{}],"d":{"e":[ ]}, "f": { }}')).toBe(
+      '{\n  "a": {},\n  "b": [],\n  "c": [\n    {}\n  ],\n  "d": {\n    "e": []\n  },\n  "f": {}\n}',
+    );
+    expect(prettyJson("{}")).toBe("{}");
+    expect(prettyJson("[ ]")).toBe("[]");
+  });
+
+  it("returns null when the text is not well-formed JSON", () => {
+    expect(prettyJson("not json")).toBeNull();
+    expect(prettyJson('{"a":1,}')).toBeNull();
+    expect(prettyJson('{"a":1')).toBeNull();
+    expect(prettyJson("[1 2]")).toBeNull();
+    expect(prettyJson("{'a':1}")).toBeNull();
+    expect(prettyJson("")).toBeNull();
+  });
+
+  it("shows a body with a repeated key or a big ID as it arrived", () => {
+    const view = bodyView(body({ text: '{"adId":9007199254740993,"cpm":1.50,"cpm":2}' }));
+    expect(view).toEqual({ kind: "json", text: '{\n  "adId": 9007199254740993,\n  "cpm": 1.50,\n  "cpm": 2\n}' });
+  });
+
+  it("keeps a large string-typed value as given when prettyAny gets text", () => {
+    expect(prettyAny('{"id":12345678901234567890}')).toBe('{\n  "id": 12345678901234567890\n}');
+    expect(prettyAny("plain")).toBe("plain");
   });
 });
 

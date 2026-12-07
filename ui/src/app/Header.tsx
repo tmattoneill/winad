@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useSessions, useSummary } from "../api/core";
 import Chip from "../components/Chip";
 import { fmtClock } from "../components/format";
+import { runAppliesTo, runIgnoredReason } from "./runScope";
 import { useScope } from "./store";
 
 export const QUERY_INPUT_ID = "winad-query";
@@ -81,6 +82,10 @@ function sitesText(hosts: string[], limit = 2): string {
 function Breadcrumb() {
   const session = useScope((s) => s.session);
   const run = useScope((s) => s.run);
+  const screen = useScope((s) => s.screen);
+  const admin = useScope((s) => s.admin) !== null;
+  // The chosen run stays in the scope for the screens that use it; the others cover every run.
+  const runApplies = runAppliesTo(screen, admin);
   const setSession = useScope((s) => s.setSession);
   const setRun = useScope((s) => s.setRun);
   const sessions = useSessions();
@@ -113,7 +118,9 @@ function Breadcrumb() {
           <select
             className="crumb-select"
             aria-label="Run"
-            value={run === null ? "" : String(run)}
+            value={runApplies && run !== null ? String(run) : ""}
+            disabled={!runApplies}
+            title={runApplies ? undefined : runIgnoredReason(screen, admin)}
             onChange={(e) => setRun(e.target.value ? Number(e.target.value) : null)}
           >
             <option value="">all runs</option>

@@ -5,7 +5,8 @@
 import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { apiGet } from "./client";
 import type { BidderBid, PriceStep } from "../components/prices";
-import type { QueryEcho, SessionRef } from "./core";
+import { useSessionLive, type QueryEcho, type SessionRef } from "./core";
+import { LIVE_AUCTIONS_POLL_MS, dedupePages, liveListInterval } from "./pages";
 
 /** Where a value came from (spec section 3). Hook values win over network values. */
 export type Source = "hook" | "network" | "inferred";
@@ -246,13 +247,18 @@ export const auctionKeys = {
   detail: (s: SessionRef, id: string) => ["auction", s, id] as const,
 };
 
+/** Auctions, paged. While the session is live the loaded pages refetch every few seconds, and an
+ * auction that a later page repeats (newer ones pushed it down) shows once. */
 export function useAuctions(session: SessionRef | null, q: string, sort: string, run: number | null) {
+  const live = useSessionLive(session);
   return useInfiniteQuery({
     queryKey: auctionKeys.list(session ?? "latest", q, sort, run),
     queryFn: ({ pageParam, signal }) =>
       apiGet<AuctionPage>(`sessions/${session}/auctions`, { q, sort, run, cursor: pageParam, limit: 200 }, { signal }),
     initialPageParam: null as string | null,
     getNextPageParam: (last) => last.next_cursor,
+    select: dedupePages,
+    refetchInterval: (query) => liveListInterval(live, query.state.data?.pages.length ?? 0, LIVE_AUCTIONS_POLL_MS),
     enabled: session !== null,
     placeholderData: keepPreviousData,
   });
