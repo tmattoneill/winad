@@ -25,7 +25,9 @@ SSE events (`event:` name, `data:` JSON):
     end        {session_id, reason}                                   then the stream closes
 
 Comments (`: keepalive`) are sent every 15 s. A reconnecting EventSource gets a fresh hello and
-snapshot, so nothing needs replaying.
+snapshot, so nothing needs replaying. Each event reaches the browser once: on the bus path the
+snapshot's tail and the live queue overlap for the moment of connecting, and the queue skips
+what the snapshot already holds.
 
 Filtering (`q`, the query language of `core/query.py`): stored requests are filtered in SQL
 with `compile_query`, exactly as the request list. Bus events, hook events and console
@@ -539,7 +541,13 @@ async def live_events(
             info = await asyncio.to_thread(_resolve, db_path, str(bus_sid))
             yield "hello", {"source": "bus", "session": info, "live": True, "query": query,
                             "interval": interval}  # fmt: skip
-            events = [e for e in list(ctl.recent) if live_filter.match(e)][-TAIL_LIMIT:]
+            recent = list(ctl.recent)
+            # We subscribed before this copy, so an event published in between is in `recent`
+            # and in our queue. The bus hands every subscriber the same payload object, so the
+            # snapshot's own events mark what the queue must not send again. `recent` stays
+            # alive for the stream, which keeps these ids from being reused.
+            in_snapshot = {id(e) for e in recent}
+            events = [e for e in recent if live_filter.match(e)][-TAIL_LIMIT:]
             view = _board_view(
                 ctl.board, live_filter, now=time.time(), live=True, started_at=ctl.started_at
             )
@@ -552,6 +560,8 @@ async def live_events(
                 batch = await sub.get(timeout=max(0.0, next_tick - time.monotonic()))
                 for event in batch:
                     data = event.data
+                    if id(data) in in_snapshot:
+                        continue
                     if event.kind in ("request", "request_start", "ad_event"):
                         if live_filter.match(data):
                             yield event.kind, data

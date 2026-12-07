@@ -55,7 +55,10 @@ export default function EventTail({ lines, followed, onOpen, tall }: EventTailPr
             <span className="tail-where">{l.where}</span>
             <span className="tail-cpm">{l.cpm !== null ? fmtMoney(l.cpm, l.currency) : ""}</span>
             <span className="tail-ms">{l.ms !== null ? `${Math.round(l.ms).toLocaleString("en-US")} ms` : ""}</span>
-            <span className="tail-detail">{l.detail}</span>
+            <span className="tail-detail" title={l.cut ?? undefined}>
+              {l.cut !== null && <span className="tail-cut warn">▲ cut </span>}
+              {l.detail}
+            </span>
           </div>
         );
       })}

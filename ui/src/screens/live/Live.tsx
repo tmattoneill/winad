@@ -16,6 +16,7 @@ import CaptureControl from "./CaptureControl";
 import EventTail from "./EventTail";
 import LiveMeters from "./LiveMeters";
 import { visibleLines, type LiveState } from "./reducer";
+import { pickFollowable } from "./followable";
 import { DEFAULT_SORT, nextSort, reverseSort, sortLabel, sortRows } from "./sort";
 import type { TailLine } from "./tags";
 import { useLiveStream } from "./useLiveStream";
@@ -25,6 +26,7 @@ const MODES = ["bidders", "auctions", "events"] as const;
 type Mode = (typeof MODES)[number];
 
 function RecPill({ state }: { state: LiveState }) {
+  if (state.failure) return <span className="rec crit">● STREAM STOPPED</span>;
   const source = state.hello?.source;
   if (state.ended || source === "store") {
     return (
@@ -54,7 +56,7 @@ export default function Live() {
   const setFeedback = useScope((s) => s.setFeedback);
   const setScreen = useScope((s) => s.setScreen);
   const setSession = useScope((s) => s.setSession);
-  const [state, dispatch] = useLiveStream(session, q);
+  const [state, dispatch, retryStream] = useLiveStream(session, q);
   const [mode, setMode] = useState<Mode>("bidders");
   const [sort, setSort] = useState(DEFAULT_SORT);
   const [selected, setSelected] = useState<string | null>(null);
@@ -66,7 +68,8 @@ export default function Live() {
   const lines = useMemo(() => visibleLines(state.tail, errorsOnly), [state.tail, errorsOnly]);
   const ended = state.ended !== null || state.hello?.source === "store";
   const liveSessions = useLiveSessions(ended);
-  const newer = liveSessions.data?.find((s) => s.id !== state.hello?.session.id);
+  // The list's own clock (when it was fetched) keeps render pure and matches what it measured.
+  const newer = pickFollowable(liveSessions.data ?? [], state.hello?.session.id, liveSessions.dataUpdatedAt / 1000);
 
   useEffect(() => {
     if (!state.hello) return;
@@ -164,6 +167,14 @@ export default function Live() {
 
   return (
     <div className="live">
+      {state.failure && (
+        <div className="live-banner crit" role="alert">
+          <span>● The live stream stopped. {state.failure.message}</span>
+          <button type="button" className="btn" onClick={retryStream}>
+            Retry
+          </button>
+        </div>
+      )}
       {ended && (
         <div className="live-banner" role="status">
           <span>

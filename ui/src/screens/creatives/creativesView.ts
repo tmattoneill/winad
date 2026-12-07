@@ -190,6 +190,44 @@ export function sections(items: Creative[]): { key: string | null; items: Creati
   return out;
 }
 
+/** A gallery card as the browser laid it out (from getBoundingClientRect). */
+export interface CardBox {
+  id: string;
+  left: number;
+  top: number;
+  width: number;
+}
+
+/** Cards whose tops differ by less than this many pixels sit in one row. */
+const SAME_ROW_PX = 2;
+
+/**
+ * The card an Up or Down arrow moves to: in the next row below (`direction` 1) or above (-1),
+ * the one nearest the current card's middle. The column count is not guessed: it comes from
+ * where the browser put each card, so it holds for any width, for the sections under their
+ * headers, and for a short last row. Null when there is no such row, or the card is not laid
+ * out (a hidden gallery has all-zero boxes).
+ */
+export function rowNeighbour(boxes: readonly CardBox[], fromId: string, direction: 1 | -1): string | null {
+  const from = boxes.find((b) => b.id === fromId);
+  if (!from || from.width <= 0) return null;
+  const beyond = boxes.filter((b) => b.width > 0 && (direction === 1 ? b.top > from.top + SAME_ROW_PX : b.top < from.top - SAME_ROW_PX));
+  if (!beyond.length) return null;
+  const rowTop = direction === 1 ? Math.min(...beyond.map((b) => b.top)) : Math.max(...beyond.map((b) => b.top));
+  const middle = from.left + from.width / 2;
+  let best: CardBox | null = null;
+  let bestGap = Infinity;
+  for (const b of beyond) {
+    if (Math.abs(b.top - rowTop) > SAME_ROW_PX) continue;
+    const gap = Math.abs(b.left + b.width / 2 - middle);
+    if (gap < bestGap) {
+      best = b;
+      bestGap = gap;
+    }
+  }
+  return best?.id ?? null;
+}
+
 /** Plain-text note for a creative ("c" copies it). */
 export function creativeAsNote(c: Creative, sessionId: number | string): string {
   return [

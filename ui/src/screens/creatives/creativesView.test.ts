@@ -1,6 +1,18 @@
 import { describe, expect, it } from "vitest";
 import type { Creative } from "../../api/creatives";
-import { advertiserText, bidderLine, compileCreativeFilter, creativeAsNote, isInlineImage, joinLabel, placeholder, priceText, sections } from "./creativesView";
+import {
+  advertiserText,
+  bidderLine,
+  compileCreativeFilter,
+  creativeAsNote,
+  isInlineImage,
+  joinLabel,
+  placeholder,
+  priceText,
+  rowNeighbour,
+  sections,
+  type CardBox,
+} from "./creativesView";
 
 function creative(over: Partial<Creative> = {}): Creative {
   return {
@@ -105,6 +117,40 @@ describe("creatives display logic", () => {
       ["y", 1],
     ]);
     expect(sections([creative()])[0]!.key).toBeNull();
+  });
+
+  describe("moving between rows of the gallery", () => {
+    // Two groups: three cards under the first header, two under the second. Where the browser
+    // puts a card is all we know, so the cards come as measured boxes.
+    const card = (id: string, left: number, top: number, width = 100): CardBox => ({ id, left, top, width });
+    const boxes = [card("a", 0, 40), card("b", 110, 40), card("c", 220, 40), card("d", 0, 300), card("e", 110, 300)];
+
+    it("goes to the card below, nearest in the column", () => {
+      expect(rowNeighbour(boxes, "a", 1)).toBe("d");
+      expect(rowNeighbour(boxes, "b", 1)).toBe("e");
+      expect(rowNeighbour(boxes, "c", 1)).toBe("e"); // nothing under c: the nearest one in the next row
+    });
+
+    it("goes to the card above, nearest in the column", () => {
+      expect(rowNeighbour(boxes, "d", -1)).toBe("a");
+      expect(rowNeighbour(boxes, "e", -1)).toBe("b");
+    });
+
+    it("stays put at the first and last row", () => {
+      expect(rowNeighbour(boxes, "b", -1)).toBeNull();
+      expect(rowNeighbour(boxes, "e", 1)).toBeNull();
+    });
+
+    it("treats a pixel of difference in top as the same row", () => {
+      const uneven = [card("a", 0, 40), card("b", 110, 41), card("c", 0, 200.4), card("d", 110, 200)];
+      expect(rowNeighbour(uneven, "b", 1)).toBe("d");
+      expect(rowNeighbour(uneven, "c", -1)).toBe("a");
+    });
+
+    it("does nothing when the card is not laid out (width zero, or unknown id)", () => {
+      expect(rowNeighbour([card("a", 0, 0, 0), card("b", 0, 0, 0)], "a", 1)).toBeNull();
+      expect(rowNeighbour(boxes, "zzz", 1)).toBeNull();
+    });
   });
 
   it("copies a creative as a note", () => {

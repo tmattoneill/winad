@@ -18,8 +18,10 @@ from starlette.testclient import TestClient
 
 from winad.analysis.run import analyse_session
 from winad.api.app import create_app
+from winad.api.routes import live as live_routes
 from winad.api.routes.capture import CaptureController
 from winad.api.routes.live import LiveFilter, live_events
+from winad.capture.bus import ad_event_payload
 from winad.capture.offline import replay_recording
 from winad.core.classifier import Classifier
 from winad.core.query import compile_query
@@ -495,6 +497,53 @@ def test_stream_from_the_in_process_bus(tmp_path: Path) -> None:
         assert rest[-1][1]["reason"] == "stopped by user"
         assert rest[-2][1]["final"] is True
         assert not ctl.bus.active  # the stream unsubscribed
+
+    asyncio.run(main())
+
+
+def test_bus_stream_sends_an_event_once_when_it_arrives_while_connecting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An event published after the stream subscribed but before it copied the capture's recent
+    tail reaches both the snapshot and the subscription queue. The browser saw it twice."""
+    db = tmp_path / "winad.db"
+    ctl, conns, _, _ = _controller(db)
+    app = create_app(db, TOKEN, live=ctl)
+
+    async def main() -> None:
+        await ctl.start("medal", "bus", 0)
+        for _ in range(100):
+            await asyncio.sleep(0.01)
+            if conns:
+                break
+        await asyncio.sleep(0.05)
+        loop = asyncio.get_running_loop()
+        racing = ad_event_payload(
+            row=None, run_id=1, t=time.time(), library="prebid", type_="bidResponse",
+            auction_id="RACE", ad_unit="slot", bidder="pubmatic", vendor="PubMatic", cpm=1.0,
+            currency="USD", size="300x250", media_type="banner", source="client", ttr=100.0,
+            status=None, payload={},
+        )  # fmt: skip
+        real_resolve = live_routes._resolve
+        fired = False
+
+        def resolve_while_traffic_arrives(db_path: Path, value: str | None) -> dict[str, Any]:
+            nonlocal fired
+            if not fired:
+                fired = True
+                loop.call_soon_threadsafe(ctl.bus.publish, "ad_event", racing)
+                time.sleep(0.1)  # the controller's own consumer files it in `recent`
+            return real_resolve(db_path, value)
+
+        monkeypatch.setattr(live_routes, "_resolve", resolve_while_traffic_arrives)
+        gen = live_events(app, None, "", disconnected=never, interval=0.05)
+        first = await take(gen, "snapshot")
+        after = await take(gen, "tick")
+        sent = list(first[-1][1]["events"]) + [d for n, d in after if n == "ad_event"]
+        assert [e["auction_id"] for e in sent] == ["RACE"]
+        stopper = asyncio.create_task(ctl.stop())
+        await take(gen, "end")
+        await stopper
 
     asyncio.run(main())
 

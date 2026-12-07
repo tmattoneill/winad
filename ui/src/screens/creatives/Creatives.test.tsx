@@ -50,6 +50,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -164,6 +165,35 @@ describe("Creatives screen", () => {
     fireEvent.click(await screen.findByRole("button", { name: /^Won in Prebid/ }));
     fireEvent.click(await screen.findByRole("button", { name: /Show all 2 creatives/ }));
     await waitFor(() => expect(useScope.getState().feedback.text).toBe("2 creatives"));
+  });
+
+  it("moves Up and Down by the rows the browser laid out, across group headers", async () => {
+    const ids = ["10", "20", "30", "40", "50"].map((n) => n.repeat(32));
+    const cards = ids.map((id, n) =>
+      creative({ id, sha256: id, group: n < 3 ? "a.example" : "b.example", advertiser: `adv${n}`, markup_id: null, markup_ids: [], request_rows: [n] }),
+    );
+    override = { ...list, total: 5, items: cards, counts: { image: 5, video: 0, html: 0, vast: 0, icons_hidden: 0 } };
+    // Three columns under the first header; the second group starts a new row, further down.
+    const box = (left: number, top: number, width: number) => ({ left, top, width, height: 200, right: left + width, bottom: top + 200, x: left, y: top, toJSON: () => ({}) }) as DOMRect;
+    vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (this: HTMLElement) {
+      const n = ids.indexOf(this.dataset.id ?? "");
+      if (n < 0) return box(0, 0, 0);
+      return n < 3 ? box(n * 110, 40, 100) : box((n - 3) * 110, 300, 100);
+    });
+    mount();
+    const grid = await screen.findByLabelText("Creatives gallery");
+    const selectedId = () => grid.querySelector(".cre-card.selected")?.getAttribute("data-id");
+    expect(selectedId()).toBe(ids[0]);
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    expect(selectedId()).toBe(ids[3]); // a guessed column count of two would have chosen the third card
+    fireEvent.keyDown(grid, { key: "ArrowDown" });
+    expect(selectedId()).toBe(ids[3]); // last row
+    fireEvent.keyDown(grid, { key: "ArrowRight" });
+    expect(selectedId()).toBe(ids[4]);
+    fireEvent.keyDown(grid, { key: "k" });
+    expect(selectedId()).toBe(ids[1]);
+    fireEvent.keyDown(grid, { key: "ArrowUp" });
+    expect(selectedId()).toBe(ids[1]); // first row
   });
 
   it("has an empty state", async () => {

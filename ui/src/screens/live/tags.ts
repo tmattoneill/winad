@@ -1,8 +1,10 @@
 // Event tail lines: one per request completion, hook event or console error, tagged in path
 // order (spec 5.2): REQ, BID, NOBID, TMO, WIN, GAM, RND, VIEW, VAST, SYNC, ERR. A few hook
-// events the spec does not name get AUC (auction start/end) or EVT.
+// events the spec does not name get AUC (auction start/end), EMPTY (a GPT slot with no ad), HOOK
+// (a hook event the capture could not keep) or EVT.
 
 import type { TailEvent } from "../../api/live";
+import { fmtBytes } from "../../components/format";
 
 export type Tag =
   | "REQ"
@@ -17,6 +19,8 @@ export type Tag =
   | "SYNC"
   | "ERR"
   | "AUC"
+  | "EMPTY"
+  | "HOOK"
   | "EVT";
 
 export interface TailLine {
@@ -32,7 +36,47 @@ export interface TailLine {
   row: number | null; // stored request row (opens the drawer), when known
   vendor: string | null;
   bidder: string | null;
+  /** Kept by "errors only": failures, and a hook event the capture dropped (data was lost). */
   error: boolean;
+  /** Set when the capture cut this hook event's payload to fit its size limit. */
+  cut: string | null;
+}
+
+/** What the capture adds to a hook event it could not store whole (capture/adevents.py): the stub
+ * of a payload it dropped (`reason`, `bytes`, and the `lib` and `type` it could read), or the
+ * mark of one it cut (`original_bytes`, `limit_bytes`, `fields`). The page can send any
+ * payload, so both are `unknown` and checked before use. */
+export interface HookNotes {
+  dropped?: unknown;
+  truncated?: unknown;
+}
+
+export type NotedEvent = TailEvent & HookNotes;
+
+function record(value: unknown): Record<string, unknown> | null {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? (value as Record<string, unknown>) : null;
+}
+
+const finite = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v);
+
+/** "hook event dropped: oversized, 5.2 MB (prebid auctionEnd)": why, how big, and what it was. */
+function droppedDetail(dropped: unknown): string {
+  const d = record(dropped);
+  const why = [typeof d?.reason === "string" ? d.reason : null, finite(d?.bytes) ? fmtBytes(d.bytes) : null].filter(Boolean).join(", ");
+  const what = [d?.lib, d?.type].filter((v): v is string => typeof v === "string" && v !== "").join(" ");
+  return `hook event dropped${why ? `: ${why}` : ""}${what ? ` (${what})` : ""}`;
+}
+
+/** "payload cut to fit: 128.0 KB to 64.0 KB (data.targeting)", or null when the event is whole. */
+function cutNote(truncated: unknown): string | null {
+  const t = record(truncated);
+  if (t === null) return null;
+  let text = "payload cut to fit";
+  if (finite(t.original_bytes) && finite(t.limit_bytes)) text += `: ${fmtBytes(t.original_bytes)} to ${fmtBytes(t.limit_bytes)}`;
+  else if (finite(t.original_bytes)) text += `: was ${fmtBytes(t.original_bytes)}`;
+  const fields = Array.isArray(t.fields) ? t.fields.filter((f): f is string => typeof f === "string") : [];
+  if (fields.length) text += ` (${fields.join(", ")})`;
+  return text;
 }
 
 function pathOf(url: string): string {
@@ -72,12 +116,13 @@ export function tagFor(e: TailEvent): Tag {
     if (/\/gampad\/ads/.test(e.url)) return "GAM";
     return "REQ";
   }
-  if (e.library === "gpt" && e.type === "slotRenderEnded") return "RND";
+  if (e.library === "winad" && e.type === "hookDropped") return "HOOK";
+  if (e.library === "gpt" && e.type === "slotRenderEnded") return e.status === "empty" ? "EMPTY" : "RND";
   return AD_EVENT_TAGS[e.type] ?? "EVT";
 }
 
 /** Tail line for an event. `seq` keeps keys unique for events without a stored row. */
-export function lineFor(e: TailEvent, seq: number): TailLine {
+export function lineFor(e: NotedEvent, seq: number): TailLine {
   const tag = tagFor(e);
   const base = {
     key: `${e.kind}:${e.row ?? `n${seq}`}`,
@@ -89,7 +134,8 @@ export function lineFor(e: TailEvent, seq: number): TailLine {
     ms: null as number | null,
     vendor: null as string | null,
     bidder: null as string | null,
-    error: tag === "ERR",
+    error: tag === "ERR" || tag === "HOOK",
+    cut: null as string | null,
   };
   if (e.kind === "console") {
     return {
@@ -152,6 +198,9 @@ export function lineFor(e: TailEvent, seq: number): TailLine {
     case "auctionEnd":
       detail = "auction ended";
       break;
+    case "hookDropped":
+      detail = droppedDetail(e.dropped);
+      break;
     default:
       detail = e.status ?? "";
   }
@@ -166,6 +215,7 @@ export function lineFor(e: TailEvent, seq: number): TailLine {
     vendor: e.vendor,
     bidder: e.bidder,
     detail: short(detail),
+    cut: cutNote(e.truncated),
   };
 }
 
@@ -190,5 +240,7 @@ export const TAG_TONE: Record<Tag, "ok" | "warn" | "crit" | "info" | "dim" | "">
   SYNC: "dim",
   ERR: "crit",
   AUC: "",
+  EMPTY: "warn",
+  HOOK: "warn",
   EVT: "dim",
 };

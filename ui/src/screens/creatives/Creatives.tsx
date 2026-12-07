@@ -24,7 +24,9 @@ import {
   placeholder,
   priceName,
   priceText,
+  rowNeighbour,
   sections,
+  type CardBox,
 } from "./creativesView";
 import "./creatives.css";
 
@@ -68,6 +70,15 @@ function Thumb({ c, drawn, large = false }: { c: Creative; drawn?: Creative | un
 
 function copy(text: string): void {
   void copyText(text);
+}
+
+/** Where the browser put each card of the gallery. */
+function cardBoxes(grid: HTMLElement | null): CardBox[] {
+  const cards = grid?.querySelectorAll<HTMLElement>("[data-id]") ?? [];
+  return Array.from(cards, (el) => {
+    const { left, top, width } = el.getBoundingClientRect();
+    return { id: el.dataset.id ?? "", left, top, width };
+  });
 }
 
 const adName = (v: AdVideo) => v.advertiser ?? v.title ?? v.ad_system ?? v.vendor ?? "unknown";
@@ -330,12 +341,18 @@ export default function Creatives() {
   const onGridKey = (e: KeyboardEvent<HTMLDivElement>) => {
     if (e.altKey || e.ctrlKey || e.metaKey || !items.length) return;
     const i = Math.max(0, items.findIndex((c) => c.id === selected?.id));
-    const cols = Math.max(1, Math.round((gridRef.current?.clientWidth ?? 600) / 260));
-    const moves: Record<string, number> = { ArrowRight: 1, l: 1, ArrowLeft: -1, h: -1, ArrowDown: cols, j: cols, ArrowUp: -cols, k: -cols };
-    if (e.key in moves) {
+    const across: Record<string, number> = { ArrowRight: 1, l: 1, ArrowLeft: -1, h: -1 };
+    const down: Record<string, 1 | -1> = { ArrowDown: 1, j: 1, ArrowUp: -1, k: -1 };
+    if (e.key in across) {
       e.preventDefault();
-      const next = items[Math.min(items.length - 1, Math.max(0, i + moves[e.key]!))];
+      const next = items[Math.min(items.length - 1, Math.max(0, i + across[e.key]!))];
       if (next) setSelectedId(next.id);
+    } else if (e.key in down) {
+      e.preventDefault();
+      // Up and Down follow the layout the browser made: the column count depends on the width,
+      // and each group's cards start a new row under their header.
+      const next = selected ? rowNeighbour(cardBoxes(gridRef.current), selected.id, down[e.key]!) : null;
+      if (next !== null) setSelectedId(next);
     } else if (e.key === "Enter" && selected?.request_rows[0] !== undefined) {
       e.preventDefault();
       openRequest(selected.request_rows[0]);

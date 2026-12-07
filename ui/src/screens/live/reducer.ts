@@ -22,8 +22,15 @@ export const QUEUE_MAX = 5000;
 
 export type Connection = "connecting" | "open" | "reconnecting" | "closed";
 
+/** Why the stream stopped for good: the server's answer (401, 403, 404) and a line for the user. */
+export interface LiveFailure {
+  status: number;
+  message: string;
+}
+
 export interface LiveState {
   connection: Connection;
+  failure: LiveFailure | null;
   hello: Hello | null;
   rows: BidderRow[];
   meters: Meters | null;
@@ -44,6 +51,7 @@ export interface LiveState {
 
 export const initialLive: LiveState = {
   connection: "connecting",
+  failure: null,
   hello: null,
   rows: [],
   meters: null,
@@ -65,6 +73,7 @@ export const initialLive: LiveState = {
 export type LiveAction =
   | StreamMessage
   | { event: "connection"; data: Connection }
+  | { event: "failed"; data: LiveFailure }
   | { event: "pause"; data?: boolean }
   | { event: "reset" };
 
@@ -100,8 +109,10 @@ export function liveReducer(state: LiveState, action: LiveAction): LiveState {
       if (paused) return { ...state, paused };
       return { ...state, paused, tail: bounded([...state.tail, ...state.queued], TAIL_MAX), queued: [] };
     }
+    case "failed":
+      return { ...state, connection: "closed", failure: action.data, live: false };
     case "hello":
-      return { ...state, connection: "open", hello: action.data, live: action.data.live, ended: null };
+      return { ...state, connection: "open", failure: null, hello: action.data, live: action.data.live, ended: null };
     case "snapshot": {
       // A (re)connect starts from the server's view: replace the tail with its recent events.
       const next = board({ ...state, tail: [], queued: [], final: action.data.final }, action.data);

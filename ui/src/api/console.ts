@@ -121,6 +121,10 @@ function levelParam(levels: Bucket[]): string | undefined {
   return levels.length === BUCKETS.length ? undefined : levels.join(",");
 }
 
+/** Where the session and the group key sit in `consoleKeys.entries`. */
+const ENTRIES_SESSION_INDEX = 2;
+const ENTRIES_GROUP_INDEX = 5;
+
 export const consoleKeys = {
   groups: (s: SessionRef, q: string, o: ConsoleOptions) => ["console", "groups", s, q, o] as const,
   entries: (s: SessionRef, q: string, o: ConsoleOptions, key: string | null) =>
@@ -184,6 +188,13 @@ export function useConsoleEntries(
     select: dedupePages,
     refetchInterval: (query) => liveListInterval(live, query.state.data?.pages.length ?? 0),
     enabled: enabled && session !== null && opts.levels.length > 0,
-    placeholderData: keepPreviousData,
+    // Keep the rows while a filter or level change reloads the same list, but not across
+    // groups or sessions: the old rows would pass for the new ones until they load.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery !== undefined &&
+      previousQuery.queryKey[ENTRIES_SESSION_INDEX] === (session ?? "latest") &&
+      previousQuery.queryKey[ENTRIES_GROUP_INDEX] === key
+        ? previous
+        : undefined,
   });
 }
