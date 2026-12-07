@@ -818,7 +818,7 @@ async def reanalyse(request: Request) -> JSONResponse:
         raise ApiError(
             409,
             f"Session {sid} has not ended (still capturing, or it crashed). "
-            f"Use `winad analyse --session {sid}` once nothing is writing to it.",
+            f"If nothing is writing to it, run `winad analyse {sid} --force`.",
             "session_live",
         )
     counts = await run_in_threadpool(_reanalyse, db_path, sid, request.app.state.classifier)
