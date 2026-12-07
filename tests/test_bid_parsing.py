@@ -10,8 +10,13 @@ from typing import Any
 import pytest
 
 from winad.analysis import checks, findings
-from winad.analysis.auctions import stitch_session
-from winad.analysis.bids import normalise_bids, parse_bid_response
+from winad.analysis.auctions import price_step, stitch_session
+from winad.analysis.bids import (
+    normalise_bids,
+    parse_bid_request,
+    parse_bid_response,
+    parse_get_bid_request,
+)
 from winad.analysis.creatives import markup
 from winad.analysis.run import analyse_session
 from winad.capture.records import BodyRecord, RequestRecord
@@ -284,3 +289,119 @@ def test_get_and_unpriced_bids_reach_the_stitched_auction(
     aps = bidders["Amazon Publisher Services"]
     assert aps["outcome"] == "bid" and [b["cpm"] for b in aps["bids"]] == [None]
     assert aps["top"] is None
+
+
+# -- P3: a missing OpenRTB `cur` means USD ---------------------------------------------------
+
+
+def _openrtb_response(**top: Any) -> dict[str, Any]:
+    bid = {"impid": "1", "price": 0.5, "adm": "<div>sold</div>"}
+    return {"id": "r1", "seatbid": [{"seat": "x", "bid": [bid]}], **top}
+
+
+def test_openrtb_response_without_cur_defaults_to_usd_and_says_so() -> None:
+    [bid] = normalise_bids(_openrtb_response())
+    assert bid["currency"] == "USD" and bid["currency_defaulted"] is True
+
+
+def test_openrtb_response_with_cur_is_declared_not_defaulted() -> None:
+    [bid] = normalise_bids(_openrtb_response(cur="EUR"))
+    assert bid["currency"] == "EUR" and bid["currency_defaulted"] is False
+
+
+def test_custom_response_without_currency_stays_unknown() -> None:
+    # Only OpenRTB says what a missing cur means; a custom format says nothing.
+    [bid] = normalise_bids({"results": [{"cpm": 0.31, "ad": "<div/>"}]})
+    assert bid["currency"] is None and bid["currency_defaulted"] is False
+    [declared] = normalise_bids({"results": [{"cpm": 0.31, "currency": "GBP"}]})
+    assert declared["currency"] == "GBP" and declared["currency_defaulted"] is False
+
+
+def test_stored_openrtb_bid_carries_the_defaulted_currency() -> None:
+    parsed = parse_bid_response(json.dumps(_openrtb_response()), 200)
+    assert parsed is not None
+    assert parsed["bids"][0]["currency"] == "USD"
+    assert parsed["bids"][0]["currency_defaulted"] is True
+
+
+def test_a_defaulted_usd_lets_a_price_change_read_as_adjusted_not_unclear() -> None:
+    [bid] = normalise_bids(_openrtb_response())
+    step = price_step(bid["price"], bid["currency"], 0.45, "USD")
+    assert step["kind"] == "adjusted" and step["pct"] == -10.0
+
+
+# -- P3: ad sizes come from ad objects, not the device or coordinates --------------------------
+
+BANNER_IMP = {"id": "1", "banner": {"format": [{"w": 300, "h": 250}]}}
+
+
+def _sizes(body: dict[str, Any]) -> list[str]:
+    parsed = parse_bid_request(json.dumps(body))
+    assert parsed is not None
+    return parsed["sizes"]
+
+
+def test_device_dimensions_are_not_ad_sizes() -> None:
+    body = {
+        "id": "r",
+        "imp": [BANNER_IMP],
+        "device": {"w": 1920, "h": 1080, "ext": {"w": 7, "h": 9}},
+    }
+    assert _sizes(body) == ["300x250"]
+
+
+def test_geo_and_other_non_ad_objects_are_not_ad_sizes() -> None:
+    body = {
+        "imp": [BANNER_IMP],
+        "device": {"geo": {"lat": 51.5, "lon": -0.12, "w": 3, "h": 4}},
+        "screen": {"w": 2560, "h": 1440},
+        "user": {"ext": {"window": {"w": 800, "h": 600}}},
+    }
+    assert _sizes(body) == ["300x250"]
+
+
+def test_coordinate_pairs_are_not_ad_sizes() -> None:
+    body = {
+        "imp": [BANNER_IMP],
+        "geo": {"track": [[51, 1], [52, 2]]},  # whole numbers, but inside geo
+        "ext": {
+            "route": [[51.5, -0.12], [52.2, 0.12]],  # fractions
+            "origin": [[0, 0], [10, 20000]],  # zero, and too large for an ad
+        },
+    }
+    assert _sizes(body) == ["300x250"]
+
+
+def test_the_viewport_at_the_root_of_a_json_body_is_not_an_ad_size() -> None:
+    body = {"w": 1140, "h": 742, "m": {"abc": {"au": "ad-1", "sizes": [{"w": 400, "h": 300}]}}}
+    assert _sizes(body) == ["400x300"]
+
+
+def test_a_custom_format_may_keep_its_sizes_under_its_own_key() -> None:
+    # The shape a minified bidder uses: lists of [w, h] pairs under `ms`.
+    body = {"m": {"abc": {"ms": [[[400, 300], [300, 250]], []], "aw": 400, "ah": 300}}}
+    assert _sizes(body) == ["300x250", "400x300"]
+
+
+def test_a_form_encoded_get_keeps_its_root_size() -> None:
+    parsed = parse_get_bid_request("https://ads.example/bid?bidId=bid-123456&w=300&h=250")
+    assert parsed is not None and parsed["sizes"] == ["300x250"]
+
+
+def test_sizes_still_come_from_impression_banner_video_and_size_lists() -> None:
+    openrtb = {
+        "imp": [
+            {"id": "1", "w": 160, "h": 600},
+            {"id": "2", "banner": {"w": 728, "h": 90}},
+            {"id": "3", "video": {"w": 640, "h": 360, "mimes": ["video/mp4"], "protocols": [2]}},
+            BANNER_IMP,
+        ],
+        "device": {"w": 1920, "h": 1080},
+    }
+    assert _sizes(openrtb) == ["160x600", "300x250", "640x360", "728x90"]
+    custom = {
+        "bidId": "b1",
+        "sizes": [[970, 250], "320x50"],
+        "mediaTypes": {"video": {"playerSize": [[1280, 720]]}, "banner": {"sizes": [[300, 600]]}},
+    }
+    assert _sizes(custom) == ["1280x720", "300x600", "320x50", "970x250"]

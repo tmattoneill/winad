@@ -1,12 +1,15 @@
 """Run every parser over a stored session and write the results to the `parsed` table.
 
 Re-runnable: a session's parsed rows are replaced, so improving a parser and running
-`winad analyse` again updates old sessions too.
+`winad analyse` again updates old sessions too. The swap is one transaction, which also
+writes `analysed_at` and `parser_versions` into `sessions.stats` (see `analyse_session`).
 """
 
 from __future__ import annotations
 
+import time
 from collections import Counter
+from collections.abc import Iterator
 from typing import Any
 
 from winad.analysis import bids, gam, vast
@@ -101,6 +104,59 @@ def mark_ad_context(store: Store, session_id: int, ad_pages: tuple[str, ...]) ->
     return marked
 
 
+def _requests_with_bodies(store: Store, session_id: int) -> Iterator[tuple[int, dict[str, Any]]]:
+    """A session's HTTP requests, one at a time, each with the stored bodies the parsers read.
+
+    A big session holds hundreds of megabytes of body text, so this streams: the request
+    that was just parsed is dropped before the next one's bodies are decoded. The parsers read
+    a request body only for a POST to a bidder, and any response that is not an image (VAST
+    can come from any host, so the response text decides)."""
+    categories = ",".join("?" * len(BID_CATEGORIES))
+    cursor = store.db.execute(
+        f"""SELECT q.id, q.url, q.method, q.category, q.status, q.mime_type, q.resource_type,
+                   (EXISTS (SELECT 1 FROM bodies e WHERE e.request_row = q.id
+                            AND e.direction = 'response' AND e.size = 0 AND e.sha256 IS NOT NULL
+                            AND e.error IS NULL)
+                    -- capture/bodies.py fetches nothing when no bytes arrived at all
+                    OR (q.encoded_data_length = 0 AND q.data_length = 0)) AS empty_response,
+                   b.direction, b.codec, b.data
+            FROM requests q
+            JOIN runs r ON r.id = q.run_id
+            LEFT JOIN bodies b ON b.request_row = q.id AND b.data IS NOT NULL
+                 AND ((b.direction = 'response' AND COALESCE(b.mime_type, '') NOT LIKE 'image/%')
+                      OR (b.direction = 'request' AND q.method = 'POST'
+                          AND q.category IN ({categories})))
+            WHERE r.session_id = ? AND q.kind = 'http'
+            ORDER BY q.id""",
+        (*BID_CATEGORIES, session_id),
+    )
+    current: dict[str, Any] | None = None
+    current_id = 0
+    try:
+        for row in cursor:
+            if current is None or row["id"] != current_id:
+                if current is not None:
+                    yield current_id, current
+                current_id = row["id"]
+                current = {
+                    "url": row["url"],
+                    "method": row["method"],
+                    "category": row["category"],
+                    "status": row["status"],
+                    "mime": row["mime_type"] or "",
+                    "resource_type": row["resource_type"],
+                    "empty_response": bool(row["empty_response"]),
+                    "request": None,
+                    "response": None,
+                }
+            if row["direction"] and row["data"] is not None:
+                current[row["direction"]] = _text(decompress(row["data"], row["codec"]))
+        if current is not None:
+            yield current_id, current
+    finally:
+        cursor.close()
+
+
 def analyse_session(
     store: Store,
     session_id: int,
@@ -109,54 +165,30 @@ def analyse_session(
 ) -> dict[str, int]:
     """Re-classify and parse a session's requests. Returns rows written per parser (and how
     many requests the current rules re-labelled, as "reclassified", and how many hook events
-    got a new vendor from the bidder code map, as "ad_event_vendors")."""
+    got a new vendor from the bidder code map, as "ad_event_vendors").
+
+    The session's parsed rows are replaced in one transaction, which also merges
+    `analysed_at` (epoch seconds) and `parser_versions` into `sessions.stats`. A reader can
+    compare that stamp with the one it last saw to know the parsed rows changed."""
     classifier = classifier or Classifier.load_default()
     reclassified = reclassify_session(store, session_id, classifier)
     revendored = resolve_ad_event_vendors(store, session_id, classifier)
     ad_context = mark_ad_context(store, session_id, ad_pages)
-    rows = store.db.execute(
-        """SELECT q.id, q.url, q.method, q.category, q.status, q.mime_type, q.resource_type,
-                  (EXISTS (SELECT 1 FROM bodies e WHERE e.request_row = q.id
-                           AND e.direction = 'response' AND e.size = 0 AND e.sha256 IS NOT NULL
-                           AND e.error IS NULL)
-                   -- capture/bodies.py fetches nothing when no bytes arrived at all
-                   OR (q.encoded_data_length = 0 AND q.data_length = 0)) AS empty_response,
-                  b.direction, b.codec, b.data
-           FROM requests q
-           JOIN runs r ON r.id = q.run_id
-           LEFT JOIN bodies b ON b.request_row = q.id AND b.data IS NOT NULL
-                AND (b.direction = 'request' OR COALESCE(b.mime_type, '') NOT LIKE 'image/%')
-           WHERE r.session_id = ? AND q.kind = 'http'
-           ORDER BY q.id""",
-        (session_id,),
-    ).fetchall()
-    requests: dict[int, dict[str, Any]] = {}
-    for row in rows:
-        entry = requests.setdefault(
-            row["id"],
-            {
-                "url": row["url"],
-                "method": row["method"],
-                "category": row["category"],
-                "status": row["status"],
-                "mime": row["mime_type"] or "",
-                "resource_type": row["resource_type"],
-                "empty_response": bool(row["empty_response"]),
-                "request": None,
-                "response": None,
-            },
-        )
-        if row["direction"] and row["data"] is not None:
-            entry[row["direction"]] = _text(decompress(row["data"], row["codec"]))
 
     out: list[ParsedRow] = []
     unparsed = 0
-    for row_id, r in requests.items():
+    for row_id, r in _requests_with_bodies(store, session_id):
         parsed_rows, response_unread = _parse_one(row_id, r, classifier)
         out.extend(parsed_rows)
         unparsed += response_unread
-    store.clear_parsed(session_id)
-    store.replace_parsed(out)
+    store.replace_session_parsed(
+        session_id,
+        out,
+        {
+            "analysed_at": time.time(),
+            "parser_versions": {"bids": bids.VERSION, "gam": gam.VERSION, "vast": vast.VERSION},
+        },
+    )
     counts = dict(Counter(parser for _, parser, _, _ in out))
     if unparsed:
         counts["bid_unparsed"] = unparsed

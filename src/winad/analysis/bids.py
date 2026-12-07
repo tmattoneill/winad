@@ -23,6 +23,13 @@ network itself shows.
   "vast_url").
 - VAST bids often have no w/h; the size falls back to the matching `imp` (by `impid`) in the
   request: its video w/h, else its banner w/h or single format.
+- An OpenRTB response with no `cur` is in USD, the spec's default. Its bids say so with
+  `currency_defaulted` True; a currency the response named is False. Other formats say
+  nothing about a missing currency, so it stays None.
+
+`parse_bid_request` takes ad sizes from impression, banner, video, format and `sizes` objects
+and lists of [w, h] pairs. The `w` and `h` of `device`, the page's viewport and the like are
+not ad sizes.
 
 `parse_bid_request` also reads the Prebid ids a request carries, which is how
 `analysis/auctions.py` joins a bidder to its network request:
@@ -47,7 +54,10 @@ from urllib.parse import parse_qs, urlsplit
 from winad.analysis.ids import find_id_sources
 from winad.core.classifier import Classifier
 
-VERSION = 5  # v5: `unpriced` on each bid, Amazon APS bids; v4: advertiser domains in `metaData`
+# v6: `currency_defaulted` on each bid, USD for an OpenRTB bid with no `cur`, request sizes only
+# from ad objects; v5: `unpriced` on each bid, Amazon APS bids; v4: advertiser domains in
+# `metaData`
+VERSION = 6
 
 _PRICE_KEYS = ("price", "cpm", "CPM", "bidPrice", "bid_price")
 _MEDIA_KEYS = ("banner", "video", "native", "audio")
@@ -60,6 +70,19 @@ _CENTS_HOSTS = ("casalemedia.com",)
 # Hosts whose request ids are not Prebid's (Amazon APS has its own source.tid).
 _FOREIGN_ID_HOSTS = ("amazon-adsystem.com",)
 _MIN_ID_LEN = 6
+# OpenRTB 2.x: a BidResponse without `cur` is in USD. No other format says what a missing
+# currency means, so those stay None.
+_OPENRTB_DEFAULT_CURRENCY = "USD"
+# Objects whose `w` and `h` are an ad's size: an impression, its banner or video, a format
+# entry, or (for custom formats) a bid, slot or entry of `sizes`. The page, the window and
+# `device` also have a `w` and `h`, but they size the viewer, not the ad (a custom bidder's
+# body may carry the viewport at its root).
+_SIZED_KEYS = ("imp", "banner", "video", "format", "sizes", "bids", "slots")
+# Objects that describe the viewer or the page, never an ad: no size is read inside them.
+_NON_AD_KEYS = ("device", "geo", "user", "regs", "site", "app", "source", "screen")
+# Keys that hold a list of [w, h] pairs.
+_SIZE_LIST_KEYS = ("sizes", "format", "playerSize")
+_MAX_AD_SIDE = 4096
 
 
 def load_json(text: str | bytes | None) -> Any:
@@ -87,6 +110,20 @@ def _num(value: Any) -> float | None:
 def _size(w: Any, h: Any) -> str | None:
     wn, hn = _num(w), _num(h)
     return f"{int(wn)}x{int(hn)}" if wn and hn else None
+
+
+def _looks_like_sizes(pairs: list[Any]) -> bool:
+    """A non-empty list of whole-number [w, h] pairs in ad-size range. A custom format may
+    keep its sizes under a key of its own (a minified `ms`), so the key cannot decide.
+    Fractions, zero and huge numbers (coordinates, timestamps) rule a list out."""
+    return bool(pairs) and all(
+        isinstance(pair, list)
+        and len(pair) == 2
+        and all(
+            isinstance(n, int) and not isinstance(n, bool) and 0 < n <= _MAX_AD_SIDE for n in pair
+        )
+        for pair in pairs
+    )
 
 
 # -- requests ----------------------------------------------------------------------------
@@ -138,8 +175,10 @@ def parse_bid_request(text: str | None, url: str | None = None) -> dict[str, Any
     whose ids are not Prebid's be skipped). None if the body isn't JSON or a form we
     understand."""
     body = load_json(text)
+    form_encoded = False
     if body is None and text and "=" in text:
         body = {k: v[0] for k, v in parse_qs(text).items()}  # form-encoded (rare)
+        form_encoded = True
     if not isinstance(body, dict | list):
         return None
     out: dict[str, Any] = {
@@ -154,7 +193,8 @@ def parse_bid_request(text: str | None, url: str | None = None) -> dict[str, Any
     media: set[str] = set()
     sizes: set[str] = set()
 
-    def walk(node: Any, key: str = "") -> None:
+    def walk(node: Any, key: str = "", ad: bool = True) -> None:
+        # `ad` is False inside `device`, `geo` and the like: nothing there is an ad's size.
         if isinstance(node, dict):
             for mk in _MEDIA_KEYS:
                 if isinstance(node.get(mk), dict):
@@ -167,28 +207,29 @@ def parse_bid_request(text: str | None, url: str | None = None) -> dict[str, Any
                 ctx = node.get("context")
                 if isinstance(ctx, str) and ctx not in out["video"]["context"]:
                     out["video"]["context"].append(ctx)
-            s = _size(node.get("w"), node.get("h"))
-            if s:
-                sizes.add(s)
+            # A form-encoded GET carries its size at the root (`w=300&h=250`); in a JSON body
+            # the root's w and h are the viewport's.
+            if ad and (key in _SIZED_KEYS or (form_encoded and key == "")):
+                s = _size(node.get("w"), node.get("h"))
+                if s:
+                    sizes.add(s)
             for fk in ("bidfloor", "floor", "bidFloor"):
                 f = _num(node.get(fk))
                 if f is not None and f not in out["floors"]:
                     out["floors"].append(f)
             for k, v in node.items():
-                walk(v, k)
+                walk(v, k, ad and k not in _NON_AD_KEYS)
         elif isinstance(node, list):
             # [[300, 250], [728, 90]] style size lists
-            if key in ("sizes", "format", "playerSize") or all(
-                isinstance(x, list) and len(x) == 2 for x in node
-            ):
+            if ad and (key in _SIZE_LIST_KEYS or _looks_like_sizes(node)):
                 for x in node:
                     if isinstance(x, list) and len(x) == 2:
                         s = _size(x[0], x[1])
                         if s:
                             sizes.add(s)
             for x in node:
-                walk(x, key)
-        elif isinstance(node, str) and key == "sizes" and "x" in node:
+                walk(x, key, ad)
+        elif ad and isinstance(node, str) and key == "sizes" and "x" in node:
             sizes.add(node)
 
     walk(body)
@@ -293,6 +334,7 @@ def _bid_from(
     *,
     cents: bool = False,
     currency: str | None = None,
+    default_currency: str | None = None,
     sizes: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     price = next((_num(obj.get(k)) for k in _PRICE_KEYS if _num(obj.get(k)) is not None), None)
@@ -317,11 +359,14 @@ def _bid_from(
     size = _size(obj.get("w") or obj.get("width"), obj.get("h") or obj.get("height"))
     if not size and sizes and obj.get("impid") is not None:
         size = sizes.get(str(obj["impid"]))
+    declared_currency = obj.get("cur") or obj.get("currency") or currency
     return {
         "price": price,
         # A bid we can see but not price (Amazon APS); it still counts as a bid.
         "unpriced": price is None and _has_encoded_price(obj),
-        "currency": obj.get("cur") or obj.get("currency") or currency,
+        "currency": declared_currency or default_currency,
+        # True when the currency is the format's default, not one the response named.
+        "currency_defaulted": not declared_currency and default_currency is not None,
         "size": size,
         "seat": seat if isinstance(seat, str) else (str(seat) if seat is not None else None),
         "buyer_seat": buyer_seat,
@@ -372,8 +417,14 @@ def normalise_bids(
                 if isinstance(b, dict):
                     found.append(
                         _bid_from(
-                            b, classifier, sb.get("seat"), cents=cents, currency=cur, sizes=sizes
-                        )
+                            b,
+                            classifier,
+                            sb.get("seat"),
+                            cents=cents,
+                            currency=cur,
+                            default_currency=_OPENRTB_DEFAULT_CURRENCY,
+                            sizes=sizes,
+                        )  # fmt: skip
                     )
     else:
         seen: set[int] = set()

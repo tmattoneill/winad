@@ -537,23 +537,61 @@ class Store:
     def replace_parsed(self, rows: Iterable[tuple[int, str, int, Any]]) -> int:
         """(request_row, parser, version, data) rows; an existing row for the same request
         and parser is replaced. Returns the number written."""
-        count = 0
         with self.transaction():
-            for request_row, parser, version, data in rows:
-                self.db.execute(
-                    "INSERT OR REPLACE INTO parsed (request_row, parser, version, data)"
-                    " VALUES (?, ?, ?, ?)",
-                    (request_row, parser, version, _json(data)),
-                )
-                count += 1
-        return count
+            return self._insert_parsed(rows)
 
     def clear_parsed(self, session_id: int) -> None:
+        self._delete_session_parsed(session_id)
+
+    def replace_session_parsed(
+        self,
+        session_id: int,
+        rows: Iterable[tuple[int, str, int, Any]],
+        session_stats: dict[str, Any] | None = None,
+    ) -> int:
+        """Swap a session's parsed rows for `rows` in one transaction, so a reader sees the
+        old rows or the new ones and never the session with none. `session_stats` is merged
+        into `sessions.stats` in the same transaction: its keys replace the same keys there
+        and every other key stays. Returns the number of rows written."""
+        # IMMEDIATE: a busy database fails here, before anything is deleted.
+        with self.transaction("IMMEDIATE"):
+            self._delete_session_parsed(session_id)
+            count = self._insert_parsed(rows)
+            if session_stats:
+                self._merge_session_stats(session_id, session_stats)
+        return count
+
+    def _insert_parsed(self, rows: Iterable[tuple[int, str, int, Any]]) -> int:
+        count = 0
+        for request_row, parser, version, data in rows:
+            self.db.execute(
+                "INSERT OR REPLACE INTO parsed (request_row, parser, version, data)"
+                " VALUES (?, ?, ?, ?)",
+                (request_row, parser, version, _json(data)),
+            )
+            count += 1
+        return count
+
+    def _delete_session_parsed(self, session_id: int) -> None:
         self.db.execute(
             "DELETE FROM parsed WHERE request_row IN (SELECT q.id FROM requests q"
             " JOIN runs r ON q.run_id = r.id WHERE r.session_id = ?)",
             (session_id,),
         )
+
+    def _merge_session_stats(self, session_id: int, updates: dict[str, Any]) -> None:
+        row = self.db.execute("SELECT stats FROM sessions WHERE id = ?", (session_id,)).fetchone()
+        if row is None:
+            return
+        try:
+            stats = json.loads(row["stats"]) if row["stats"] else {}
+        except ValueError:
+            log.warning("session %s has unreadable stats; replacing them", session_id)
+            stats = {}
+        if not isinstance(stats, dict):
+            stats = {}
+        stats.update(updates)
+        self.db.execute("UPDATE sessions SET stats = ? WHERE id = ?", (_json(stats), session_id))
 
     def parsed(self, session_id: int, parser: str | None = None) -> list[dict[str, Any]]:
         """Parser output for a session, joined to its request's main columns."""
