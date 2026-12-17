@@ -82,15 +82,13 @@ claude.ai WinAd project; `project/plan.md` is the working summary.
 
 > **IMPORTANT:** When starting a new conversation, greet the user with a brief summary of the project context below — current focus, branch, and any active todos. Keep it to 2-3 sentences. Do not skip this greeting.
 
-**Current Focus:** Check WinAd isn't slowing Medal: with/without-WinAd runs on the native x64 box (CPU and hosts). The x64 bid-delay rerun is done (2 Dec): Medal's ad view is fine, the VM is the cause.
+**Current Focus:** Slowcheck done and stored sessions re-analysed (17 Dec). Next: new work on a separate branch; still open are the price-label check and the macOS smoke test.
 
 **Branch:** `main`
-**Last Updated:** 17/12/2026, 12:20:15
+**Last Updated:** 17/12/2026, 14:38:46
 
 ### Active Todos
 - [ ] [high] Smoke-test macOS launch path end-to-end now that feat/macos is merged (`main`)
-- [ ] [high] Check WinAd isn't slowing Medal: compare CPU and hosts with and without WinAd over a few repeats on the native x64 box (TODO.md, Next) (`main`)
 - [ ] [medium] Verify price-label changes render correctly across existing recorded sessions (`main`)
-- [ ] [medium] Re-run `winad analyse` on stored sessions (bid parser v6, VAST parser v3) (TODO.md, Code review) (`main`)
 
 <!-- DEVCTX:END -->
