@@ -82,21 +82,15 @@ claude.ai WinAd project; `project/plan.md` is the working summary.
 
 > **IMPORTANT:** When starting a new conversation, greet the user with a brief summary of the project context below — current focus, branch, and any active todos. Keep it to 2-3 sentences. Do not skip this greeting.
 
-**Current Focus:** Code review P1 and P2 fixes merged (PRs #3-#12, 7 Dec). Next: re-analyse stored sessions and a real Medal capture on the VM to check the capture fixes, then the P3 findings
-
-**Project:** Observe, store and report advertising traffic from Electron desktop apps on Windows.
+**Current Focus:** Check WinAd isn't slowing Medal: with/without-WinAd runs on the native x64 box (CPU and hosts). The x64 bid-delay rerun is done (2 Dec): Medal's ad view is fine, the VM is the cause.
 
 **Branch:** `main`
-**Last Updated:** 07/12/2026, 09:33:11
+**Last Updated:** 17/12/2026, 12:20:15
 
 ### Active Todos
 - [ ] [high] Smoke-test macOS launch path end-to-end now that feat/macos is merged (`main`)
-- [ ] [high] Re-run winad analyse on stored sessions (bid parser v5, VAST v3); ui_dist already rebuilt on main (cadb597) (`main`)
-- [ ] [high] Real Medal capture on the VM to check the code review capture fixes: slow heartbeats and start-up stalls must not close Medal; watch startup_errors and HOOK lines (`main`)
+- [ ] [high] Check WinAd isn't slowing Medal: compare CPU and hosts with and without WinAd over a few repeats on the native x64 box (TODO.md, Next) (`main`)
 - [ ] [medium] Verify price-label changes render correctly across existing recorded sessions (`main`)
-- [ ] [medium] Commit or revert the uncommitted AGENTS.md change before switching tasks (`main`)
-- [ ] [low] winad ui refuses to start with no database, so a first-time user never sees the UI's "No sessions yet" screen with Start capture (`main`)
-- [ ] [low] Delete merged fix/p3-* branches locally and on origin now that PRs #13-#19 are merged (`main`)
-- [ ] [low] Investigate and fix the new low-priority UI no-database startup issue (`main`)
+- [ ] [medium] Re-run `winad analyse` on stored sessions (bid parser v6, VAST parser v3) (TODO.md, Code review) (`main`)
 
 <!-- DEVCTX:END -->

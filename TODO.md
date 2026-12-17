@@ -10,6 +10,8 @@ Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](pr
 - [x] P1 findings 1-11 and P2 findings 12-26 fixed and merged (PRs #3-#12, 7 Dec). Also: a start-up timeout no longer relaunches Medal, and `HEARTBEAT_FAILED` is gone
 - [x] P3 findings and the follow-ups above fixed and merged (PRs #13-#19 plus two commits on main, 7 Dec). Browser check found and fixed two more: a restarted `winad ui` left open tabs on NOT REACHABLE, and its port probe moved to the next port after a quick restart
 - [ ] Re-run `winad analyse` on stored sessions (bid parser v6: sizes from ad objects only, USD default, `bid_id`; VAST parser v3)
+- [ ] Check the price labels (`feat/price-labels`: one name per price, Prebid adjustments shown) look right across the existing recorded sessions
+- [ ] Smoke-test the macOS launch path end to end now that `feat/macos` is merged (needs the Mac)
 - [ ] A real Medal capture on the VM to check the capture fixes: slow heartbeats and start-up stalls must not close Medal; watch for `startup_errors` in the run stats and `HOOK` lines
 - [ ] `winad ui` refuses to start with no database, so a first-time user never sees the UI's "No sessions yet" screen with Start capture
 - [ ] A key for an enrichment source set only in the shell (`key_env` in `enrichment.yaml`) still reaches the launched app; the launcher may not import `winad.enrich`
@@ -95,6 +97,7 @@ Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](pr
 - [ ] Confirm Medal's outstream renderer, and whether Aditude's player is JW Player-based
 - [ ] Option to launch the app onto the logged-in desktop when WinAd runs over SSH
 - [ ] Flaky: `tests/test_capture_session.py::test_health_samples_recorded` fails about 1 run in 10 (timing)
+- [ ] Two tests fail on Windows (x64 box, 17 Dec): `test_api_admin.py::test_a_mapping_path_that_leaves_by_a_symlink_is_refused` (creating a symlink needs Developer Mode or admin, WinError 1314; skip when it can't be made) and `test_dashboard_export.py::test_a_hash_or_question_mark_in_the_path_still_opens_that_store` (`?` is not allowed in Windows file names, WinError 123; use `#` only on Windows)
 - [ ] Phase 3: parsers, hooks, auction and video stitching, ID propagation
 - [ ] Phase 4: proxy tap, de-duplication, load testing, `.exe` packaging
 
