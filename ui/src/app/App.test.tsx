@@ -51,6 +51,24 @@ function mount(path: string) {
   );
 }
 
+it("remembers the workspace layout and keeps reserved screens out of navigation", () => {
+  localStorage.setItem("ys.nav", "full");
+  try {
+    const app = mount("/s/latest/brief");
+    expect(screen.queryByRole("button", { name: "Bidders" })).toBeNull();
+    fireEvent.click(screen.getByRole("button", { name: "Switch theme" }));
+    fireEvent.click(screen.getByRole("button", { name: "Toggle sidebar" }));
+    app.unmount();
+    mount("/s/latest/brief");
+    const nav = screen.getByRole("navigation", { name: "Screens" });
+    expect(nav.classList.contains("paper")).toBe(true);
+    expect(nav.classList.contains("compact")).toBe(true);
+  } finally {
+    localStorage.removeItem("ys.nav");
+    localStorage.removeItem("ys.theme");
+  }
+});
+
 describe("with no sessions", () => {
   it("offers to start the first capture, and names the command line way", async () => {
     mount("/s/latest/brief");

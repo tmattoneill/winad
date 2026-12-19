@@ -1,4 +1,4 @@
-// Is the WinAd server still answering? The shell polls it all the time (capture status every few
+// Is the YieldScope server still answering? The shell polls it all the time (capture status every few
 // seconds, the summary of a live session every 3 s, the session list every 15 s), so those
 // polls double as a heartbeat. Without this, a `winad ui` that died mid-capture leaves the old
 // numbers and a LIVE pill on screen for good.
@@ -55,4 +55,4 @@ export function useServerReachable(): boolean {
 
 /** What the header and footer tell the user. */
 export const SERVER_DOWN_TITLE =
-  "The WinAd server is not reachable. Is `winad ui` still running? This page keeps trying and recovers by itself.";
+  "The YieldScope server is not reachable. Is `winad ui` still running? This page keeps trying and recovers by itself.";

@@ -290,3 +290,10 @@
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
+
+.live .live-meters { gap: 4px; }
+.live .live-meter { border-top: 2px solid var(--edge); }
+.live .live-meter-value { font-size: 19px; }
+.live .capture-control { flex-wrap: wrap; gap: 8px; }
+.live .tail-line:hover { background: var(--row-hover); }
+.live .tail-detail { border-left: 2px solid var(--state-info); overflow-wrap: anywhere; }

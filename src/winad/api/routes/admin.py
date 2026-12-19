@@ -480,7 +480,7 @@ def _in_data_folder(path: Path) -> bool:
 
 def _outside_message(path: Path) -> str:
     return (
-        f"{path} is outside WinAd's data folder ({data_dir()}). The Admin panel reads and "
+        f"{path} is outside YieldScope's data folder ({data_dir()}). The Admin panel reads and "
         "writes mapping files only there; edit a file elsewhere by hand."
     )
 

@@ -181,7 +181,6 @@ function StatusPill() {
 export default function Header() {
   return (
     <header className="shell-header">
-      <div className="wordmark">WINAD</div>
       <Breadcrumb />
       <QueryBar />
       <StatusPill />

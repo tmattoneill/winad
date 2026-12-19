@@ -27,10 +27,10 @@ export function retryDelay(attempt: number): number {
 
 function failureMessage(error: ApiError, session: SessionRef): string {
   if (error.status === 401) {
-    return "This page is not signed in to the WinAd server. Open the link that winad ui printed in the terminal.";
+    return "This page is not signed in to the YieldScope server. Open the link that winad ui printed in the terminal.";
   }
-  if (error.status === 403) return `The WinAd server refused this page: ${error.message}`;
-  return `The WinAd server has no session ${session}: ${error.message}`;
+  if (error.status === 403) return `The YieldScope server refused this page: ${error.message}`;
+  return `The YieldScope server has no session ${session}: ${error.message}`;
 }
 
 /** The failure to stop on, or null when the loss may pass (the server is down or restarting). */

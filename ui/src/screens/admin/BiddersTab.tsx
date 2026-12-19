@@ -1,5 +1,5 @@
-// Bidder codes: Prebid bidder codes and Prebid Server seats -> WinAd vendor. The merged view
-// shows where each mapping comes from (shipped with WinAd, or local in rules.local.yaml).
+// Bidder codes: Prebid bidder codes and Prebid Server seats -> YieldScope vendor. The merged view
+// shows where each mapping comes from (shipped with YieldScope, or local in rules.local.yaml).
 // "Unmapped codes seen" lists codes from the session's hook events that no rule maps, with a
 // one-click map. `#/admin/bidders?code=<code>` (the Live table's marker) pre-fills the form.
 
@@ -12,7 +12,7 @@ import type { OnSaved } from "./Admin";
 import { errorText } from "./util";
 
 const ORIGIN: Record<string, { text: string; tone: string; title: string }> = {
-  packaged: { text: "shipped", tone: "dim", title: "In the rules WinAd ships" },
+  packaged: { text: "shipped", tone: "dim", title: "In the rules YieldScope ships" },
   local: { text: "local", tone: "ok", title: "Set on this machine (rules.local.yaml)" },
   removed: { text: "removed", tone: "warn", title: "A shipped mapping hidden on this machine" },
 };

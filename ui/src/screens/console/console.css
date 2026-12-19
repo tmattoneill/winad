@@ -260,3 +260,8 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+.con-toolbar { flex-wrap: wrap; }
+.con-detail-head { background: var(--surface-2); }
+.con-stack, .con-msg-text { font: 12px/19px var(--font-mono); overflow-wrap: anywhere; }
+.con-req-url:hover { text-decoration: underline; }

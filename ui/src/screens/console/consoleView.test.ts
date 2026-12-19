@@ -149,7 +149,7 @@ describe("console display logic", () => {
 
   it("copies a group as a plain-text note", () => {
     const note = groupAsNote(group(), 2);
-    expect(note.split("\n")[0]).toBe("ERROR LiveRamp: 304 occurrences (WinAd session 2)");
+    expect(note.split("\n")[0]).toBe("ERROR LiveRamp: 304 occurrences (YieldScope session 2)");
     expect(note).toContain("GET api.rlcdn.com/api/identity/envelope  CORS blocked  x304");
   });
 });

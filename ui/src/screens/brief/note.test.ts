@@ -12,7 +12,7 @@ describe("copy as note", () => {
         'Evidence: 309 of 329 failed (network + console). Query: vendor:LiveRamp -vendor:"LiveRamp (Launchpad)" is:failed',
         "Impact: 309 wasted requests",
         "Next: Ask LiveRamp whether the app origin is allowed on its envelope API (CORS).",
-        "WinAd session #2 (soak-2h), 29/11/2026, 10:24; rule ids.provider_failing",
+        "YieldScope session #2 (soak-2h), 29/11/2026, 10:24; rule ids.provider_failing",
       ].join("\n"),
     );
     expect(text).not.toMatch(/<[a-z]/i);
@@ -36,7 +36,7 @@ describe("copy as note", () => {
       "245 of 615 (hook). Query: is:bid vendor:OpenX (16 rows: The bidder's HTTP bid requests; the timeouts are Prebid hook events.)",
     );
     expect(noteText(f, { sessionId: 4 }).split("\n")[0]).toBe("[WARN] LiveRamp ID calls blocked by CORS");
-    expect(noteText(f, { sessionId: 4 }).split("\n").at(-1)).toBe("WinAd session #4; rule ids.provider_failing");
+    expect(noteText(f, { sessionId: 4 }).split("\n").at(-1)).toBe("YieldScope session #4; rule ids.provider_failing");
   });
 
   it("labels value at risk as an upper bound and leaves out an empty impact", () => {

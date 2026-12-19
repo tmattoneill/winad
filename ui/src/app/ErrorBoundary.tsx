@@ -54,7 +54,7 @@ export default class ErrorBoundary extends Component<Props, State> {
     return (
       <div className="empty error" role="alert">
         <div className="empty-title">
-          <span className="crit">●</span> WinAd hit an error{screen ? " on this screen" : ""}
+          <span className="crit">●</span> YieldScope hit an error{screen ? " on this screen" : ""}
         </div>
         <div className="empty-body mono">{error.message || error.name}</div>
         <div className="empty-body dim">

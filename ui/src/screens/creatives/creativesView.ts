@@ -231,7 +231,7 @@ export function rowNeighbour(boxes: readonly CardBox[], fromId: string, directio
 /** Plain-text note for a creative ("c" copies it). */
 export function creativeAsNote(c: Creative, sessionId: number | string): string {
   return [
-    `Creative ${c.kind} ${c.size ?? ""} served ${c.served}x (WinAd session ${sessionId})`.replace(/\s+/g, " "),
+    `Creative ${c.kind} ${c.size ?? ""} served ${c.served}x (YieldScope session ${sessionId})`.replace(/\s+/g, " "),
     `advertiser: ${advertiserText(c)}`,
     `bidder: ${bidderLine(c)}`,
     `buyer: ${c.buyers.join(", ") || "unknown"}`,

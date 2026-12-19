@@ -98,7 +98,7 @@
   min-width: 0;
 }
 .tile.clickable:hover {
-  border-color: rgba(255, 255, 255, 0.16);
+  border-color: var(--edge);
 }
 .tile-label {
   font-size: 11px;
@@ -291,3 +291,14 @@
   background: transparent;
   border: 2px solid var(--state-crit);
 }
+
+.table th { background: var(--surface-2); font-weight: 600; }
+.table th.active { text-decoration: underline; text-underline-offset: 4px; }
+.table tbody tr.selected { box-shadow: inset 3px 0 var(--accent); }
+.requests .table { min-width: 900px; }
+.requests .table td:nth-child(n+9) { font: 12px var(--font-mono); }
+.shell .btn { min-height: 28px; font-weight: 500; }
+.btn:disabled { opacity: .7; cursor: default; }
+.shell .panel-head { flex-wrap: wrap; gap: 8px; }
+.shell .panel-head h2 { text-transform: none; font-size: 15px; letter-spacing: 0; }
+.shell .empty { padding: 24px; }

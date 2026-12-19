@@ -139,7 +139,7 @@ export function bars(counts: number[]): number[] {
 /** Plain-text note for a group, to paste into a ticket or chat ("c" copies it). */
 export function groupAsNote(g: ConsoleGroup, sessionId: number | string): string {
   const lines = [
-    `${LEVEL_WORD[g.level]} ${g.vendor ?? "Unclassified"}: ${g.count} occurrence${g.count === 1 ? "" : "s"} (WinAd session ${sessionId})`,
+    `${LEVEL_WORD[g.level]} ${g.vendor ?? "Unclassified"}: ${g.count} occurrence${g.count === 1 ? "" : "s"} (YieldScope session ${sessionId})`,
     g.message,
     `first ${fmtClock(g.first_seen)}, last ${fmtClock(g.last_seen)}, ${groupSources(g)}, target ${g.target ?? "unknown"}`,
   ];

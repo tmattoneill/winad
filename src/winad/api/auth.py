@@ -165,7 +165,7 @@ class CrossSiteGuard:
                 {
                     "error": "cross_site",
                     "message": "Refused: another web page sent this request. "
-                    "Use the WinAd tab that `winad ui` opened, or a tool such as curl.",
+                    "Use the YieldScope tab that `winad ui` opened, or a tool such as curl.",
                 },
                 status_code=403,
             )

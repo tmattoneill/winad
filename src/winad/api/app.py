@@ -85,7 +85,7 @@ def _static(ui_dist: Path | None):
         index = root / "index.html" if root else None
         if root is None or index is None or not index.is_file():
             return PlainTextResponse(
-                "The WinAd UI is not built. From the repo: cd ui && npm ci && npm run build",
+                "The YieldScope UI is not built. From the repo: cd ui && npm ci && npm run build",
                 status_code=503,
             )
         rel = request.path_params.get("path", "")

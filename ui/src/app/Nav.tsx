@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { fmtCompact } from "../components/format";
 import { auctionsTitle, useShellCounts, type ShellCounts } from "./counts";
 import { HIDDEN_SCREENS, SCREENS } from "./screens";
@@ -22,7 +23,35 @@ function badgeFor(key: string, c: ShellCounts): { text: string; title: string; t
   return null;
 }
 
+const icons: Record<string, string> = {
+  brief: "report",
+  live: "signal",
+  auctions: "auction",
+  creatives: "video",
+  console: "alert",
+  _requests: "inspect",
+  admin: "identity",
+  rules: "consent",
+};
+
+function Icon({ name }: { name: string }) {
+  return <i aria-hidden="true" style={{ maskImage: `url(./brand/${icons[name]}.svg)` }} />;
+}
+
+function preference(key: string) {
+  try { return localStorage.getItem(key); } catch { return null; }
+}
+
+function remember(key: string, value: string) {
+  try { localStorage.setItem(key, value); } catch { /* Private browsing */ }
+}
+
 export default function Nav() {
+  const [compact, setCompact] = useState(() => {
+    const saved = preference("ys.nav");
+    return saved === null ? window.innerWidth <= 1350 : saved === "compact";
+  });
+  const [light, setLight] = useState(() => preference("ys.theme") === "light");
   const admin = useScope((s) => s.admin);
   const current = useScope((s) => s.screen);
   const screen = admin ? null : current;
@@ -30,53 +59,42 @@ export default function Nav() {
   const setAdmin = useScope((s) => s.setAdmin);
   const counts = useShellCounts();
   return (
-    <nav className="shell-nav" aria-label="Screens">
-      {SCREENS.map((s) => {
-        const enabled = s.component !== null;
-        const badge = enabled ? badgeFor(s.key, counts) : null;
+
+    <nav className={`shell-nav${compact ? " compact" : ""}${light ? " paper" : ""}`} aria-label="Screens">
+      <button className="wordmark" title="Toggle sidebar" aria-label="Toggle sidebar"
+        aria-expanded={!compact} onClick={() => {
+          remember("ys.nav", compact ? "full" : "compact");
+          setCompact(!compact);
+        }}>
+        <img src={`./brand/symbol-${light ? "ink" : "reverse"}.svg`} alt="" />
+        <span>YieldScope</span>
+      </button>
+      {[...SCREENS, ...HIDDEN_SCREENS].filter(s => s.component).map(s => {
+        const badge = badgeFor(s.key, counts);
         return (
-          <button
-            key={s.key}
-            type="button"
-            className={`nav-item${screen === s.key ? " active" : ""}${enabled ? "" : " disabled"}`}
-            style={{ background: screen === s.key ? undefined : "transparent", border: 0, textAlign: "left" }}
+          <button key={s.key} className={`nav-item${screen === s.key ? " active" : ""}`}
             aria-current={screen === s.key ? "page" : undefined}
-            aria-disabled={!enabled}
-            title={enabled ? `${s.label} (${s.hotkey})` : `${s.label}: UI Phase II`}
-            onClick={() => enabled && setScreen(s.key)}
-          >
-            <span className="key">{s.hotkey}</span>
+            aria-label={s.label} title={s.hotkey ? `${s.label} (${s.hotkey})` : s.label}
+            onClick={() => setScreen(s.key)}>
+            <Icon name={s.key} />
             <span className="label">{s.label}</span>
-            {!enabled && <span className="badge">II</span>}
-            {badge && (
-              <span className={`badge count${badge.tone ? ` ${badge.tone}` : ""}`} title={badge.title}>
-                {badge.text}
-              </span>
-            )}
+            {badge && <span className={`badge count ${badge.tone ?? ""}`} title={badge.title}>{badge.text}</span>}
+            <span className="key">{s.hotkey}</span>
           </button>
         );
       })}
       <div className="nav-foot">
-        {HIDDEN_SCREENS.map((s) => (
-          <div key={s.key}>
-            <a
-              href={`#${s.key}`}
-              className={screen === s.key ? "ok" : undefined}
-              onClick={(e) => {
-                e.preventDefault();
-                setScreen(s.key);
-              }}
-            >
-              {s.label}
-            </a>
-          </div>
-        ))}
-        <div title="UI Phase II">g s Sessions</div>
-        <div title="UI Phase II">g c Compare</div>
-        <div title="UI Phase II">g h Capture health</div>
+        <button className="nav-item" title="Switch theme" aria-label="Switch theme"
+          onClick={() => {
+            remember("ys.theme", light ? "dark" : "light");
+            setLight(!light);
+          }}>
+          <b aria-hidden="true">{light ? "\u263e" : "\u263c"}</b>
+          <span>{light ? "Dark" : "Light"} theme</span>
+        </button>
         <div>
           <a
-            href="#/admin/keys"
+            aria-label="Admin" href="#/admin/keys"
             className={admin ? "ok" : undefined}
             title="API keys, bidder codes, vendor rules, enrichment"
             onClick={(e) => {
@@ -84,12 +102,12 @@ export default function Nav() {
               setAdmin(admin && admin !== "rules" ? admin : "keys");
             }}
           >
-            Admin
+            <Icon name="admin" /><span>Admin</span>
           </a>
         </div>
         <div>
           <a
-            href="#/admin/rules"
+            aria-label="Rules" href="#/admin/rules"
             className={admin === "rules" ? "ok" : undefined}
             title="Vendor rules and ignored hosts (Admin)"
             onClick={(e) => {
@@ -97,7 +115,7 @@ export default function Nav() {
               setAdmin("rules");
             }}
           >
-            Rules
+            <Icon name="rules" /><span>Rules</span>
           </a>
         </div>
       </div>

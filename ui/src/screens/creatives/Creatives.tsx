@@ -190,7 +190,7 @@ function Detail({ c, video, session }: { c: Creative; video: AdVideo | null; ses
               </>
             )}
             <p className="dim cre-note">
-              WinAd never renders ad markup or loads it from the network, so no impression or tracking pixel fires from this
+              YieldScope never renders ad markup or loads it from the network, so no impression or tracking pixel fires from this
               screen. Images come from the local store.
             </p>
           </>
@@ -428,7 +428,7 @@ export default function Creatives() {
       <>
         {toolbar}
         <EmptyState title="No stored creatives in this session">
-          WinAd stores image creatives and the markup inside bid responses as it sees them. Sessions captured before
+          YieldScope stores image creatives and the markup inside bid responses as it sees them. Sessions captured before
           creative storage, or short ones with few fills, may have none. {data && data.counts.icons_hidden > 0 ? `${data.counts.icons_hidden} icons are hidden; switch Icons on to see them.` : ""}
         </EmptyState>
       </>

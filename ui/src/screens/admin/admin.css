@@ -196,3 +196,9 @@ textarea.admin-input {
 .small {
   font-size: 11px;
 }
+
+.admin .admin-tabs { flex-wrap: wrap; gap: 8px; }
+.admin .admin-input { padding: 5px 8px; min-height: 30px; background: var(--surface-0); }
+.admin-input:invalid { border-color: var(--state-crit); }
+.admin .admin-notice { padding: 10px 14px; border-left: 3px solid currentColor; }
+.admin-form { row-gap: 10px; }

@@ -29,7 +29,7 @@ describe("ErrorBoundary", () => {
       </ErrorBoundary>,
     );
     const alert = screen.getByRole("alert");
-    expect(alert.textContent).toContain("WinAd hit an error");
+    expect(alert.textContent).toContain("YieldScope hit an error");
     expect(alert.textContent).toContain("bad data in the table");
     fireEvent.click(screen.getByRole("button", { name: "Reload" }));
     expect(onReload).toHaveBeenCalledTimes(1);

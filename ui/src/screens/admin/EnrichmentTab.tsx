@@ -1,6 +1,6 @@
 // Enrichment & mappings: the sources in enrichment.yaml (keys are named with key_env and set
 // under API keys, never written here) and each wrapper source's mapping file: its bidder
-// values, channels, suffixes, ignored values, ad units and media types -> what WinAd sees.
+// values, channels, suffixes, ignored values, ad units and media types -> what YieldScope sees.
 // Coverage comes from the latest snapshot `winad enrich` fetched; the UI never fetches.
 
 import { useState } from "react";
@@ -21,12 +21,12 @@ import { optionsText, parseOptions } from "./options";
 import { errorText } from "./util";
 
 const SECTIONS: { key: MappingSection; label: string; valueHint: string }[] = [
-  { key: "bidder.map", label: "Bidder → vendor", valueHint: "WinAd vendor" },
+  { key: "bidder.map", label: "Bidder → vendor", valueHint: "YieldScope vendor" },
   { key: "bidder.channels", label: "Channels (not Prebid bidders)", valueHint: "label" },
   { key: "bidder.suffixes", label: "Suffixes", valueHint: "path (server)" },
   { key: "bidder.ignore", label: "Ignored values", valueHint: "" },
   { key: "ad_unit.map", label: "Ad unit → observed path", valueHint: "observed path or glob" },
-  { key: "media_type.map", label: "Media type", valueHint: "WinAd media type" },
+  { key: "media_type.map", label: "Media type", valueHint: "YieldScope media type" },
 ];
 
 function entries(m: MappingSections, section: MappingSection): [string, string | null][] {
@@ -205,7 +205,7 @@ function MappingEditor({ source, session }: { source: string; session: number | 
         ) : (
           <div>
             <div>
-              {cov.coverage.share === null ? "No bidder values in the snapshot." : `${fmtPct(cov.coverage.share * 100, 1)} of bidder impressions resolve to a WinAd vendor.`}
+              {cov.coverage.share === null ? "No bidder values in the snapshot." : `${fmtPct(cov.coverage.share * 100, 1)} of bidder impressions resolve to a YieldScope vendor.`}
             </div>
             {cov.unmapped.length > 0 && (
               <div className="warn">

@@ -44,7 +44,7 @@ export interface Creative {
   /** Host the ad's click URL leads to; not a declared advertiser domain. */
   destination?: string | null;
   ad_unit?: string | null;
-  /** Kind "video": the file on its CDN (WinAd stores no video). */
+  /** Kind "video": the file on its CDN (YieldScope stores no video). */
   video?: AdVideo | null;
   /** A VAST that led to a video the app played (the video has its own card). */
   has_video?: boolean;
@@ -67,7 +67,7 @@ export interface VideoMedia {
   requested: boolean;
 }
 
-/** An ad video the app loaded, with a link to its file on the CDN (WinAd stores no video). */
+/** An ad video the app loaded, with a link to its file on the CDN (YieldScope stores no video). */
 export interface AdVideo {
   url: string;
   host: string | null;

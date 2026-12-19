@@ -3,11 +3,11 @@
 .auctions {
   --wf-won: var(--accent);
   --wf-bid: var(--state-info);
-  --wf-nobid: rgb(90, 88, 94);
+  --wf-nobid: var(--fg-3);
   --wf-timeout: var(--state-warn);
   --wf-crit: var(--state-crit);
-  --wf-pbs: rgb(150, 125, 255);
-  --wf-gam: rgb(64, 214, 230);
+  --wf-pbs: var(--pbs);
+  --wf-gam: var(--gam);
   --wf-render: var(--state-ok);
   /* List width: dragged (inline style) or the default, wide enough for every column at a
      1440 px window and still leaving the waterfall most of the room. */
@@ -190,11 +190,11 @@
 }
 
 .wf-grid {
-  stroke: rgba(255, 255, 255, 0.05);
+  stroke: var(--line);
 }
 
 .wf-track {
-  fill: rgba(255, 255, 255, 0.025);
+  fill: var(--glass-fill);
 }
 
 .wf-clickable {
@@ -202,7 +202,7 @@
 }
 
 .wf-clickable:hover .wf-track {
-  fill: rgba(255, 255, 255, 0.07);
+  fill: var(--glass-hover);
 }
 
 .wf-timeout-line {

@@ -390,7 +390,9 @@ has been analysed.
 the app and sites you use. They stay on this machine. Never commit them; only small, redacted
 fixtures go in `tests/fixtures/`.
 
-## Review in the browser: `winad ui`
+## Review in the browser with YieldScope (`winad ui`)
+
+Click the YieldScope symbol to collapse or expand navigation. Switch themes above Admin. Both choices are saved locally.
 
 `winad ui` opens a local, read-only terminal-style view of a session in your browser: the
 Brief (ranked findings with evidence and next steps), Live (bidders and events, including a

@@ -60,7 +60,7 @@ def connect(db_path: Path) -> Iterator[sqlite3.Connection]:
     usable store."""
     if not db_path.exists():
         raise ApiError(
-            503, f"No WinAd database at {db_path} yet. Run a capture first.", "no_database"
+            503, f"No YieldScope database at {db_path} yet. Run a capture first.", "no_database"
         )
     db = sqlite3.connect(f"{db_path.resolve().as_uri()}?mode=ro", uri=True, check_same_thread=False)
     db.row_factory = sqlite3.Row

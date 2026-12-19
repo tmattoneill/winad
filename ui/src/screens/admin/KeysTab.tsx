@@ -35,7 +35,7 @@ function KeyRow({ s, local }: { s: SecretStatus; local: boolean }) {
   };
   // The value cannot be read back, so a cleared key is gone until it is pasted in again.
   const clearKey = () => {
-    if (!window.confirm(`Clear ${s.name} from secrets.env?\n\nWinAd cannot show it again. Paste the key in again to restore it.`)) return;
+    if (!window.confirm(`Clear ${s.name} from secrets.env?\n\nYieldScope cannot show it again. Paste the key in again to restore it.`)) return;
     setError(null);
     clear.mutate(s.name, { onError: (e) => setError(errorText(e)) });
   };

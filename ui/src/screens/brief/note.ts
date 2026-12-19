@@ -46,7 +46,7 @@ export function evidenceText(f: Finding): string {
 }
 
 export function noteText(f: Finding, ctx: NoteContext): string {
-  const session = `WinAd session #${ctx.sessionId}${ctx.sessionLabel ? ` (${ctx.sessionLabel})` : ""}`;
+  const session = `YieldScope session #${ctx.sessionId}${ctx.sessionLabel ? ` (${ctx.sessionLabel})` : ""}`;
   const lines = [`[${SEVERITY_LABEL[f.severity]}] ${f.title}`, f.detail, `Evidence: ${evidenceText(f)}`];
   const impact = impactText(f.impact);
   if (impact) lines.push(`Impact: ${impact}`);

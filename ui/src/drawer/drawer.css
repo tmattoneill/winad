@@ -201,3 +201,9 @@
   padding: 3px 0;
   border-bottom: var(--border-hair);
 }
+
+.drawer .drawer-head { background: var(--surface-2); }
+.drawer .drawer-tabs, .drawer .drawer-toolbar { flex-wrap: wrap; height: auto; gap: 6px; }
+.drawer .drawer-url, .drawer pre { font: 12px/19px var(--font-mono); overflow-wrap: anywhere; }
+.drawer .kv-row { padding-block: 4px; border-bottom: var(--border-hair); }
+.drawer .drawer-section h3 { color: var(--fg-2); letter-spacing: .03em; }

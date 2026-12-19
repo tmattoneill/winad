@@ -1,4 +1,4 @@
-// Fetch wrapper for the WinAd API.
+// Fetch wrapper for the YieldScope API.
 //
 // Auth: in the built app, `winad ui` opens /?token=..., the server sets an HttpOnly cookie
 // and the browser sends it on every /api call; nothing to do here. In dev, the Vite proxy
@@ -115,7 +115,7 @@ async function apiRequest<T>(
     });
   } catch (err) {
     if (err instanceof DOMException && err.name === "AbortError") throw err;
-    throw new ApiError(0, "network", "Cannot reach the WinAd server. Is `winad ui` still running?");
+    throw new ApiError(0, "network", "Cannot reach the YieldScope server. Is `winad ui` still running?");
   }
   const text = await res.text();
   let data: unknown = null;

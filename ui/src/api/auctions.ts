@@ -2,7 +2,7 @@
 // src/winad/analysis/auctions.py. Offsets (`*_ms`) are milliseconds from auctionInit (hook
 // auctions) or from the first request of the burst (inferred auctions).
 
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { apiGet } from "./client";
 import type { BidderBid, PriceStep } from "../components/prices";
 import { useSessionLive, type QueryEcho, type SessionRef } from "./core";
@@ -260,7 +260,8 @@ export function useAuctions(session: SessionRef | null, q: string, sort: string,
     select: dedupePages,
     refetchInterval: (query) => liveListInterval(live, query.state.data?.pages.length ?? 0, LIVE_AUCTIONS_POLL_MS),
     enabled: session !== null,
-    placeholderData: keepPreviousData,
+    // A row from the previous session would open its ID against the new session.
+    placeholderData: (data, previous) => previous?.queryKey[1] === session ? data : undefined,
   });
 }
 

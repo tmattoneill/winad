@@ -1,5 +1,7 @@
 # Project docs
 
+See the [YieldScope browser design](yieldscope.md) for current visual conventions and theme controls.
+
 Working documents for WinAd: plans, specs, findings and decisions. `CLAUDE.md` at the repo root
 links here; it stays short and holds only north-star instructions.
 

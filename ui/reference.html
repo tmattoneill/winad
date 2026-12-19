@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <title>YieldScope component reference</title>
+  <link rel="stylesheet" href="/src/styles/tokens.css">
+  <link rel="stylesheet" href="/src/styles/global.css">
+  <link rel="stylesheet" href="/src/components/components.css">
+  <link rel="stylesheet" href="/src/screens/brief/brief.css">
+</head>
+<body>
+  <main class="shell shell-main" style="height:auto;max-width:960px;margin:auto">
+    <section class="panel brief-verdict">
+      <button class="btn" style="float:right" onclick="document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'light' ? 'dark' : 'light'">Switch theme</button>
+      <h1>Two bidders missed the deadline</h1>
+      <p>Synthetic session &middot; 12 auctions &middot; 1,000 ms timeout</p>
+    </section>
+    <section class="panel">
+      <header class="panel-head">
+        <h2>Bid responses</h2>
+        <span class="spacer"></span>
+        <input aria-label="Bidder" placeholder="Bidder">
+        <button class="btn primary">Filter</button>
+      </header>
+      <table class="table">
+        <thead><tr><th>Bidder</th><th>Elapsed</th><th>Prebid CPM</th><th>Outcome</th></tr></thead>
+        <tbody>
+          <tr class="selected"><td>Atlas</td><td class="mono">320 ms</td><td class="mono">$1.500</td><td class="ok">Won in Prebid</td></tr>
+          <tr><td>Birch</td><td class="mono">1,085 ms</td><td class="mono">$1.620</td><td class="warn">Late</td></tr>
+          <tr><td>Cedar</td><td class="mono">1,210 ms</td><td>-</td><td class="crit">HTTP 502</td></tr>
+        </tbody>
+      </table>
+    </section>
+  </main>
+</body>
+</html>

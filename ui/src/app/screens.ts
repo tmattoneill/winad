@@ -14,7 +14,7 @@ export interface ScreenDef {
   key: string; // URL segment: #/s/<session>/<key>
   hotkey: string; // "1".."9", "0"; "" for hidden screens
   label: string;
-  component: ComponentType | null; // null: Phase II, shown disabled
+  component: ComponentType | null; // null: Phase II, reserved and omitted from navigation
 }
 
 export const SCREENS: ScreenDef[] = [
@@ -32,7 +32,7 @@ export const SCREENS: ScreenDef[] = [
 
 /** Screens reachable by URL only (not in the numbered nav). */
 export const HIDDEN_SCREENS: ScreenDef[] = [
-  { key: "_requests", hotkey: "", label: "Requests (debug)", component: RequestsDebug },
+  { key: "_requests", hotkey: "", label: "Requests", component: RequestsDebug },
 ];
 
 export function findScreen(key: string): ScreenDef | undefined {

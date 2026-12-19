@@ -24,8 +24,8 @@ export default function CaptureControl() {
   const start = async () => {
     const ok = window.confirm(
       profile === "chrome"
-        ? "Start a Chrome capture?\n\nWinAd opens its own Chrome window (your normal Chrome is left alone). Browse there; stop here or close that window to save the session."
-        : `Start a capture from the UI?\n\nWinAd closes ${appName} if it is running and relaunches it with DevTools on. Stop it here to save the session and close ${appName}.`,
+        ? "Start a Chrome capture?\n\nYieldScope opens its own Chrome window (your normal Chrome is left alone). Browse there; stop here or close that window to save the session."
+        : `Start a capture from the UI?\n\nYieldScope closes ${appName} if it is running and relaunches it with DevTools on. Stop it here to save the session and close ${appName}.`,
     );
     if (!ok) return;
     setBusy(true);
@@ -42,13 +42,13 @@ export default function CaptureControl() {
   };
 
   const stop = async () => {
-    // Stopping saves the session and closes the app WinAd launched, so it asks first, like start.
+    // Stopping saves the session and closes the app YieldScope launched, so it asks first, like start.
     const running = s?.profile ?? profile;
     const runningApp = profiles.data?.find((p) => p.name === running)?.display_name ?? running;
     const ok = window.confirm(
       running === "chrome"
-        ? `Stop the capture?\n\nWinAd saves the session and closes the Chrome window it opened.`
-        : `Stop the capture?\n\nWinAd saves the session, then closes ${runningApp}.`,
+        ? `Stop the capture?\n\nYieldScope saves the session and closes the Chrome window it opened.`
+        : `Stop the capture?\n\nYieldScope saves the session, then closes ${runningApp}.`,
     );
     if (!ok) return;
     setBusy(true);

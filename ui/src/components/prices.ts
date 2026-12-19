@@ -5,7 +5,7 @@
 //                     Prebid's originalCpm), in its own currency
 //   Prebid CPM        what Prebid ran the auction on: converted, then bidCpmAdjustment applied
 //   GAM price bucket  hb_pb: the Prebid CPM rounded down to the price granularity
-//   paid              the clearing price, which WinAd never sees
+//   paid              the clearing price, which YieldScope never sees
 
 import { fmtMoney } from "./format";
 
@@ -14,7 +14,7 @@ export const PBS_BID = "Prebid Server's bid";
 export const ORIGINAL_BID = "bidder's bid (Prebid originalCpm)";
 export const PREBID_CPM = "Prebid CPM";
 export const PRICE_BUCKET = "GAM price bucket";
-export const NOT_PAID = "paid: not visible to WinAd";
+export const NOT_PAID = "paid: not visible to YieldScope";
 
 /** Header tooltips: what each number is, and that none of them is what was paid. */
 export const PRICE_HELP = {
@@ -57,7 +57,7 @@ export function stepText(step: PriceStep | null | undefined, bidderCurrency?: st
 }
 
 /** The full chain for a tooltip: "bidder's bid $1.60 → Prebid CPM $1.36 (−15% in Prebid) →
- * paid: not visible to WinAd". Names a step only when WinAd saw it. */
+ * paid: not visible to YieldScope". Names a step only when YieldScope saw it. */
 export function priceChain(bid: {
   cpm: number | null;
   currency: string | null;

@@ -1,8 +1,8 @@
-// Admin panel (`#/admin/<tab>`): WinAd's config files behind a UI. Needs no session, so App
+// Admin panel (`#/admin/<tab>`): YieldScope's config files behind a UI. Needs no session, so App
 // renders it before the "no sessions" gate. Tabs: API keys, bidder codes, rules & hosts,
 // buyers, enrichment & mappings.
 //
-// Rules edits go to rules.local.yaml (an overlay on the rules WinAd ships); the server checks
+// Rules edits go to rules.local.yaml (an overlay on the rules YieldScope ships); the server checks
 // every edit before writing and reloads its rules at once. A running capture keeps the rules
 // it started with ("restart the capture"), and stored sessions keep the vendors they were
 // labelled with until they are re-analysed (offered after a save).

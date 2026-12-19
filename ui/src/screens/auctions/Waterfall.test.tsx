@@ -40,7 +40,7 @@ describe("Waterfall", () => {
     const steps = screen.getAllByTestId("price-step");
     expect(steps.map((s) => s.textContent?.trim())).toEqual(["−5.3% in Prebid"]);
     expect(steps[0]?.getAttribute("title")).toBe(
-      "Prebid Server's bid $0.950 → Prebid CPM $0.900 (−5.3% in Prebid) → paid: not visible to WinAd",
+      "Prebid Server's bid $0.950 → Prebid CPM $0.900 (−5.3% in Prebid) → paid: not visible to YieldScope",
     );
     // GAM gets the price bucket, named as such, never a bare hb_pb.
     expect(screen.getByText("GAM price bucket 1.80")).toBeTruthy();

@@ -7,10 +7,10 @@ export default function ErrorState({ error, onRetry }: { error: unknown; onRetry
   let detail = error instanceof Error ? error.message : String(error);
   if (error instanceof ApiError) {
     if (error.status === 401) {
-      title = "Not signed in to this WinAd server";
+      title = "Not signed in to this YieldScope server";
       detail = "Open the link that winad ui printed in the terminal (it carries a one-time token).";
     } else if (error.status === 0) {
-      title = "WinAd server not reachable";
+      title = "YieldScope server not reachable";
     } else if (error.status === 404) {
       title = "Not found";
     } else if (error.code === "old_schema" || error.code === "no_database") {

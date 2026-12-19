@@ -123,7 +123,7 @@ describe("Brief", () => {
     expect(writeText).toHaveBeenCalledTimes(1);
     const text = (writeText.mock.calls[0] as unknown as [string])[0];
     expect(text.split("\n")[0]).toBe("[CRIT] LiveRamp ID calls blocked by CORS");
-    expect(text).toContain("WinAd session #14 (prebid11-test)");
+    expect(text).toContain("YieldScope session #14 (prebid11-test)");
     expect(await screen.findByText("Copied the note to the clipboard.")).toBeTruthy();
   });
 

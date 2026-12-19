@@ -1,5 +1,7 @@
 # UI / UX design spec: the WinAd terminal
 
+See the [YieldScope browser design](yieldscope.md) for current visual conventions and theme controls.
+
 Status: **UI Phase I built** (29 Nov 2026; Brief, Live, Auctions, Console, Creatives; see
 [ui-phase-1.md](ui-phase-1.md)). Phase II is not started. It is written against the store as
 it stands at schema v2 (`requests`, `headers`, `bodies`, `blobs`, `ad_events`, `parsed`,

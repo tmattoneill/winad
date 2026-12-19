@@ -59,7 +59,7 @@ function Screen() {
   const def = findScreen(screen);
   if (!def) return <EmptyState title={`No screen called "${screen}"`}>Use the numbered list on the left.</EmptyState>;
   if (!def.component) {
-    return <EmptyState title={`${def.label} is UI Phase II`}>The request list (debug) shows every request meanwhile.</EmptyState>;
+    return <EmptyState title={`${def.label} is not available yet`}>Open Requests to inspect individual calls.</EmptyState>;
   }
   const Component = def.component;
   return <Component />;

@@ -1,5 +1,7 @@
 # UI Phase I: build plan
 
+See the [YieldScope browser design](yieldscope.md) for current visual conventions and theme controls.
+
 Status: **Built** (29 Nov 2026), branch `ui/dashboard`. Implements section 10 "UI Phase I"
 of [ui-ux-spec.md](ui-ux-spec.md) (U0 to U4: Brief, Live, Auctions, Console, Creatives). The
 spec is the source of truth for behaviour; this file records build decisions and who owns

@@ -55,12 +55,12 @@ export default function RequestsDebug() {
   ];
 
   return (
-    <section className="panel" style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
+    <section className="panel requests" style={{ display: "flex", flexDirection: "column", minHeight: 0, flex: 1 }}>
       <div className="panel-head">
         <h2>Requests</h2>
         <span className="mono dim">{first ? `${fmtInt(rows.length)} of ${fmtInt(first.total)}` : ""}</span>
         <span className="spacer" />
-        <span className="dim">U0 debug list. Click a row to open it.</span>
+        <span className="dim">Select a request to inspect its headers, timing and body.</span>
       </div>
       {list.isError ? (
         <ErrorState error={list.error} onRetry={() => void list.refetch()} />

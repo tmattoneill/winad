@@ -101,7 +101,7 @@ function IgnoreHosts({ onSaved }: { onSaved: OnSaved }) {
       </div>
       <div className="panel-body admin-chips">
         {hosts.data.packaged.map((h) => (
-          <span key={h} className="chip" title="Shipped with WinAd">
+          <span key={h} className="chip" title="Shipped with YieldScope">
             {h}
           </span>
         ))}

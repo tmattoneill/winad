@@ -10,7 +10,7 @@ import Ticker from "./Ticker";
 
 const initial = useScope.getState();
 
-const network = new ApiError(0, "network", "Cannot reach the WinAd server.");
+const network = new ApiError(0, "network", "Cannot reach the YieldScope server.");
 
 function poll(over: Partial<PollState>): PollState {
   return { error: null, errorUpdatedAt: 0, dataUpdatedAt: 0, ...over };
