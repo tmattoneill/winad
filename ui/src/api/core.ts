@@ -1,7 +1,7 @@
 // Types and TanStack Query hooks for the U0 core endpoints: sessions, summary, requests and
 // request detail. Mirrors src/winad/api/routes/sessions.py and requests.py.
 
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { apiGet } from "./client";
 import { dedupePages, liveListInterval } from "./pages";
 
@@ -295,7 +295,7 @@ export function useRequests(
     select: dedupePages,
     refetchInterval: (query) => liveListInterval(live, query.state.data?.pages.length ?? 0),
     enabled: session !== null,
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) => previous?.queryKey[1] === session ? data : undefined,
   });
 }
 

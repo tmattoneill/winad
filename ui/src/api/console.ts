@@ -1,7 +1,7 @@
 // Types and TanStack Query hooks for the console area. Mirrors
 // src/winad/api/routes/console.py (GET /api/sessions/{id}/console).
 
-import { keepPreviousData, useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import { apiGet } from "./client";
 import { useSessionLive, type QueryEcho, type SessionRef } from "./core";
 import { LIVE_POLL_MS, dedupePages, liveListInterval } from "./pages";
@@ -123,8 +123,8 @@ function levelParam(levels: Bucket[]): string | undefined {
   return levels.length === BUCKETS.length ? undefined : levels.join(",");
 }
 
-/** Where the session and the group key sit in `consoleKeys.entries`. */
-const ENTRIES_SESSION_INDEX = 2;
+/** Both console keys share a session index. Only entries have a group key. */
+const SESSION_INDEX = 2;
 const ENTRIES_GROUP_INDEX = 5;
 
 export const consoleKeys = {
@@ -152,7 +152,7 @@ export function useConsoleGroups(session: SessionRef | null, q: string, opts: Co
         { signal },
       ),
     enabled: session !== null && opts.levels.length > 0,
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) => previous?.queryKey[SESSION_INDEX] === session ? data : undefined,
     refetchInterval: live ? LIVE_POLL_MS : false,
   });
 }
@@ -194,7 +194,7 @@ export function useConsoleEntries(
     // groups or sessions: the old rows would pass for the new ones until they load.
     placeholderData: (previous, previousQuery) =>
       previousQuery !== undefined &&
-      previousQuery.queryKey[ENTRIES_SESSION_INDEX] === (session ?? "latest") &&
+      previousQuery.queryKey[SESSION_INDEX] === (session ?? "latest") &&
       previousQuery.queryKey[ENTRIES_GROUP_INDEX] === key
         ? previous
         : undefined,

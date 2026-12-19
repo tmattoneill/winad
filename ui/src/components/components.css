@@ -295,7 +295,8 @@
 .table th { background: var(--surface-2); font-weight: 600; }
 .table th.active { text-decoration: underline; text-underline-offset: 4px; }
 .table tbody tr.selected { box-shadow: inset 3px 0 var(--accent); }
-.requests .table { min-width: 900px; }
+/* Leave at least 240px for Path beside the 852px of fixed columns. */
+.requests .table { min-width: 1092px; }
 .requests .table td:nth-child(n+9) { font: 12px var(--font-mono); }
 .shell .btn { min-height: 28px; font-weight: 500; }
 .btn:disabled { opacity: .7; cursor: default; }

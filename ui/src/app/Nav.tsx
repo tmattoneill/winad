@@ -95,7 +95,7 @@ export default function Nav() {
         <div>
           <a
             aria-label="Admin" href="#/admin/keys"
-            className={admin ? "ok" : undefined}
+            className={admin && admin !== "rules" ? "ok" : undefined}
             title="API keys, bidder codes, vendor rules, enrichment"
             onClick={(e) => {
               e.preventDefault();

@@ -1,7 +1,7 @@
 // Types and TanStack Query hooks for the creatives area. Mirrors
 // src/winad/api/routes/creatives.py.
 
-import { keepPreviousData, useQuery } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { apiGet } from "./client";
 import type { SessionRef } from "./core";
 
@@ -144,7 +144,7 @@ export function useCreatives(session: SessionRef | null, group: CreativeGroup, i
     queryFn: ({ signal }) =>
       apiGet<CreativesResponse>(`sessions/${session}/creatives`, { group, all: icons ? 1 : undefined }, { signal }),
     enabled: session !== null,
-    placeholderData: keepPreviousData,
+    placeholderData: (data, previous) => previous?.queryKey[1] === session ? data : undefined,
   });
 }
 
