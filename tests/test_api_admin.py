@@ -476,8 +476,20 @@ def test_a_mapping_path_that_leaves_by_a_symlink_is_refused(
     client: TestClient, home: Path, tmp_path: Path
 ) -> None:
     (home / "mappings").mkdir()
-    (home / "mappings" / "link.yaml").symlink_to(tmp_path / "target.yaml")
-    r = _put_source(client, "wrapper", {"type": "file", "mapping": "mappings/link.yaml"})
+    mapping = "mappings/link.yaml"
+    try:
+        (home / mapping).symlink_to(tmp_path / "target.yaml")
+    except OSError as exc:
+        if getattr(exc, "winerror", None) != 1314:
+            raise
+        # A directory junction exercises the same escape without symlink privileges.
+        import _winapi
+
+        outside = tmp_path / "outside"
+        outside.mkdir()
+        _winapi.CreateJunction(str(outside), str(home / "mappings" / "link"))
+        mapping = "mappings/link/target.yaml"
+    r = _put_source(client, "wrapper", {"type": "file", "mapping": mapping})
     assert r.status_code == 400 and "data folder" in r.json()["message"]
 
 

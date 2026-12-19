@@ -140,12 +140,13 @@ def make_store(path: Path) -> None:
 
 
 def test_a_hash_or_question_mark_in_the_path_still_opens_that_store(tmp_path):
-    folder = tmp_path / "run #1 what?"
+    # Windows forbids literal question marks. Keep the URI fragment delimiter everywhere.
+    folder = tmp_path / ("run #1 what%3F" if sys.platform == "win32" else "run #1 what?")
     make_store(folder / "winad.db")
     export(folder / "winad.db", tmp_path / "out", None)
     assert (tmp_path / "out" / "sessions.csv").is_file()
     # An unquoted `#` cuts the URI at "run ", dropping `mode=ro` and creating a stray file there.
-    assert sorted(p.name for p in tmp_path.iterdir()) == ["out", "run #1 what?"]
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["out", folder.name]
 
 
 def test_a_missing_store_is_an_error_and_is_not_created(tmp_path):
