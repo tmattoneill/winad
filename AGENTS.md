@@ -82,13 +82,20 @@ claude.ai WinAd project; `project/plan.md` is the working summary.
 
 > **IMPORTANT:** When starting a new conversation, greet the user with a brief summary of the project context below — current focus, branch, and any active todos. Keep it to 2-3 sentences. Do not skip this greeting.
 
-**Current Focus:** Slowcheck done and stored sessions re-analysed (17 Dec). Next: new work on a separate branch; still open are the price-label check and the macOS smoke test.
+**Current Focus:** Two lines of work. UI: YieldScope redesign merged to main (19 Dec); Codex is tidying it up on feat/next in C:\dev\winad (uncommitted). Advisor: A0 built and pushed on function/advisor (2e1f451, worktree C:\dev\winad-advisor): providers (local default, own Anthropic or OpenAI key), winad ask, winad advisor check. Next: try A0 against a real model, then A1 (read-only tools, redactor, tool loop). Plan: project/advisor.md.
 
-**Branch:** `main`
-**Last Updated:** 17/12/2026, 14:38:46
+**Branch:** `feat/next`
+**Last Updated:** 22/12/2026, 09:52:58
 
 ### Active Todos
 - [ ] [high] Smoke-test macOS launch path end-to-end now that feat/macos is merged (`main`)
+- [ ] [high] Advisor: try A0 for real: Ollama with a Qwen2.5 instruct model on the x64 box and the ARM VM, an Anthropic key, an OpenAI key (winad advisor check, then winad ask) (`function/advisor`)
 - [ ] [medium] Verify price-label changes render correctly across existing recorded sessions (`main`)
+- [ ] [medium] Advisor A3: API route (SSE) and the Admin Advisor tab (add, test and remove a key) (`function/advisor`)
+- [ ] [medium] Advisor A4: the Advisor pane in the YieldScope template, both themes, vitest tests and a reference.html sample (`function/advisor`)
+- [ ] [medium] Advisor A2: reference pack and reference_search; floors per ad unit if missing (`function/advisor`)
+- [ ] [medium] Review and commit uncommitted changes (`feat/next`)
+- [ ] [low] Advisor A6 (later): SSO / OAuth sign-in (ant CLI token, then OIDC with PKCE for gateways, then OpenAI if supported) (`function/advisor`)
+- [ ] [low] Advisor A5: project/advisor.md, decisions.md, README Set up the Advisor section, version bump (`function/advisor`)
 
 <!-- DEVCTX:END -->
