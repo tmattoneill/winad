@@ -19,6 +19,17 @@ Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](pr
 - [ ] Deferred from P2: `(time, id)` cursors for live lists (finding 15); `run` on the findings, creatives and live routes (finding 21; those screens say "all runs" for now)
 - [ ] Known redaction limits: a `/home/...` `:path` header fails the fixture check without being scrubbed; lower-case `c:/users/...` is not matched
 
+## Advisor ([plan](project/advisor.md))
+
+- [x] A0: providers (local, Anthropic key, OpenAI key, key checks), `winad ask` and `winad advisor check` against a stored session; fake-provider tests (20 Dec, `function/advisor`)
+- [ ] Try A0 for real: Ollama with a Qwen2.5 instruct model on the x64 box and the ARM VM; an Anthropic key; an OpenAI key
+- [ ] A1: read-only captured-data tools, the redactor, the tool loop; golden tests on redacted fixtures
+- [ ] A2: reference pack and `reference_search`; floors per ad unit if missing
+- [ ] A3: API route (SSE) and the Admin Advisor tab
+- [ ] A4: the Advisor pane (YieldScope)
+- [ ] A5: docs, README "Set up the Advisor", version bump
+- [ ] A6 (later): SSO / OAuth sign-in
+
 ## Enrichment (optional) ([spec](project/enrichment.md))
 
 - [x] E1 skeleton: `winad/enrich/` config, static registry, `enrichment.db`, reference format, `file` source, `winad enrich` (no-op without config); isolation tests

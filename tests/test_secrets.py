@@ -71,7 +71,7 @@ def test_status_is_masked(home: Path) -> None:
     secrets.set_value("SINCERA_API_KEY", KEY)
     secrets.set_value("WINAD_TEST_KEY", "short")
     by_name = {s.name: s.as_dict() for s in secrets.status()}
-    assert list(by_name)[:3] == list(secrets.KNOWN)
+    assert list(by_name)[: len(secrets.KNOWN)] == list(secrets.KNOWN)
     assert by_name["SINCERA_API_KEY"] == {
         "name": "SINCERA_API_KEY",
         "label": "Sincera publisher API key",

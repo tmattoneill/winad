@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import re
 import sys
@@ -997,6 +998,111 @@ def enrich_map(
     raise typer.Exit(
         code=run_map(Console(), source, stub=stub, session=session, store_path=_db_path(db))
     )
+
+
+# -- Advisor (A0): ask questions in plain language ---------------------------------------
+
+
+ProviderOption = Annotated[
+    str | None,
+    typer.Option(
+        "--provider", help="local, anthropic or openai (default: advisor.yaml, else local)"
+    ),
+]
+ModelOption = Annotated[
+    str | None, typer.Option("--model", help="Model id (default: advisor.yaml)")
+]
+
+
+def _advisor_config(provider: str | None, model: str | None) -> Any:
+    from winad.advisor.config import AdvisorConfigError, load_config
+
+    try:
+        return load_config().with_overrides(provider, model)
+    except AdvisorConfigError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=2) from e
+
+
+@app.command()
+def ask(
+    question: Annotated[str, typer.Argument(help="Your question, in quotes")],
+    session: Annotated[int | None, typer.Option(help="Session id (default: the latest)")] = None,
+    provider: ProviderOption = None,
+    model: ModelOption = None,
+    dry_run: Annotated[
+        bool, typer.Option("--dry-run", help="Show exactly what would be sent, and send nothing")
+    ] = False,
+    db: DbOption = None,
+) -> None:
+    """Ask the Advisor a question about a stored session (sends an aggregate summary only)."""
+    import json
+
+    from winad.advisor import ask as advisor_ask
+    from winad.advisor.config import LOCAL
+    from winad.advisor.providers import ProviderError, build
+
+    cfg = _advisor_config(provider, model)
+    try:
+        with contextlib.closing(advisor_ask.connect_ro(_db_path(db))) as conn:
+            session_id = advisor_ask.resolve_session(conn, session)
+            context = advisor_ask.session_context(conn, session_id)
+    except advisor_ask.SessionNotFound as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+    try:
+        prompt = advisor_ask.build_prompt(question, context)
+    except ValueError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=2) from e
+    target = f"{cfg.provider} ({cfg.effective_base_url}, model {cfg.effective_model or 'not set'})"
+    if dry_run:
+        typer.echo(f"Would send to {target}:")
+        typer.echo(json.dumps(prompt.as_dict(), indent=2, ensure_ascii=False))
+        return
+    try:
+        p = build(cfg)
+        if cfg.provider != LOCAL:
+            typer.echo(
+                f"Sending the question and a summary of session {session_id} (counts and "
+                f"vendor names, no URLs or IDs) to {target}.",
+                err=True,
+            )
+        reply = advisor_ask.ask(p, prompt, cfg.max_tokens)
+    except ProviderError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+    if reply.refused:
+        typer.echo(f"{reply.model} declined to answer ({reply.stop_reason}).", err=True)
+        raise typer.Exit(code=1)
+    typer.echo(reply.text.strip())
+    if reply.stop_reason in {"max_tokens", "length"}:
+        typer.echo("(The answer was cut off at max_tokens; raise it in advisor.yaml.)", err=True)
+
+
+advisor_app = typer.Typer(help="Set up and test the Advisor's model provider.")
+app.add_typer(advisor_app, name="advisor")
+
+
+@advisor_app.command("check")
+def advisor_check(provider: ProviderOption = None, model: ModelOption = None) -> None:
+    """Check the provider is reachable and its key works, and list its models (no tokens used)."""
+    from winad.advisor.providers import ProviderError, build
+
+    cfg = _advisor_config(provider, model)
+    try:
+        result = build(cfg).check()
+    except ProviderError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+    typer.echo(f"Provider: {result.provider} ({result.base_url})")
+    typer.echo(f"Model: {cfg.effective_model or 'not set'}")
+    if result.models:
+        typer.echo(f"Models available ({len(result.models)}): {', '.join(result.models)}")
+    if not result.ok:
+        typer.echo(f"Not working: {result.error}", err=True)
+        raise typer.Exit(code=1)
+    typer.echo("OK")
 
 
 def _print_checks(checks: list) -> bool:

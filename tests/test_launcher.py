@@ -303,7 +303,10 @@ def test_launch_env_drops_winad_secrets_and_keeps_what_the_app_needs(
         "HOME": "/home/matt",
         "LOCALAPPDATA": r"C:\Users\matt\AppData\Local",
         "HTTPS_PROXY": "http://proxy.example:3128",  # the app may need the user's proxy
-        "OPENAI_API_KEY": "not-winads",  # not WinAd's, so not WinAd's to take away
+        "GITHUB_TOKEN": "not-winads",  # not WinAd's, so not WinAd's to take away
+        # The Advisor's keys are WinAd's (secrets.KNOWN): the app never gets them.
+        "ANTHROPIC_API_KEY": "k4",
+        "OPENAI_API_KEY": "k5",
     }
     env = launcher.launch_env(environ)
     assert env == {
@@ -311,7 +314,7 @@ def test_launch_env_drops_winad_secrets_and_keeps_what_the_app_needs(
         "HOME": "/home/matt",
         "LOCALAPPDATA": r"C:\Users\matt\AppData\Local",
         "HTTPS_PROXY": "http://proxy.example:3128",
-        "OPENAI_API_KEY": "not-winads",
+        "GITHUB_TOKEN": "not-winads",
     }
     assert "ADITUDE_API_KEY" in environ  # the caller's environment is left alone
 

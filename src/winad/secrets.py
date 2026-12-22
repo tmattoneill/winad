@@ -37,6 +37,8 @@ KNOWN: dict[str, dict[str, object]] = {
     "ADITUDE_API_KEY": {"label": "Aditude Insights API key", "secret": True},
     "ADITUDE_API_ENDPOINT": {"label": "Aditude Insights API endpoint", "secret": False},
     "SINCERA_API_KEY": {"label": "Sincera publisher API key", "secret": True},
+    "ANTHROPIC_API_KEY": {"label": "Anthropic API key (Advisor)", "secret": True},
+    "OPENAI_API_KEY": {"label": "OpenAI API key (Advisor)", "secret": True},
 }
 
 ENV, FILE, DEV = "env", "file", "dev"
