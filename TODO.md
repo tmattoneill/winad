@@ -23,7 +23,7 @@ Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](pr
 
 - [x] A0: providers (local, Anthropic key, OpenAI key, key checks), `winad ask` and `winad advisor check` against a stored session; fake-provider tests (20 Dec, `function/advisor`)
 - [ ] Try A0 for real: Ollama with a Qwen2.5 instruct model on the x64 box and the ARM VM; an Anthropic key; an OpenAI key
-- [ ] A1: read-only captured-data tools, the redactor, the tool loop; golden tests on redacted fixtures
+- [x] A1: read-only captured-data tools, the redactor, the tool loop; golden tests on redacted fixtures (22 Dec; [as built](project/advisor.md#a1-as-built-22-dec))
 - [ ] A2: reference pack and `reference_search`; floors per ad unit if missing
 - [ ] A3: API route (SSE) and the Admin Advisor tab
 - [ ] A4: the Advisor pane (YieldScope)

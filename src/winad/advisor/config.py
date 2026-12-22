@@ -47,7 +47,7 @@ class AdvisorConfig:
     provider: str = LOCAL
     model: str | None = None
     base_url: str | None = None
-    max_tokens: int = 4096
+    max_tokens: int = 16000
     timeout: float = 120.0
 
     @property

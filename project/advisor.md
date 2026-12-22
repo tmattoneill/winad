@@ -1,6 +1,6 @@
 # Advisor: ask WinAd questions in plain language
 
-Status: A0 built on `function/advisor` (20 Dec); A1-A6 not started. Plan agreed with Matt on 19 Dec.
+Status: A0 built (20 Dec) and A1 built (22 Dec) on `function/advisor`; A2-A6 not started. Plan agreed with Matt on 19 Dec.
 
 ## Branch and template
 - Branch `function/advisor`, from `main` after the YieldScope rebrand merged (19 Dec), in its own worktree (`C:\dev\winad-advisor`) so it doesn't touch the UI work in `C:\dev\winad`.
@@ -63,3 +63,14 @@ Status: A0 built on `function/advisor` (20 Dec); A1-A6 not started. Plan agreed 
 - `ANTHROPIC_API_KEY` and `OPENAI_API_KEY` are in `secrets.KNOWN`, so the Admin panel lists them and the launched app never inherits them.
 - Tests: `tests/test_advisor.py` (fake transport, no network).
 - Not yet tried against a real Ollama, Anthropic or OpenAI server.
+
+## A1 as built (22 Dec)
+
+- `advisor/tools.py`: 11 read-only tools over one session, each with a closed JSON schema and checked arguments: `list_sessions`, `session_summary`, `findings`, `list_auctions` (the Auctions filter), `auction_detail`, `search_requests` (the Requests query language, with totals by vendor, host and status), `prebid_info` (versions, the Prebid config the hooks saw, auction timeouts, hook counts per bidder), `vendor_activity` (`checks.vendor` plus the vendor's rules), `classify_host`, `floors` (per vendor, from bid request bodies; not per ad unit yet, A2), `ids_and_consent` (ID source shares, GAM consent signals; never ID values).
+- `advisor/redact.py`: every tool result goes through `ResultRedactor`, built on the fixture redactor. URL query values, ID-like runs, emails, IPs and user folders become stable `rdx` tokens; cookies, headers, bodies, markup, initiators and user agents are dropped. Ad setup names (ad unit codes, GAM paths, vendors, bidders, hosts, sizes) stay readable. Tokens the model sends back in tool arguments are swapped for the originals, so an auction id still works.
+- `search_requests` shows only `scheme://host/...` for requests with no ad vendor: the app's own API paths name the user's games and follows (seen on session 18), and short ids there pass the ID test.
+- `advisor/loop.py`: at most 8 model calls (`--max-steps`) and 24 tool runs per question; each result is cut to 12,000 characters; the last step asks for an answer without tools. Bad arguments, unknown tools and tool crashes go back to the model as error results (a crash never sends its message). Anthropic assistant turns are sent back exactly as they came (thinking blocks included); OpenAI-format turns use `tool_calls` and `role: tool`.
+- `winad ask` uses the tools by default (`--no-tools` for the A0 behaviour), prints each tool call as it runs, and appends the question, answer, steps and every payload sent to `<data dir>/advisor/history.jsonl`. `max_tokens` now defaults to 16,000.
+- Checked on session 18 (real Medal data, not committed): no emails, IPs or user folders in any tool result; `check_lines` flags only a GAM ad unit path (kept on purpose) and a Pubx.ai parameter name.
+- Tests: `tests/test_advisor_tools.py`: golden questions on the recorded fixture (Amazon requests, floors), planted private values never sent, wire formats for both providers, the limits.
+- Still not tried against a real model.

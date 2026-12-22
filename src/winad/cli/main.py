@@ -1030,54 +1030,97 @@ def ask(
     session: Annotated[int | None, typer.Option(help="Session id (default: the latest)")] = None,
     provider: ProviderOption = None,
     model: ModelOption = None,
+    tools: Annotated[
+        bool, typer.Option("--tools/--no-tools", help="Let the model look things up (default on)")
+    ] = True,
+    max_steps: Annotated[
+        int, typer.Option(help="Most model calls for one question", min=1, max=20)
+    ] = 8,
     dry_run: Annotated[
-        bool, typer.Option("--dry-run", help="Show exactly what would be sent, and send nothing")
+        bool,
+        typer.Option(
+            "--dry-run", help="Show the first message that would be sent, and send nothing"
+        ),
     ] = False,
     db: DbOption = None,
 ) -> None:
-    """Ask the Advisor a question about a stored session (sends an aggregate summary only)."""
+    """Ask the Advisor a question about a stored session. Tool results are redacted first."""
     import json
 
     from winad.advisor import ask as advisor_ask
+    from winad.advisor import loop
     from winad.advisor.config import LOCAL
     from winad.advisor.providers import ProviderError, build
+    from winad.advisor.redact import ResultRedactor
+    from winad.advisor.tools import ToolContext, schemas
 
     cfg = _advisor_config(provider, model)
     try:
-        with contextlib.closing(advisor_ask.connect_ro(_db_path(db))) as conn:
-            session_id = advisor_ask.resolve_session(conn, session)
-            context = advisor_ask.session_context(conn, session_id)
+        conn = advisor_ask.connect_ro(_db_path(db))
     except advisor_ask.SessionNotFound as e:
         typer.echo(str(e), err=True)
         raise typer.Exit(code=1) from e
-    try:
-        prompt = advisor_ask.build_prompt(question, context)
-    except ValueError as e:
-        typer.echo(str(e), err=True)
-        raise typer.Exit(code=2) from e
-    target = f"{cfg.provider} ({cfg.effective_base_url}, model {cfg.effective_model or 'not set'})"
-    if dry_run:
-        typer.echo(f"Would send to {target}:")
-        typer.echo(json.dumps(prompt.as_dict(), indent=2, ensure_ascii=False))
-        return
-    try:
-        p = build(cfg)
+    with contextlib.closing(conn):
+        try:
+            session_id = advisor_ask.resolve_session(conn, session)
+        except advisor_ask.SessionNotFound as e:
+            typer.echo(str(e), err=True)
+            raise typer.Exit(code=1) from e
+        if not question.strip():
+            typer.echo("Ask a question.", err=True)
+            raise typer.Exit(code=2)
+        target = (
+            f"{cfg.provider} ({cfg.effective_base_url}, model {cfg.effective_model or 'not set'})"
+        )
+        if dry_run:
+            context = ResultRedactor()(advisor_ask.session_context(conn, session_id))
+            prompt = advisor_ask.build_prompt(question, context)
+            typer.echo(f"Would send to {target}:")
+            first = {
+                "system": loop.SYSTEM_TOOLS if tools else prompt.system,
+                "messages": prompt.as_dict()["messages"],
+                "tools": [t["name"] for t in schemas()] if tools else [],
+            }
+            typer.echo(json.dumps(first, indent=2, ensure_ascii=False))
+            return
+        try:
+            p = build(cfg)
+        except ProviderError as e:
+            typer.echo(str(e), err=True)
+            raise typer.Exit(code=1) from e
         if cfg.provider != LOCAL:
             typer.echo(
-                f"Sending the question and a summary of session {session_id} (counts and "
-                f"vendor names, no URLs or IDs) to {target}.",
+                f"Sending the question, a summary of session {session_id} and redacted tool "
+                f"results to {target}.",
                 err=True,
             )
-        reply = advisor_ask.ask(p, prompt, cfg.max_tokens)
-    except ProviderError as e:
-        typer.echo(str(e), err=True)
-        raise typer.Exit(code=1) from e
-    if reply.refused:
-        typer.echo(f"{reply.model} declined to answer ({reply.stop_reason}).", err=True)
+        ctx = ToolContext(conn, session_id)
+
+        def show(step: loop.Step) -> None:
+            args = json.dumps(step.arguments, ensure_ascii=False) if step.arguments else ""
+            mark = "" if step.ok else "  (error)"
+            typer.echo(f"  > {step.tool} {args}{mark}", err=True)
+
+        try:
+            answer = loop.run(
+                p, question, ctx, max_tokens=cfg.max_tokens, max_steps=max_steps,
+                use_tools=tools, on_step=show,
+            )  # fmt: skip
+        except ProviderError as e:
+            typer.echo(str(e), err=True)
+            raise typer.Exit(code=1) from e
+    try:
+        loop.save_history(answer, question, cfg.provider)
+    except OSError as e:
+        typer.echo(f"(Couldn't save the Advisor history: {e})", err=True)
+    if answer.stop == "refused":
+        typer.echo(f"{answer.model} declined to answer.", err=True)
         raise typer.Exit(code=1)
-    typer.echo(reply.text.strip())
-    if reply.stop_reason in {"max_tokens", "length"}:
+    typer.echo(answer.text)
+    if answer.stop == "cut_off":
         typer.echo("(The answer was cut off at max_tokens; raise it in advisor.yaml.)", err=True)
+    elif answer.stop == "step_limit":
+        typer.echo(f"(Stopped after {max_steps} steps.)", err=True)
 
 
 advisor_app = typer.Typer(help="Set up and test the Advisor's model provider.")

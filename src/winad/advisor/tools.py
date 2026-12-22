@@ -1,0 +1,572 @@
+"""The Advisor's tools: read-only questions over one stored session (milestone A1).
+
+Every tool reads the store through a read-only connection and returns plain JSON. The loop
+passes each result through `ResultRedactor` before it goes to a model. Tools take an optional
+`session`; without it they use the session the question is about.
+
+Adding a tool: write `_name(ctx, **args)`, then add a `Tool` to `TOOLS` with its schema.
+"""
+
+from __future__ import annotations
+
+import sqlite3
+import statistics
+from collections import Counter
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlsplit
+
+from winad.core.classifier import Classifier
+from winad.core.outcome import FAILED_SQL
+
+MAX_ROWS = 50
+LIST_LIMIT = 12  # list items kept per level when compacting big structures
+# Keys of auction structures that only matter to the waterfall drawing.
+_AUCTION_DROP = frozenset({"first", "init", "end", "events", "raw", "request", "requests", "row"})
+
+
+class ToolError(Exception):
+    """Bad arguments or nothing to answer with; the message goes back to the model."""
+
+
+@dataclass
+class ToolContext:
+    db: sqlite3.Connection
+    session_id: int
+    classifier: Classifier = field(default_factory=Classifier.load_default)
+    _data: dict[int, Any] = field(default_factory=dict)
+    _auctions: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
+
+    @classmethod
+    def open(
+        cls, db_path: Path, session_id: int, classifier: Classifier | None = None
+    ) -> ToolContext:
+        from winad.advisor.ask import connect_ro
+
+        return cls(connect_ro(db_path), session_id, classifier or Classifier.load_default())
+
+    def close(self) -> None:
+        self.db.close()
+
+    def session(self, value: Any) -> int:
+        sid = self.session_id if value is None else int(value)
+        if self.db.execute("SELECT 1 FROM sessions WHERE id = ?", (sid,)).fetchone() is None:
+            raise ToolError(f"No session {sid}. list_sessions shows the ones there are.")
+        return sid
+
+    def data(self, sid: int) -> Any:
+        from winad.analysis.checks import SessionData
+
+        if sid not in self._data:
+            self._data[sid] = SessionData.from_db(self.db, sid, self.classifier)
+        return self._data[sid]
+
+    def auctions(self, sid: int) -> list[dict[str, Any]]:
+        from winad.analysis.auctions import stitch_session
+
+        if sid not in self._auctions:
+            self._auctions[sid] = stitch_session(self.db, sid, self.classifier)
+        return self._auctions[sid]
+
+    def started_at(self, sid: int) -> float:
+        row = self.db.execute("SELECT started_at FROM sessions WHERE id = ?", (sid,)).fetchone()
+        return float(row[0]) if row else 0.0
+
+
+def compact(
+    node: Any, limit: int = LIST_LIMIT, depth: int = 0, drop: frozenset[str] = frozenset()
+) -> Any:
+    """Shrink a big structure: lists cut to `limit` items (with a count of the rest),
+    nesting cut at depth 6."""
+    if depth > 6:
+        return "..."
+    if isinstance(node, dict):
+        return {
+            k: compact(v, limit, depth + 1, drop)
+            for k, v in node.items()
+            if k not in drop and v not in (None, [], {}, "")
+        }
+    if isinstance(node, list | tuple | set):
+        items = list(node)
+        out = [compact(v, limit, depth + 1, drop) for v in items[:limit]]
+        if len(items) > limit:
+            out.append(f"... {len(items) - limit} more")
+        return out
+    if isinstance(node, float):
+        return round(node, 4)
+    return node
+
+
+def _rows(cur: sqlite3.Cursor) -> list[dict[str, Any]]:
+    cols = [c[0] for c in cur.description]
+    return [dict(zip(cols, r, strict=True)) for r in cur.fetchall()]
+
+
+def _host_only(url: str | None) -> str | None:
+    """scheme://host/... for a request that isn't ad traffic."""
+    if not url:
+        return url
+    parts = urlsplit(url)
+    return f"{parts.scheme}://{parts.netloc}/..." if parts.netloc else "..."
+
+
+def _limit(value: Any, default: int = 20) -> int:
+    return max(1, min(MAX_ROWS, int(value or default)))
+
+
+# -- tools -----------------------------------------------------------------------------------
+
+
+def _list_sessions(ctx: ToolContext, limit: int | None = None) -> dict[str, Any]:
+    rows = _rows(
+        ctx.db.execute(
+            """SELECT s.id, s.profile, s.label, s.started_at, s.ended_at,
+                      (SELECT COUNT(*) FROM requests q JOIN runs u ON u.id = q.run_id
+                       WHERE u.session_id = s.id) AS requests
+               FROM sessions s ORDER BY s.id DESC LIMIT ?""",
+            (_limit(limit, 10),),
+        )
+    )
+    from winad.advisor.ask import _iso
+
+    for r in rows:
+        r["minutes"] = round((r["ended_at"] - r["started_at"]) / 60, 1) if r["ended_at"] else None
+        r["still_open"] = r["ended_at"] is None
+        r["started_at"], r["ended_at"] = _iso(r["started_at"]), _iso(r["ended_at"])
+    return {"current_session": ctx.session_id, "sessions": rows}
+
+
+def _session_summary(ctx: ToolContext, session: int | None = None) -> dict[str, Any]:
+    from winad.advisor.ask import session_context
+
+    return session_context(ctx.db, ctx.session(session))
+
+
+def _findings(
+    ctx: ToolContext,
+    session: int | None = None,
+    severity: str | None = None,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    from winad.analysis.findings import session_findings
+
+    sid = ctx.session(session)
+    result = session_findings(ctx.db, sid, ctx.classifier)
+    found = [f for f in result.findings if severity is None or f.severity == severity]
+    return {
+        "session": sid,
+        "total": len(found),
+        "by_severity": dict(Counter(f.severity for f in result.findings)),
+        "capture_trust": compact(result.trust),
+        "findings": [
+            compact(
+                {
+                    "finding": f.id,
+                    "severity": f.severity,
+                    "title": f.title,
+                    "detail": f.detail,
+                    "next_action": f.next_action,
+                    "confidence": f.confidence,
+                    "evidence": f.evidence,
+                    "impact": f.impact,
+                    "auction": f.auction,
+                },
+                limit=6,
+            )
+            for f in found[: _limit(limit)]
+        ],
+    }
+
+
+def _list_auctions(
+    ctx: ToolContext,
+    session: int | None = None,
+    filter: str | None = None,
+    limit: int | None = None,
+) -> dict[str, Any]:
+    from winad.analysis.auctions import list_row
+    from winad.api.routes.auctions import compile_filter
+
+    sid = ctx.session(session)
+    t0 = ctx.started_at(sid)
+    rows = [list_row(a) for a in ctx.auctions(sid)]
+    match, errors, terms = compile_filter(filter or "", ctx.classifier.resolve)
+    matched = [r for r in rows if match(r)]
+    items = []
+    for r in matched[: _limit(limit)]:
+        items.append(
+            compact(
+                {
+                    "id": r["id"],
+                    "n": r["n"],
+                    "seconds_in": round(r["time"] - t0, 1) if r["time"] else None,
+                    "confidence": r["confidence"],
+                    "ad_units": [u["code"] or u["gpt_path"] for u in r["ad_units"]],
+                    "timeout_ms": r["timeout_ms"],
+                    "duration_ms": r["duration_ms"],
+                    "asked": r["asked"],
+                    "responded": r["responded"],
+                    "bids": r["bids"],
+                    "timed_out": r["timed_out"],
+                    "late": r["late"],
+                    "top_bid": r["top_bid"],
+                    "winner": r["winner"],
+                    "result": r["result"],
+                    "gam": r["gam"],
+                    "rendered": r["rendered"],
+                },
+                limit=8,
+            )
+        )
+    return {
+        "session": sid,
+        "filter": filter or "",
+        "filter_errors": [e.as_dict() for e in errors],
+        "total": len(matched),
+        "all_auctions": len(rows),
+        "wins": sum(r["wins"] for r in matched),
+        "items": items,
+        "note": "Filter fields: bidder: vendor: unit: is:won|timeout|late|rendered|viewable|gam|inferred|hook cpm>N",
+    }
+
+
+def _auction_detail(
+    ctx: ToolContext, auction_id: str, session: int | None = None
+) -> dict[str, Any]:
+    sid = ctx.session(session)
+    auctions = ctx.auctions(sid)
+    for a in auctions:
+        if a["id"] == auction_id or str(a.get("n")) == auction_id:
+            out = compact(a, limit=LIST_LIMIT, drop=_AUCTION_DROP)
+            t0 = ctx.started_at(sid)
+            if a.get("time"):
+                out["seconds_in"] = round(a["time"] - t0, 1)
+            return {"session": sid, "auction": out}
+    raise ToolError(f"No auction {auction_id!r} in session {sid}; list_auctions gives the ids.")
+
+
+def _search_requests(
+    ctx: ToolContext, query: str = "", session: int | None = None, limit: int | None = None
+) -> dict[str, Any]:
+    from winad.core.query import compile_query
+
+    sid = ctx.session(session)
+    compiled = compile_query(query, ctx.classifier.resolve)
+    base = f"FROM requests q JOIN runs u ON u.id = q.run_id WHERE u.session_id = ? AND ({compiled.where})"
+    args = [sid, *compiled.params]
+    total = ctx.db.execute(f"SELECT COUNT(*) {base}", args).fetchone()[0]
+    by = {
+        name: {
+            str(k): n
+            for k, n in ctx.db.execute(
+                f"SELECT {expr}, COUNT(*) {base} GROUP BY 1 ORDER BY 2 DESC LIMIT 10", args
+            ).fetchall()
+        }
+        for name, expr in (
+            ("by_vendor", "COALESCE(q.vendor, 'unclassified')"),
+            ("by_host", "q.host"),
+            ("by_status", "COALESCE(CAST(q.status AS TEXT), q.outcome, 'none')"),
+        )
+    }
+    failed = ctx.db.execute(f"SELECT COUNT(*) {base} AND {FAILED_SQL}", args).fetchone()[0]
+    t0 = ctx.started_at(sid)
+    rows = _rows(
+        ctx.db.execute(
+            f"""SELECT q.wall_time, q.method, q.url, q.vendor, q.category, q.resource_type,
+                       q.status, q.outcome, q.error_text, q.duration_ms {base}
+                ORDER BY q.wall_time, q.id LIMIT ?""",
+            [*args, _limit(limit)],
+        )
+    )
+    for r in rows:
+        r["seconds_in"] = round(r.pop("wall_time") - t0, 2) if r.get("wall_time") else None
+        if not r["vendor"]:
+            # The app's own traffic: its paths name the user's games, follows and the like.
+            r["url"] = _host_only(r["url"])
+        if r["duration_ms"] is not None:
+            r["duration_ms"] = round(r["duration_ms"])
+    return {
+        "session": sid,
+        "query": query,
+        "query_errors": [e.as_dict() for e in compiled.errors],
+        "total": total,
+        "failed": failed,
+        **by,
+        "first_rows": [compact(r) for r in rows],
+        "note": "Query fields: vendor: bidder: cat: host: path: method: status: type: ms>N is:failed|declined|adctx|bid; -term negates",
+    }
+
+
+def _prebid_info(ctx: ToolContext, session: int | None = None) -> dict[str, Any]:
+    from winad.analysis.checks import hook_counts
+
+    sid = ctx.session(session)
+    versions = _rows(
+        ctx.db.execute(
+            """SELECT e.library, e.library_version AS version, COUNT(DISTINCT e.instance) AS instances,
+                      COUNT(*) AS events
+               FROM ad_events e JOIN runs u ON u.id = e.run_id
+               WHERE u.session_id = ? GROUP BY 1, 2 ORDER BY 1, 2""",
+            (sid,),
+        )
+    )
+    config_row = ctx.db.execute(
+        """SELECT e.payload FROM ad_events e JOIN runs u ON u.id = e.run_id
+           WHERE u.session_id = ? AND e.library = 'prebid' AND e.type = 'instance'
+           ORDER BY e.wall_time DESC, e.id DESC LIMIT 1""",
+        (sid,),
+    ).fetchone()
+    config = None
+    if config_row and config_row[0]:
+        import json
+
+        try:
+            config = (json.loads(config_row[0]) or {}).get("data")
+        except ValueError:
+            config = None
+    auctions = ctx.auctions(sid)
+    timeouts = Counter(a.get("timeout_ms") for a in auctions if a.get("timeout_ms"))
+    counts = {name: c.as_counts() for name, c in sorted(hook_counts(ctx.data(sid)).items())}
+    return {
+        "session": sid,
+        "libraries": versions,
+        "prebid_config": compact(config, limit=20) if config else None,
+        "auction_timeouts_ms": {str(k): n for k, n in timeouts.most_common()},
+        "auctions": {
+            "total": len(auctions),
+            "hook": sum(a.get("confidence") == "hook" for a in auctions),
+            "inferred": sum(a.get("confidence") == "inferred" for a in auctions),
+        },
+        "bidders_by_vendor": {
+            v: {k.removeprefix("hook_"): n for k, n in c.items() if n} for v, c in counts.items()
+        },
+    }
+
+
+def _vendor_activity(ctx: ToolContext, name: str, session: int | None = None) -> dict[str, Any]:
+    from winad.analysis.checks import vendor
+
+    sid = ctx.session(session)
+    names = ctx.classifier.resolve(name)
+    if not names:
+        close = [v for v in ctx.classifier.vendors() if name.lower()[:4] in v.lower()][:10]
+        raise ToolError(
+            f"No vendor matches {name!r}. Try part of a name or a Prebid bidder code."
+            + (f" Close: {', '.join(close)}." if close else "")
+        )
+    data = ctx.data(sid)
+    out = []
+    for n in names[:3]:
+        rules = [r for r in ctx.classifier.rules if r.vendor == n]
+        out.append(
+            {
+                "rules": {
+                    "category": rules[0].category if rules else None,
+                    "host_suffix": sorted({h for r in rules for h in r.host_suffix}),
+                    "host_contains": sorted({h for r in rules for h in r.host_contains}),
+                    "path_contains": sorted({p for r in rules for p in r.path_contains}),
+                    "bidder_codes": sorted(
+                        c for c, v in ctx.classifier.bidder_codes.items() if v == n
+                    ),
+                },
+                "activity": compact(vendor(data, n), limit=8),
+            }
+        )
+    return {"session": sid, "query": name, "matches": names, "vendors": out}
+
+
+def _classify_host(ctx: ToolContext, host: str, session: int | None = None) -> dict[str, Any]:
+    sid = ctx.session(session)
+    host = host.strip().lower().removeprefix("https://").removeprefix("http://").split("/")[0]
+    if not host:
+        raise ToolError("Give a host name, such as c.amazon-adsystem.com.")
+    m = ctx.classifier.classify(f"https://{host}/")
+    seen = _rows(
+        ctx.db.execute(
+            f"""SELECT q.vendor, q.category, COUNT(*) AS requests, SUM({FAILED_SQL}) AS failed
+                FROM requests q JOIN runs u ON u.id = q.run_id
+                WHERE u.session_id = ? AND q.host = ? GROUP BY 1, 2""",
+            (sid, host),
+        )
+    )
+    return {
+        "session": sid,
+        "host": host,
+        "rule": {"vendor": m.vendor, "category": m.category} if m else None,
+        "ignored": ctx.classifier.is_ignored(host),
+        "in_session": seen,
+        "note": "The rule shown is for the host's root path; some vendors are told apart by path.",
+    }
+
+
+def _floors(
+    ctx: ToolContext, session: int | None = None, vendor: str | None = None
+) -> dict[str, Any]:
+    sid = ctx.session(session)
+    data = ctx.data(sid)
+    wanted = set(ctx.classifier.resolve(vendor)) if vendor else None
+    if vendor and not wanted:
+        raise ToolError(f"No vendor matches {vendor!r}.")
+    per: dict[str, list[float]] = {}
+    requests: Counter[str] = Counter()
+    for p in data.p("bid_request"):
+        v = p["vendor"] or "?"
+        if wanted is not None and v not in wanted:
+            continue
+        requests[v] += 1
+        floors = [f for f in p["data"].get("floors") or [] if isinstance(f, int | float)]
+        if floors:
+            per.setdefault(v, []).extend(floors)
+    out = []
+    for v, n in requests.most_common():
+        values = per.get(v, [])
+        out.append(
+            {
+                "vendor": v,
+                "bid_requests": n,
+                "floor_values_seen": len(values),
+                "min": min(values) if values else None,
+                "median": round(statistics.median(values), 4) if values else None,
+                "max": max(values) if values else None,
+                "distinct": sorted(set(values))[:10],
+            }
+        )
+    return {
+        "session": sid,
+        "vendors": out,
+        "note": (
+            "Floors are read from bid request bodies (bidfloor/floor), per request, in the "
+            "request's currency. They are not yet kept per ad unit."
+        ),
+    }
+
+
+def _ids_and_consent(ctx: ToolContext, session: int | None = None) -> dict[str, Any]:
+    from winad.analysis.checks import ids
+
+    sid = ctx.session(session)
+    data = ctx.data(sid)
+    result = ids(data)
+    gam = data.p("gam_request")
+    consent: Counter[str] = Counter()
+    for p in gam:
+        d = p["data"]
+        for k, v in (d.get("consent") or {}).items():
+            consent[f"{k}={v}"] += 1
+        consent["has_gdpr_consent"] += int(bool(d.get("has_gdpr_consent")))
+        consent["has_gpp"] += int(bool(d.get("has_gpp")))
+    return {
+        "session": sid,
+        "id_sources_share_of_bid_requests": result["overall"],
+        "providers": result["providers"],
+        "bidders": compact(result["bidders"], limit=15),
+        "gam_requests": len(gam),
+        "gam_consent_signals": dict(consent.most_common()),
+        "note": "Shares are of bid requests carrying each ID source. ID values are never shown.",
+    }
+
+
+# -- registry ---------------------------------------------------------------------------------
+
+SESSION = {"type": "integer", "description": "Session id (default: the session being asked about)"}
+LIMIT = {"type": "integer", "description": f"Rows to return, 1-{MAX_ROWS} (default 20)"}
+
+
+@dataclass(frozen=True)
+class Tool:
+    name: str
+    description: str
+    properties: dict[str, dict[str, Any]]
+    handler: Callable[..., dict[str, Any]]
+    required: tuple[str, ...] = ()
+
+    def schema(self) -> dict[str, Any]:
+        return {
+            "name": self.name,
+            "description": self.description,
+            "input_schema": {
+                "type": "object",
+                "properties": self.properties,
+                "required": list(self.required),
+                "additionalProperties": False,
+            },
+        }
+
+
+TOOLS: tuple[Tool, ...] = (
+    Tool("list_sessions", "Recent capture sessions: id, app profile, start time, length, request count.",
+         {"limit": LIMIT}, _list_sessions),
+    Tool("session_summary", "Aggregate summary of a session: requests, ad requests, failures, ad library versions, Prebid event counts, bidders, vendors by request count.",
+         {"session": SESSION}, _session_summary),
+    Tool("findings", "WinAd's ranked findings for a session (problems and insights), with evidence, impact and the suggested next step, plus how far the capture can be trusted.",
+         {"session": SESSION, "severity": {"type": "string", "enum": ["critical", "warn", "info", "insight"]}, "limit": LIMIT},
+         _findings),
+    Tool("list_auctions", "Prebid auctions in a session (from hooks, or inferred from traffic), newest last, with an optional filter such as 'bidder:amazon is:timeout' or 'cpm>1'.",
+         {"session": SESSION, "filter": {"type": "string", "description": "Auctions filter: bidder: vendor: unit: is:won|timeout|late|rendered|viewable|gam|inferred|hook cpm>N"}, "limit": LIMIT},
+         _list_auctions),
+    Tool("auction_detail", "One auction in full: ad units, each bidder's request, bids, outcome and timing, Prebid Server calls, GAM targeting and notes.",
+         {"auction_id": {"type": "string", "description": "Auction id from list_auctions, or its number n"}, "session": SESSION},
+         _auction_detail, ("auction_id",)),
+    Tool("search_requests", "Network requests matching a query (the Requests screen's language), with totals by vendor, host and status, and the first rows. Example queries: 'host:amazon-adsystem', 'vendor:magnite is:failed', 'cat:ssp ms>1000', 'is:bid'.",
+         {"query": {"type": "string", "description": "vendor: bidder: cat: host: path: method: status: type: ms>N is:failed|declined|adctx|bid; -term negates; empty for all"}, "session": SESSION, "limit": LIMIT},
+         _search_requests),
+    Tool("prebid_info", "Prebid.js and GPT versions and instances, the Prebid config WinAd saw (timeouts, price granularity, consent and user ID modules, s2s), auction timeouts, and per-bidder hook counts.",
+         {"session": SESSION}, _prebid_info),
+    Tool("vendor_activity", "Everything one vendor did in a session (direct bid requests, Prebid hook counts, Prebid Server seat, buying through others, syncs) with a verdict, plus the vendor's WinAd rules (hosts, bidder codes). Takes a vendor name or a bidder code.",
+         {"name": {"type": "string", "description": "Vendor name or bidder code, e.g. amazon, ix, Magnite"}, "session": SESSION},
+         _vendor_activity, ("name",)),
+    Tool("classify_host", "Which vendor and category WinAd's rules give a host, and that host's requests in the session.",
+         {"host": {"type": "string"}, "session": SESSION}, _classify_host, ("host",)),
+    Tool("floors", "Price floors seen in bid requests, by vendor: min, median, max and distinct values.",
+         {"session": SESSION, "vendor": {"type": "string", "description": "Only this vendor (name or bidder code)"}},
+         _floors),
+    Tool("ids_and_consent", "Which user ID sources (ID5, RampID, UID2, ...) bid requests carried, overall and per bidder, and the consent signals GAM requests carried. Never ID values.",
+         {"session": SESSION}, _ids_and_consent),
+)  # fmt: skip
+BY_NAME = {t.name: t for t in TOOLS}
+
+
+def schemas() -> list[dict[str, Any]]:
+    return [t.schema() for t in TOOLS]
+
+
+def _check_args(tool: Tool, args: Any) -> dict[str, Any]:
+    if not isinstance(args, dict):
+        raise ToolError("Arguments must be a JSON object.")
+    unknown = set(args) - set(tool.properties)
+    if unknown:
+        raise ToolError(f"Unknown arguments: {', '.join(sorted(unknown))}.")
+    for name in tool.required:
+        if args.get(name) in (None, ""):
+            raise ToolError(f"{name} is required.")
+    out: dict[str, Any] = {}
+    for name, value in args.items():
+        if value is None:
+            continue
+        spec = tool.properties[name]
+        kind = spec.get("type")
+        if kind == "integer":
+            if isinstance(value, bool) or not isinstance(value, int | str):
+                raise ToolError(f"{name} must be a whole number.")
+            try:
+                value = int(value)
+            except ValueError:
+                raise ToolError(f"{name} must be a whole number.") from None
+        elif kind == "string":
+            if not isinstance(value, str | int | float) or isinstance(value, bool):
+                raise ToolError(f"{name} must be text.")
+            value = str(value)[:500]
+        if "enum" in spec and value not in spec["enum"]:
+            raise ToolError(f"{name} must be one of {', '.join(spec['enum'])}.")
+        out[name] = value
+    return out
+
+
+def run(ctx: ToolContext, name: str, args: Any) -> dict[str, Any]:
+    """Run a tool. Raises ToolError for anything the model can fix."""
+    tool = BY_NAME.get(name)
+    if tool is None:
+        raise ToolError(f"No tool {name!r}. Tools: {', '.join(BY_NAME)}.")
+    return tool.handler(ctx, **_check_args(tool, args))

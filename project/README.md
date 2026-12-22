@@ -14,7 +14,7 @@ links here; it stays short and holds only north-star instructions.
 | [phase-2-explore.md](phase-2-explore.md) | Built; live acceptance pending | Phase 2: checks, hooks, parsers, creatives, HAR, report |
 | [ui-ux-spec.md](ui-ux-spec.md) | UI Phase I built; II not started | UI/UX for the WinAd terminal: screens, findings-first Brief, UI Phase I (five screens) and II; mockups in [ui/canvases](ui/canvases/README.md) |
 | [ui-phase-1.md](ui-phase-1.md) | Built | UI Phase I build plan: decisions, file ownership for parallel agents, U0 as built (API endpoints, adding routes and screens, dev mode) |
-| [advisor.md](advisor.md) | A0 built; A1-A6 not started | Advisor: plain-language questions, providers (local default, your own key, SSO later), tools, privacy, milestones |
+| [advisor.md](advisor.md) | A0-A1 built; A2-A6 not started | Advisor: plain-language questions, providers (local default, your own key, SSO later), tools, privacy, milestones |
 | [enrichment.md](enrichment.md) | E1-E3 built; E4-E6 not started | Optional enrichment: scope rules, sources, reference format, name mapping, milestones |
 | [code-review-2026-12-05.md](code-review-2026-12-05.md) | Open | First full code review: findings ranked P1 to P3, with fixes |
 | [reference/aditude-insights-api.md](reference/aditude-insights-api.md) | Reference | Aditude Insights API v2: endpoints, params, metrics, dimensions (text of `aditude_api_docs.pdf`) |

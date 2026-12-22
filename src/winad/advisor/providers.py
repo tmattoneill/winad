@@ -12,6 +12,7 @@ setup can never send a session to the cloud by mistake.
 from __future__ import annotations
 
 import ipaddress
+import json
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
@@ -56,11 +57,38 @@ class Message:
 
 
 @dataclass(frozen=True)
+class ToolCall:
+    id: str
+    name: str
+    arguments: Any  # parsed JSON; anything but a dict is refused by the tool runner
+    error: str | None = None  # arguments that weren't valid JSON
+
+
+@dataclass(frozen=True)
+class ToolResult:
+    call_id: str
+    name: str
+    content: str
+    is_error: bool = False
+
+
+@dataclass(frozen=True)
+class ToolResults:
+    """The answers to one assistant turn's tool calls, sent back together."""
+
+    results: list[ToolResult]
+
+
+@dataclass(frozen=True)
 class Reply:
     text: str
     model: str
     stop_reason: str | None = None
     usage: dict[str, Any] = field(default_factory=dict)
+    tool_calls: list[ToolCall] = field(default_factory=list)
+    # The provider's own assistant message, sent back unchanged on the next turn (Anthropic
+    # thinking blocks must be passed back exactly as they came).
+    raw: Any = field(default=None, repr=False)
 
     @property
     def refused(self) -> bool:
@@ -76,12 +104,26 @@ class CheckResult:
     error: str | None = None
 
 
+# One turn of a conversation: a user or assistant text, an assistant reply (with any tool
+# calls), or the tool results that answer it.
+Item = Message | Reply | ToolResults
+
+
 class Provider(Protocol):
     name: str
     model: str | None
     base_url: str
+    sent: list[dict[str, Any]]
 
     def chat(self, system: str, messages: list[Message], max_tokens: int) -> Reply: ...
+
+    def complete(
+        self,
+        system: str,
+        items: list[Item],
+        max_tokens: int,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> Reply: ...
 
     def check(self) -> CheckResult: ...
 
@@ -136,6 +178,8 @@ class _Base:
     credential: Credential | None
     transport: Transport
     timeout: float
+    # Every request body sent, in order (the "sent" panel; tests check nothing private).
+    sent: list[dict[str, Any]] = field(default_factory=list)
 
     @property
     def _secret(self) -> str | None:
@@ -145,6 +189,8 @@ class _Base:
         self, method: str, path: str, payload: Any, headers: dict[str, str], timeout: float
     ) -> Any:
         body = json_body(payload) if payload is not None else None
+        if payload is not None:
+            self.sent.append({"url": self.base_url + path, "body": payload})
         if body is not None:
             headers = {**headers, "Content-Type": "application/json"}
         resp = self.transport(HttpRequest(method, self.base_url + path, headers, body), timeout)
@@ -178,6 +224,18 @@ class _Base:
 
     _models_path = "/models"
 
+    def chat(self, system: str, messages: list[Message], max_tokens: int) -> Reply:
+        return self.complete(system, list(messages), max_tokens)
+
+    def complete(
+        self,
+        system: str,
+        items: list[Item],
+        max_tokens: int,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> Reply:
+        raise NotImplementedError
+
     def check(self) -> CheckResult:
         """Is the provider reachable and the key accepted? Lists models; costs no tokens."""
         try:
@@ -202,27 +260,62 @@ class OpenAICompatible(_Base):
     def _headers(self) -> dict[str, str]:
         return {"Authorization": f"Bearer {self._secret}"} if self._secret else {}
 
-    def chat(self, system: str, messages: list[Message], max_tokens: int) -> Reply:
+    def complete(
+        self,
+        system: str,
+        items: list[Item],
+        max_tokens: int,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> Reply:
         model = self._need_model()
         # OpenAI's newer models take max_completion_tokens; local servers know max_tokens.
         limit = "max_completion_tokens" if self.name == OPENAI else "max_tokens"
-        payload = {
-            "model": model,
-            "messages": [{"role": "system", "content": system}]
-            + [{"role": m.role, "content": m.content} for m in messages],
-            limit: max_tokens,
-        }
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
+        for item in items:
+            if isinstance(item, Message):
+                messages.append({"role": item.role, "content": item.content})
+            elif isinstance(item, Reply):
+                messages.append(item.raw or {"role": "assistant", "content": item.text})
+            else:
+                messages += [
+                    {"role": "tool", "tool_call_id": r.call_id, "content": r.content}
+                    for r in item.results
+                ]
+        payload: dict[str, Any] = {"model": model, "messages": messages, limit: max_tokens}
+        if tools:
+            payload["tools"] = [
+                {
+                    "type": "function",
+                    "function": {
+                        "name": t["name"],
+                        "description": t["description"],
+                        "parameters": t["input_schema"],
+                    },
+                }
+                for t in tools
+            ]
         data = self._send("POST", "/chat/completions", payload, self._headers(), self.timeout)
         try:
             choice = data["choices"][0]
-            text = choice["message"].get("content") or ""
+            message = choice["message"]
+            text = message.get("content") or ""
         except (KeyError, IndexError, TypeError, AttributeError) as e:
             raise ProviderError(f"{self.name}: the answer had an unexpected shape.") from e
+        calls = []
+        raw_calls = message.get("tool_calls") or []
+        for i, c in enumerate(raw_calls):
+            fn = (c or {}).get("function") or {}
+            calls.append(_openai_call(str(c.get("id") or f"call_{i}"), fn))
+        raw: dict[str, Any] = {"role": "assistant", "content": text or None}
+        if raw_calls:
+            raw["tool_calls"] = raw_calls
         return Reply(
             text=text,
             model=str(data.get("model") or model),
             stop_reason=choice.get("finish_reason"),
             usage=dict(data.get("usage") or {}),
+            tool_calls=calls,
+            raw=raw,
         )
 
 
@@ -255,15 +348,51 @@ class AnthropicMessages(_Base):
             after = str(data["last_id"])
         return sorted(models)
 
-    def chat(self, system: str, messages: list[Message], max_tokens: int) -> Reply:
+    def complete(
+        self,
+        system: str,
+        items: list[Item],
+        max_tokens: int,
+        tools: list[dict[str, Any]] | None = None,
+    ) -> Reply:
         model = self._need_model()
         headers = self._headers()
+        messages: list[dict[str, Any]] = []
+        for item in items:
+            if isinstance(item, Message):
+                messages.append({"role": item.role, "content": item.content})
+            elif isinstance(item, Reply):
+                messages.append({"role": "assistant", "content": item.raw or item.text})
+            else:
+                messages.append(
+                    {
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "tool_result",
+                                "tool_use_id": r.call_id,
+                                "content": r.content,
+                                **({"is_error": True} if r.is_error else {}),
+                            }
+                            for r in item.results
+                        ],
+                    }
+                )
         payload: dict[str, Any] = {
             "model": model,
             "max_tokens": max_tokens,
             "system": system,
-            "messages": [{"role": m.role, "content": m.content} for m in messages],
+            "messages": messages,
         }
+        if tools:
+            payload["tools"] = [
+                {
+                    "name": t["name"],
+                    "description": t["description"],
+                    "input_schema": t["input_schema"],
+                }
+                for t in tools
+            ]
         if model in FALLBACK_MODELS:
             headers["anthropic-beta"] = FALLBACK_BETA
             payload["fallbacks"] = "default"
@@ -271,17 +400,32 @@ class AnthropicMessages(_Base):
         content = data.get("content") if isinstance(data, dict) else None
         if not isinstance(content, list):
             raise ProviderError(f"{self.name}: the answer had an unexpected shape.")
-        text = "".join(
-            str(b.get("text", ""))
-            for b in content
-            if isinstance(b, dict) and b.get("type") == "text"
-        )
+        blocks = [b for b in content if isinstance(b, dict)]
+        text = "".join(str(b.get("text", "")) for b in blocks if b.get("type") == "text")
+        calls = [
+            ToolCall(str(b.get("id")), str(b.get("name")), b.get("input"))
+            for b in blocks
+            if b.get("type") == "tool_use"
+        ]
         return Reply(
             text=text,
             model=str(data.get("model") or model),
             stop_reason=data.get("stop_reason"),
             usage=dict(data.get("usage") or {}),
+            tool_calls=calls,
+            raw=content,
         )
+
+
+def _openai_call(call_id: str, fn: dict[str, Any]) -> ToolCall:
+    name = str(fn.get("name") or "")
+    raw = fn.get("arguments")
+    if isinstance(raw, dict):  # some local servers send an object, not a JSON string
+        return ToolCall(call_id, name, raw)
+    try:
+        return ToolCall(call_id, name, json.loads(raw or "{}"))
+    except (TypeError, ValueError):
+        return ToolCall(call_id, name, None, "The arguments were not valid JSON.")
 
 
 Lookup = Callable[[str], tuple[str | None, str | None]]
