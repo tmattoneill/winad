@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { fmtCompact } from "../components/format";
 import { auctionsTitle, useShellCounts, type ShellCounts } from "./counts";
 import { HIDDEN_SCREENS, SCREENS } from "./screens";
@@ -46,11 +46,15 @@ function remember(key: string, value: string) {
   try { localStorage.setItem(key, value); } catch { /* Private browsing */ }
 }
 
+function watchWidth(update: () => void) {
+  window.addEventListener("resize", update);
+  return () => window.removeEventListener("resize", update);
+}
+
 export default function Nav() {
-  const [compact, setCompact] = useState(() => {
-    const saved = preference("ys.nav");
-    return saved === null ? window.innerWidth <= 1350 : saved === "compact";
-  });
+  const [layout, setLayout] = useState(() => preference("ys.nav"));
+  const narrow = useSyncExternalStore(watchWidth, () => window.innerWidth <= 1350);
+  const compact = layout === null ? narrow : layout === "compact";
   const [light, setLight] = useState(() => preference("ys.theme") === "light");
   const admin = useScope((s) => s.admin);
   const current = useScope((s) => s.screen);
@@ -63,8 +67,9 @@ export default function Nav() {
     <nav className={`shell-nav${compact ? " compact" : ""}${light ? " paper" : ""}`} aria-label="Screens">
       <button className="wordmark" title="Toggle sidebar" aria-label="Toggle sidebar"
         aria-expanded={!compact} onClick={() => {
-          remember("ys.nav", compact ? "full" : "compact");
-          setCompact(!compact);
+          const next = compact ? "full" : "compact";
+          remember("ys.nav", next);
+          setLayout(next);
         }}>
         <img src={`./brand/symbol-${light ? "ink" : "reverse"}.svg`} alt="" />
         <span>YieldScope</span>
@@ -84,7 +89,7 @@ export default function Nav() {
         );
       })}
       <div className="nav-foot">
-        <button className="nav-item" title="Switch theme" aria-label="Switch theme"
+        <button className="nav-item" title={light ? "Switch to dark theme" : "Switch to light theme"} aria-label="Switch theme"
           onClick={() => {
             remember("ys.theme", light ? "dark" : "light");
             setLight(!light);
@@ -95,6 +100,7 @@ export default function Nav() {
         <div>
           <a
             aria-label="Admin" href="#/admin/keys"
+            aria-current={admin && admin !== "rules" ? "page" : undefined}
             className={admin && admin !== "rules" ? "ok" : undefined}
             title="API keys, bidder codes, vendor rules, enrichment"
             onClick={(e) => {
@@ -108,6 +114,7 @@ export default function Nav() {
         <div>
           <a
             aria-label="Rules" href="#/admin/rules"
+            aria-current={admin === "rules" ? "page" : undefined}
             className={admin === "rules" ? "ok" : undefined}
             title="Vendor rules and ignored hosts (Admin)"
             onClick={(e) => {

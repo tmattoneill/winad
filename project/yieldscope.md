@@ -22,7 +22,9 @@ Run `npm run dev` from `ui/` and open `/reference.html` for static synthetic
 component samples. The reference page is excluded from the production build.
 The sidebar symbol toggles labels. The theme button switches between Ink and
 Paper. Preferences use `ys.nav` and `ys.theme`. Narrow windows start collapsed
-when there is no saved preference.
+when there is no saved preference. Resizing to 1350 CSS pixels or narrower
+collapses the sidebar, and widening the window expands it again. Once you
+toggle the sidebar, your choice takes precedence across resizes and reloads.
 
 Build with `npm run build`. Serve with `uv run winad ui`. Check both themes at
 1280x720, 1440x900 and 1920x1080 and at 125% scaling. Open a finding, inspect

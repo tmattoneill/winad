@@ -51,6 +51,29 @@ function mount(path: string) {
   );
 }
 
+it("adapts the sidebar to resizing until the user chooses a layout", () => {
+  const initial = window.innerWidth;
+  function resize(width: number) {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: width });
+    fireEvent(window, new Event("resize"));
+  }
+  try {
+    resize(1440);
+    mount("/s/latest/brief");
+    const toggle = screen.getByRole("button", { name: "Toggle sidebar" });
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+    resize(1280);
+    expect(toggle.getAttribute("aria-expanded")).toBe("false");
+    fireEvent.click(toggle);
+    resize(1440);
+    resize(1280);
+    expect(toggle.getAttribute("aria-expanded")).toBe("true");
+  } finally {
+    resize(initial);
+    localStorage.removeItem("ys.nav");
+  }
+});
+
 it("remembers the workspace layout and keeps reserved screens out of navigation", () => {
   localStorage.setItem("ys.nav", "full");
   try {
