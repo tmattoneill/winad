@@ -82,10 +82,10 @@ claude.ai WinAd project; `project/plan.md` is the working summary.
 
 > **IMPORTANT:** When starting a new conversation, greet the user with a brief summary of the project context below — current focus, branch, and any active todos. Keep it to 2-3 sentences. Do not skip this greeting.
 
-**Current Focus:** Two lines of work. UI: YieldScope redesign merged to main (19 Dec); Codex is tidying it up on feat/next in C:\dev\winad (uncommitted). Advisor: A0 built and pushed on function/advisor (2e1f451, worktree C:\dev\winad-advisor): providers (local default, own Anthropic or OpenAI key), winad ask, winad advisor check. Next: try A0 against a real model, then A1 (read-only tools, redactor, tool loop). Plan: project/advisor.md.
+**Current Focus:** Two lines of work. UI: YieldScope tidy-up (sidebar follows window width) merged to main and pushed 23 Dec (905fa73); feat/next tracks origin. Advisor: A0 and A1 built and pushed on function/advisor (c327baf, worktree C:\dev\winad-advisor): providers, winad ask, winad advisor check, read-only tools, redaction, tool loop. Not merged to main. Next: try A0/A1 against a real model (Ollama Qwen2.5, Anthropic key, OpenAI key), then A2 (reference pack). Plan: project/advisor.md.
 
 **Branch:** `feat/next`
-**Last Updated:** 22/12/2026, 09:52:58
+**Last Updated:** 23/12/2026, 09:51:08
 
 ### Active Todos
 - [ ] [high] Smoke-test macOS launch path end-to-end now that feat/macos is merged (`main`)
@@ -94,7 +94,6 @@ claude.ai WinAd project; `project/plan.md` is the working summary.
 - [ ] [medium] Advisor A3: API route (SSE) and the Admin Advisor tab (add, test and remove a key) (`function/advisor`)
 - [ ] [medium] Advisor A4: the Advisor pane in the YieldScope template, both themes, vitest tests and a reference.html sample (`function/advisor`)
 - [ ] [medium] Advisor A2: reference pack and reference_search; floors per ad unit if missing (`function/advisor`)
-- [ ] [medium] Review and commit uncommitted changes (`feat/next`)
 - [ ] [low] Advisor A6 (later): SSO / OAuth sign-in (ant CLI token, then OIDC with PKCE for gateways, then OpenAI if supported) (`function/advisor`)
 - [ ] [low] Advisor A5: project/advisor.md, decisions.md, README Set up the Advisor section, version bump (`function/advisor`)
 
