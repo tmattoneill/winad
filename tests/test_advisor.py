@@ -316,7 +316,27 @@ def test_cli_dry_run_sends_nothing(tmp_path: Path, no_network: None) -> None:
     )
     assert out.exit_code == 0, out.output
     assert "Would send to anthropic" in out.output and "Why no Amazon bids?" in out.output
+    assert "leaves this machine" in out.output
     assert "SECRET" not in out.output
+
+
+def test_describe_dry_run_is_short_and_caps_long_lists() -> None:
+    context = {
+        "session": 18, "profile": "medal", "started_at": "2026-12-17T14:27:24Z",
+        "ended_at": "2026-12-17T14:32:12Z", "minutes": 4.8, "runs": 1, "app_versions": [],
+        "requests": 3812, "ad_requests": 3440, "failed_requests": 77,
+        "ad_libraries": ["prebid v11.43.0"], "prebid_events": {"bidWon": 5},
+        "prebid_bidders": [{"bidder": f"b{i}", "bids": i, "wins": 0} for i in range(9)],
+        "vendors_by_requests": [],
+    }  # fmt: skip
+    text = advisor_ask.describe_dry_run(
+        target="local (http://localhost:11434/v1, model m)", local=True, question=" Why? ",
+        context=context, system="x" * 1200, tool_names=["findings"],
+    )  # fmt: skip
+    assert "Question: Why?" in text and "3,812 requests, 3,440 ad requests, 77 failed" in text
+    assert "b5 5/0 and 3 more" in text and "b6" not in text
+    assert "app versions: none recorded" in text and "(1,200 characters)" in text
+    assert "Top vendors" not in text and len(text.splitlines()) < 25
 
 
 def test_cli_ask_without_a_key_fails_cleanly(tmp_path: Path, no_network: None) -> None:

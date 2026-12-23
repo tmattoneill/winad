@@ -482,4 +482,25 @@ def test_cli_dry_run_lists_tools(tmp_path: Path, no_network: None) -> None:
     db = tiny_store(tmp_path / "winad.db")
     out = CliRunner().invoke(app, ["ask", "q", "--dry-run", "--db", str(db)])
     assert out.exit_code == 0, out.output
-    assert '"search_requests"' in out.output and SECRETS[0] not in out.output
+    assert "Dry run: nothing was sent." in out.output
+    assert "Tools the model may call (11)" in out.output and "search_requests" in out.output
+    assert "stays on this machine" in out.output and "{" not in out.output
+    assert SECRETS[0] not in out.output
+
+
+def test_cli_dry_run_json_has_full_tool_schemas(tmp_path: Path, no_network: None) -> None:
+    db = tiny_store(tmp_path / "winad.db")
+    out = CliRunner().invoke(app, ["ask", "q", "--dry-run", "--json", "--db", str(db)])
+    assert out.exit_code == 0, out.output
+    first = json.loads(out.output)
+    assert first["provider"] == "local" and len(first["tools"]) == 11
+    assert all("name" in t and "input_schema" in t for t in first["tools"])
+    assert first["messages"][0]["role"] == "user" and SECRETS[0] not in out.output
+
+
+def test_cli_dry_run_without_tools_and_json_needs_dry_run(tmp_path: Path, no_network: None) -> None:
+    db = tiny_store(tmp_path / "winad.db")
+    out = CliRunner().invoke(app, ["ask", "q", "--dry-run", "--no-tools", "--db", str(db)])
+    assert out.exit_code == 0 and "Tools: none (--no-tools)" in out.output
+    out = CliRunner().invoke(app, ["ask", "q", "--json", "--db", str(db)])
+    assert out.exit_code == 2 and "--json only works with --dry-run" in out.output

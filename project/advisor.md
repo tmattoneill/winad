@@ -56,7 +56,7 @@ Status: A0 built (20 Dec) and A1 built (22 Dec) on `function/advisor`; A2-A6 not
 ## A0 as built (20 Dec)
 
 - `src/winad/advisor/`: `config.py` (`advisor.yaml`), `http.py` (standard-library transport; never follows a redirect), `providers.py` (`local`, `anthropic`, `openai`; a `Credential` is a key now or a token later), `ask.py` (session summary and prompt).
-- `winad ask "question" [--session N] [--provider P] [--model M] [--dry-run]`. A0 sends only an aggregate summary: counts, vendor names, Prebid versions, bidder bid and win counts. No URLs, hosts, IDs or bodies. `--dry-run` prints exactly what would be sent and sends nothing.
+- `winad ask "question" [--session N] [--provider P] [--model M] [--dry-run]`. A0 sends only an aggregate summary: counts, vendor names, Prebid versions, bidder bid and win counts. No URLs, hosts, IDs or bodies. `--dry-run` sends nothing and prints a short account of what would go: where to, the question, the redacted session summary, the tool names and the size of the instructions; add `--json` for the full first request, tool schemas included.
 - `winad advisor check` lists the provider's models (`GET /models`, no tokens used) and says whether the key and model work.
 - Defaults: `local` at `http://localhost:11434/v1` with `qwen2.5:7b-instruct`; Anthropic `claude-opus-5-5`; OpenAI has no default model (pick one from `advisor check`). `local` refuses any base URL that isn't loopback; cloud base URLs must be https.
 - Anthropic requests to models that take it carry the server-side refusal fallback (`fallbacks: "default"`, beta `server-side-fallback-2026-07-01`); a refusal is reported, not shown as an answer.

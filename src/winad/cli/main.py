@@ -1038,8 +1038,13 @@ def ask(
     ] = 8,
     dry_run: Annotated[
         bool,
+        typer.Option("--dry-run", help="Show what would be sent, and send nothing"),
+    ] = False,
+    as_json: Annotated[
+        bool,
         typer.Option(
-            "--dry-run", help="Show the first message that would be sent, and send nothing"
+            "--json",
+            help="With --dry-run: print the full first request (instructions, message, tools)",
         ),
     ] = False,
     db: DbOption = None,
@@ -1054,6 +1059,9 @@ def ask(
     from winad.advisor.redact import ResultRedactor
     from winad.advisor.tools import ToolContext, schemas
 
+    if as_json and not dry_run:
+        typer.echo("--json only works with --dry-run.", err=True)
+        raise typer.Exit(code=2)
     cfg = _advisor_config(provider, model)
     try:
         conn = advisor_ask.connect_ro(_db_path(db))
@@ -1075,13 +1083,29 @@ def ask(
         if dry_run:
             context = ResultRedactor()(advisor_ask.session_context(conn, session_id))
             prompt = advisor_ask.build_prompt(question, context)
-            typer.echo(f"Would send to {target}:")
-            first = {
-                "system": loop.SYSTEM_TOOLS if tools else prompt.system,
-                "messages": prompt.as_dict()["messages"],
-                "tools": [t["name"] for t in schemas()] if tools else [],
-            }
-            typer.echo(json.dumps(first, indent=2, ensure_ascii=False))
+            system = loop.SYSTEM_TOOLS if tools else prompt.system
+            tool_schemas = schemas() if tools else []
+            if as_json:
+                first = {
+                    "provider": cfg.provider,
+                    "base_url": cfg.effective_base_url,
+                    "model": cfg.effective_model,
+                    "system": system,
+                    "messages": prompt.as_dict()["messages"],
+                    "tools": tool_schemas,
+                }
+                typer.echo(json.dumps(first, indent=2, ensure_ascii=False))
+            else:
+                typer.echo(
+                    advisor_ask.describe_dry_run(
+                        target=target,
+                        local=cfg.provider == LOCAL,
+                        question=question,
+                        context=context,
+                        system=system,
+                        tool_names=[t["name"] for t in tool_schemas],
+                    )  # fmt: skip
+                )
             return
         try:
             p = build(cfg)

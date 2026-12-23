@@ -164,5 +164,66 @@ def build_prompt(question: str, context: dict[str, Any]) -> Prompt:
     return Prompt(SYSTEM, [Message("user", body)])
 
 
+DRY_RUN_TOP = 6
+
+
+def _top(items: list[dict[str, Any]], label: str, value: Any) -> str:
+    shown = [f"{item[label]} {value(item)}" for item in items[:DRY_RUN_TOP]]
+    more = len(items) - DRY_RUN_TOP
+    return ", ".join(shown) + (f" and {more} more" if more > 0 else "")
+
+
+def describe_dry_run(
+    *,
+    target: str,
+    local: bool,
+    question: str,
+    context: dict[str, Any],
+    system: str,
+    tool_names: list[str],
+) -> str:
+    """A short, readable account of what `winad ask` would send. Nothing here is sent."""
+    c = context
+    where = "stays on this machine" if local else "leaves this machine"
+    lines = [
+        "Dry run: nothing was sent.",
+        "",
+        f"Would send to {target}; this {where}.",
+        f"Question: {question.strip()}",
+        "",
+        f"Session {c.get('session')} summary (redacted, aggregate only):",
+    ]
+    span = f"{c.get('started_at') or '?'} to {c.get('ended_at') or 'still open'}"
+    if c.get("minutes") is not None:
+        span += f" ({c['minutes']} min)"
+    versions = ", ".join(c.get("app_versions") or []) or "none recorded"
+    lines.append(f"  {c.get('profile')}, {span}, {c.get('runs')} run(s), app versions: {versions}")
+    lines.append(
+        f"  {c.get('requests', 0):,} requests, {c.get('ad_requests', 0):,} ad requests, "
+        f"{c.get('failed_requests', 0):,} failed"
+    )
+    if c.get("ad_libraries"):
+        lines.append(f"  Ad libraries: {', '.join(c['ad_libraries'])}")
+    if c.get("prebid_bidders"):
+        bidders = _top(c["prebid_bidders"], "bidder", lambda b: f"{b['bids']}/{b['wins']}")
+        lines.append(f"  Prebid bidders (bids/wins): {bidders}")
+    if c.get("vendors_by_requests"):
+        vendors = _top(c["vendors_by_requests"], "vendor", lambda v: f"{v['requests']:,}")
+        lines.append(f"  Top vendors by requests: {vendors}")
+    if c.get("prebid_events"):
+        events = ", ".join(f"{k} {n:,}" for k, n in sorted(c["prebid_events"].items()))
+        lines.append(f"  Prebid events: {events}")
+    lines.append("")
+    if tool_names:
+        lines.append(f"Tools the model may call ({len(tool_names)}): {', '.join(tool_names)}")
+        lines.append("  Their results are redacted before they are sent.")
+    else:
+        lines.append("Tools: none (--no-tools); the model sees only the summary.")
+    lines.append(f"Also sent: the Advisor's instructions ({len(system):,} characters).")
+    lines.append("")
+    lines.append("Add --json to see the full first request.")
+    return "\n".join(lines)
+
+
 def ask(provider: Provider, prompt: Prompt, max_tokens: int) -> Reply:
     return provider.chat(prompt.system, prompt.messages, max_tokens)
