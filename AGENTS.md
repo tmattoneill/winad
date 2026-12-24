@@ -85,7 +85,7 @@ claude.ai WinAd project; `project/plan.md` is the working summary.
 **Current Focus:** Two lines of work. UI: YieldScope tidy-up (sidebar follows window width) merged to main and pushed 23 Dec (905fa73); feat/next tracks origin. Advisor: A0 and A1 built and pushed on function/advisor (c327baf, worktree C:\dev\winad-advisor): providers, winad ask, winad advisor check, read-only tools, redaction, tool loop. Not merged to main. Next: try A0/A1 against a real model (Ollama Qwen2.5, Anthropic key, OpenAI key), then A2 (reference pack). Plan: project/advisor.md.
 
 **Branch:** `feat/next`
-**Last Updated:** 23/12/2026, 09:51:08
+**Last Updated:** 24/12/2026, 07:56:48
 
 ### Active Todos
 - [ ] [high] Smoke-test macOS launch path end-to-end now that feat/macos is merged (`main`)
