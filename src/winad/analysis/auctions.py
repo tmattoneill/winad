@@ -28,11 +28,17 @@ Joins to the network (`requests`, `parsed`), each with the rule it used:
                                                  (`source.tid`, `ortb2.source.tid`,
                                                  `auctionId`) and the row is the bidder's
                                                  vendor (Amazon APS excluded: own tid)
+                                  "transaction_id"  the body carries one of the bidder's
+                                                 bidRequested transactionIds (`imp[].ext.tid`,
+                                                 `transactionId`: one per ad unit per
+                                                 auction, shared by every bidder asked for
+                                                 that unit) and the row is the bidder's
+                                                 vendor. Needs hooks that keep the id
+                                                 (captures from 30 Dec 2026).
                                   "vendor+time"  the bidder's vendor, starting within 1 s
                                                  after its bidRequested event, nearest first,
                                                  never a row naming another hook auction
-                                  Ad-unit-only bodies (`imp[].ext.tid`, `transactionId`) and
-                                  bodies without ids fall to the time join.
+                                  Bodies without ids fall to the time join.
     Prebid Server                 /openrtb2/auction calls of the same target carrying the
                                   auction id (join "tid"), else inside the auction's window
                                   ("time"); seats from the parsed response
@@ -644,6 +650,7 @@ class _Index:
         self.by_tid: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         self.pbs_by_tid: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         self.by_bid_id: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
+        self.by_txn: dict[tuple[str, str], list[dict[str, Any]]] = defaultdict(list)
         self.row_tids: dict[int, set[str]] = {}
         for r in requests:
             req = self.parsed.get(r["id"], {}).get("bid_request")
@@ -658,6 +665,9 @@ class _Index:
                 for bid_id in dict.fromkeys(req.get("bid_ids") or []):
                     if isinstance(bid_id, str):
                         self.by_bid_id[(target, bid_id)].append(r)
+                for txn in dict.fromkeys(req.get("transaction_ids") or []):
+                    if isinstance(txn, str):
+                        self.by_txn[(target, txn)].append(r)
 
     def requests_between(self, target: str, low: float, high: float) -> list[dict[str, Any]]:
         """The page's requests with low <= wall_time <= high, in time order."""
@@ -704,6 +714,7 @@ def _bidder(a: dict[str, Any], code: str, e: Mapping[str, Any]) -> dict[str, Any
             "requested": None,
             "units": [],
             "bid_ids": [],
+            "txn_ids": [],
             "bids": [],
             "no_bids": [],
             "timeouts": [],
@@ -769,6 +780,9 @@ def _collect(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 bid_id = x.get("bidId")
                 if isinstance(bid_id, str) and bid_id and bid_id not in b["bid_ids"]:
                     b["bid_ids"].append(bid_id)
+                txn = x.get("transactionId")
+                if isinstance(txn, str) and txn and txn not in b["txn_ids"]:
+                    b["txn_ids"].append(txn)
         elif typ == "bidResponse" and e["bidder"]:
             b = _bidder(a, e["bidder"], e)
             b["bids"].append(e)
@@ -891,6 +905,7 @@ def _finish_bidder(
         "join": None,
         "_start_t": start_t,
         "_bid_ids": b["bid_ids"],
+        "_txn_ids": b["txn_ids"],
         "source_of_values": "hook",
     }
 
@@ -941,6 +956,22 @@ def _link_by_tid(bidder: dict[str, Any], aid: str, target: str, idx: _Index, t0:
     _attach(
         bidder, [r for r in rows if r["wall_time"] <= first + SAME_BIDDER_SPREAD_S], idx, t0, "tid"
     )
+
+
+def _link_by_transaction_id(bidder: dict[str, Any], target: str, idx: _Index, t0: float) -> None:
+    """Rows from the bidder's vendor carrying one of its bidRequested transactionIds. The id
+    names an ad unit in one auction and every bidder asked for that unit gets the same one,
+    so the vendor must match; within the vendor it is exact, whatever the timing."""
+    vendor = bidder["vendor"]
+    if not vendor:
+        return
+    found: dict[int, dict[str, Any]] = {}
+    for txn in bidder["_txn_ids"]:
+        for r in idx.by_txn.get((target, txn), []):
+            if r["id"] not in idx.claimed and r["vendor"] == vendor:
+                found.setdefault(r["id"], r)
+    rows = sorted(found.values(), key=lambda r: r["wall_time"])
+    _attach(bidder, rows, idx, t0, "transaction_id")
 
 
 def _link_client_requests(
@@ -1142,7 +1173,8 @@ def _hook_auctions(
 
     # Client bidder -> bid request, strongest evidence first, over every auction before the
     # next (so an earlier auction's time join can't take a later auction's request):
-    # bidId in the body, then the auction id (TIDs) with the vendor, then vendor + time.
+    # bidId in the body, then the auction id (TIDs) with the vendor, then the ad unit's
+    # transaction id with the vendor, then vendor + time.
     known = {a["id"] for a, _ in finished}
     for a, bidders in finished:
         t0 = _start_time(a)
@@ -1152,6 +1184,10 @@ def _hook_auctions(
         t0 = _start_time(a)
         for b in clients(bidders):
             _link_by_tid(b, a["id"], a["target"], idx, t0)
+    for a, bidders in finished:
+        t0 = _start_time(a)
+        for b in clients(bidders):
+            _link_by_transaction_id(b, a["target"], idx, t0)
     pbs_by_tid: dict[str, list[dict[str, Any]]] = {}
     for a, _ in finished:
         calls = [
@@ -1241,6 +1277,7 @@ def _hook_auctions(
         for b in bidders:
             b.pop("_start_t", None)
             b.pop("_bid_ids", None)
+            b.pop("_txn_ids", None)
         bidders.sort(
             key=lambda b: (
                 _outcome_rank(b["outcome"]),
