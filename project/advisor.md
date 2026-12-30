@@ -1,6 +1,6 @@
 # Advisor: ask WinAd questions in plain language
 
-Status: A0 built (20 Dec), A1 built (22 Dec) and the A2 reference pack built (30 Dec) on `function/advisor`; the rest of A2 (the WinAd glossary, floors per ad unit) and A3-A6 not started. Plan agreed with Matt on 19 Dec.
+Status: A0 built (20 Dec), A1 built (22 Dec) and A2 built (30 Dec) on `function/advisor`, with history rating and export; A3-A6 not started. Plan agreed with Matt on 19 Dec.
 
 ## Branch and template
 - Branch `function/advisor`, from `main` after the YieldScope rebrand merged (19 Dec), in its own worktree (`C:\dev\winad-advisor`) so it doesn't touch the UI work in `C:\dev\winad`.
@@ -102,4 +102,20 @@ The plan called for a small curated pack shipped as package data. Matt asked for
 - The default local model is now `gemma4:12b` (was `qwen2.5:7b-instruct`): 7.6 GB at 4-bit, so it fits the 24 GB Mac mini with room to spare. Not yet tried with the Advisor's twelve tools; there are public reports of Gemma 4 12B stumbling on long system prompts with ten or more tools, so `winad ask` on a real session is the test, and `gemma4:26b` (18 GB) is the next step up if it does.
 - Tests: `tests/test_advisor_reference.py` (a fake git, no network): globs, cutting, search and ranking, rebuilds, the tool and the loop (passages readable, planted private values never sent), LAN rules, the CLI.
 - Tried for real: the build and searches against the live repositories on Linux. Not tried: a build on Windows, or the tool with a real model.
-- Still to do in A2: the WinAd glossary and price-naming notes (they can go in `notes/` for now), floors per ad unit, and a golden question that needs `reference_search`.
+
+### The rest of A2 (30 Dec, later the same day)
+
+- The `winad` source: `config/reference/glossary.md` and `prices.md`, shipped as package data and indexed by every build. The price names follow `ui-ux-spec.md` section 3; keep the two in step. Among passages that match about as well, `winad` and `notes` rank first, then written docs, then source code.
+- `winad advisor reference build --for-session N` (0 for the latest) reads the Prebid.js version the session's hooks reported and indexes that release tag. A `--ref prebid.js=...` given by hand wins; a version that isn't a plain release (a `-pre` build) falls back to the default branch and says so.
+- Floors per ad unit. Bid parser v7 keeps `imp_floors` for OpenRTB requests: each imp's `id`, `tagid`, `bidfloor` and `bidfloorcur`. The `floors` tool places each on an ad unit by the Prebid bid id in `imp.id` (from `bidRequested` hooks), else by `imp.tagid`, and says which it used; it reports count, min, median, mean and max per unit, by vendor, and takes an `ad_unit` filter. Sessions analysed before v7 need `winad analyse`; the tool says so. Bidders with their own request format stay in the per-vendor list only.
+- The hooks now keep the price floors module's verdict on each `bidResponse` (`floor`: value, rule, rule value, currency, CPM after adjustments), read from `bid.floorData`. The tool reports it per ad unit as `prebid_floors_module`. Only captures made after this change have it.
+- Golden question: "Why am I not seeing bids from Amazon?" runs `vendor_activity`, then `reference_search`, with nothing private sent (`test_golden_amazon_question_uses_the_session_then_the_reference`).
+
+## History: rate answers, export training examples (30 Dec)
+
+Built for the plan to tune a local model on answers a stronger model got right.
+
+- `advisor/history.py`. Every saved exchange now has an 8-character `id`; older records get one from their time and question. Ratings live in `<data dir>/advisor/ratings.json`, so `history.jsonl` is still only appended to.
+- `winad advisor history` lists exchanges (`--rating good|bad|unrated`, `--last N`); `show <id|number|last>` prints one in full; `rate <id|number|last> good|bad|none [--note ...]` rates it.
+- `winad advisor history export --out train.jsonl` writes the exchanges rated good as training examples: one JSON object per line with `messages` and `tools` in the OpenAI chat format, the same shape whether a local model or Anthropic answered (Anthropic thinking blocks are dropped). Each is rebuilt from the last payload sent plus the answer, so it holds only what a model already saw: the question, the session summary and redacted tool results. It is still session data; check the file before it leaves the machine.
+- Not built: the fine-tune itself. The export is the input to whatever does it (Unsloth, MLX, `llama.cpp` LoRA).

@@ -528,6 +528,19 @@ def session_prebid_version(db: sqlite3.Connection, session_id: int) -> str | Non
 _WORD = re.compile(r"[A-Za-z0-9_]+")
 _STOP = frozenset(
     [
+        "about",
+        "between",
+        "difference",
+        "does",
+        "has",
+        "have",
+        "mean",
+        "means",
+        "should",
+        "than",
+        "their",
+        "there",
+        "would",
         "a",
         "an",
         "and",
