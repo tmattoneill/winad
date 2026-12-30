@@ -10,8 +10,9 @@ needed to install WinAd. Nothing here is shipped in the package or committed; a 
 the newest commit of each source, or the tag you name (`--ref prebid.js=9.53.0`), so the pack
 can match the Prebid version a session ran.
 
-Your own notes go in `<data dir>/advisor/reference/notes/` as Markdown or text files; a build
-indexes them as the `notes` source.
+Two sources are not cloned: `winad` is the glossary and price-naming notes shipped in the
+package (`config/reference/`), and `notes` is your own Markdown or text files in
+`<data dir>/advisor/reference/notes/`.
 
 Only public sources and your own notes go in. Captured data never does.
 """
@@ -28,11 +29,12 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
-from winad.paths import data_dir
+from winad.paths import data_dir, packaged_names, read_packaged_text
 
 INDEX_NAME = "reference.db"
 SCHEMA_VERSION = 2
 NOTES = "notes"
+WINAD = "winad"
 MAX_FILE_BYTES = 400_000
 CHUNK_CHARS = 1800
 MAX_RESULTS = 10
@@ -140,7 +142,7 @@ SOURCES: tuple[Source, ...] = (
     ),
 )
 BY_NAME = {s.name: s for s in SOURCES}
-SOURCE_NAMES = (*BY_NAME, NOTES)
+SOURCE_NAMES = (*BY_NAME, WINAD, NOTES)
 
 
 # -- paths ------------------------------------------------------------------------------------
@@ -398,24 +400,34 @@ class Built:
     chunks: int
 
 
+def _texts(root: Path, keep: Callable[[str], bool]) -> Iterator[tuple[str, str]]:
+    for rel, path in _files(root, keep):
+        text = _read(path)
+        if text is not None:
+            yield rel, text
+
+
+def packaged_texts() -> Iterator[tuple[str, str]]:
+    """The WinAd notes shipped in the package (config/reference)."""
+    for name in packaged_names("config", "reference"):
+        if Path(name).suffix.lower() in _TEXT_SUFFIXES:
+            yield name, read_packaged_text("config", "reference", name)
+
+
 def index_source(
     db: sqlite3.Connection,
     name: str,
-    root: Path,
+    texts: Iterable[tuple[str, str]],
     *,
-    keep: Callable[[str], bool],
     repo: str = "",
     about: str = "",
     ref: str = "",
     commit: str = "",
 ) -> Built:
-    """Replace one source's passages with the files under `root` that `keep` accepts."""
+    """Replace one source's passages with these (path, text) files."""
     files = 0
     rows: list[tuple[str, str, str, str, str, int]] = []
-    for rel, path in _files(root, keep):
-        text = _read(path)
-        if text is None:
-            continue
+    for rel, text in texts:
         chunks = chunk_file(rel, text)
         if chunks:
             files += 1
@@ -456,8 +468,9 @@ def build(
             f"No reference source {', '.join(sorted(set(unknown)))}. "
             f"Sources: {', '.join(SOURCE_NAMES)}."
         )
-    if NOTES in refs:
-        raise ReferenceError("notes is a folder of your own files; it has no ref.")
+    for local in (NOTES, WINAD):
+        if local in refs:
+            raise ReferenceError(f"{local} isn't a git source; it has no ref.")
     root = root or reference_dir()
     db = _open_rw(index or index_path())
     built = []
@@ -468,14 +481,17 @@ def build(
             if name == NOTES:
                 folder = root / NOTES
                 folder.mkdir(parents=True, exist_ok=True)
-                built.append(
-                    index_source(db, NOTES, folder, keep=_notes_keep, about="Your own notes")
-                )
+                texts = _texts(folder, _notes_keep)
+                built.append(index_source(db, NOTES, texts, about="Your own notes"))
+                continue
+            if name == WINAD:
+                about = "WinAd's glossary and price names"
+                built.append(index_source(db, WINAD, packaged_texts(), about=about))
                 continue
             source = BY_NAME[name]
             ref, commit = fetch_source(source, refs.get(name), root / "src", git)
             built.append(
-                index_source(db, name, root / "src" / name, keep=wanted(source),
+                index_source(db, name, _texts(root / "src" / name, wanted(source)),
                              repo=source.repo, about=source.about, ref=ref, commit=commit)
             )  # fmt: skip
         db.execute("INSERT INTO chunks (chunks) VALUES ('optimize')")
@@ -483,6 +499,28 @@ def build(
     finally:
         db.close()
     return built
+
+
+_RELEASE = re.compile(r"v?(\d+\.\d+\.\d+)")
+
+
+def prebid_ref(version: str | None) -> str | None:
+    """The Prebid.js tag for a version the hooks reported (`v9.53.0` -> `9.53.0`). None for
+    anything that isn't a plain release, such as a `-pre` build."""
+    m = _RELEASE.fullmatch((version or "").strip())
+    return m.group(1) if m else None
+
+
+def session_prebid_version(db: sqlite3.Connection, session_id: int) -> str | None:
+    """The Prebid.js version a session ran: the one most of its hook events carry."""
+    row = db.execute(
+        """SELECT e.library_version, COUNT(*) AS n FROM ad_events e
+           JOIN runs u ON u.id = e.run_id
+           WHERE u.session_id = ? AND e.library = 'prebid' AND e.library_version IS NOT NULL
+           GROUP BY 1 ORDER BY n DESC, 1 LIMIT 1""",
+        (session_id,),
+    ).fetchone()
+    return str(row[0]) if row else None
 
 
 # -- searching --------------------------------------------------------------------------------
@@ -583,8 +621,9 @@ def search(
     index: Path | None = None,
 ) -> dict[str, Any]:
     """The best passages for a question: all words first, then any word, ranked by BM25 with
-    the title (path and headings) counting for more than the text, and written docs ahead of
-    source code that matches equally well."""
+    the title (path and headings) counting for more than the text. Of passages that match
+    about as well, your notes and WinAd's own terms come first, then written docs, then source
+    code."""
     terms = query_terms(query)
     if not terms:
         raise ReferenceError("Give some words to search for.")
@@ -603,7 +642,8 @@ def search(
         sql = (
             "SELECT rowid, title, text, source, path, line FROM chunks "
             f"WHERE {where} ORDER BY bm25(chunks, 6.0, 4.0, 1.0) * "
-            "CASE WHEN path LIKE '%.md' THEN 1.5 ELSE 1.0 END LIMIT ?"
+            "CASE WHEN source IN ('winad', 'notes') THEN 2.5 "
+            "WHEN path LIKE '%.md' THEN 1.5 ELSE 1.0 END LIMIT ?"
         )
         rows: list[sqlite3.Row] = []
         seen: set[int] = set()

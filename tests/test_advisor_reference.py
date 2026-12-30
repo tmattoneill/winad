@@ -6,10 +6,20 @@ import json
 from pathlib import Path
 
 import pytest
-from test_advisor_tools import SECRETS, Scripted, local, openai_text, openai_tool, tiny_store
+from test_advisor_tools import (
+    SECRETS,
+    Scripted,
+    anthropic,
+    anthropic_text,
+    anthropic_tool,
+    local,
+    openai_text,
+    openai_tool,
+    tiny_store,
+)
 from typer.testing import CliRunner
 
-from winad.advisor import loop, reference
+from winad.advisor import history, loop, reference
 from winad.advisor import tools as advisor_tools
 from winad.advisor.config import AdvisorConfig, AdvisorConfigError, parse_config
 from winad.advisor.providers import ProviderError, build, is_lan_url
@@ -34,6 +44,7 @@ DOCS = {
     "assets/logo.png": "bidderTimeout",
 }
 PBJS = {
+    "modules/apsBidAdapter.md": "# Overview\n\nAmazon APS bids only when the account id is set.\n",
     "modules/rubiconBidAdapter.js": "const ENDPOINT = 'https://fastlane.rubiconproject.com/a/api/fastlane.json';\n",
     "modules/rubiconBidAdapter.md": "# Overview\n\nModule Name: Rubicon Bid Adapter\n",
     "test/spec/rubicon_spec.js": "describe('rubicon adapter', () => {});\n",
@@ -67,13 +78,15 @@ def pack(tmp_path: Path) -> Path:
         "# Medal notes\n\nAditude sets the wrapper timeout, not Medal.\n", encoding="utf-8"
     )
     built = reference.build(
-        ["prebid-docs", "prebid.js", "notes"],
+        ["prebid-docs", "prebid.js", "winad", "notes"],
         {"prebid.js": "9.53.0"},
         index=index,
         root=root,
         git=fake_git({"prebid-docs": DOCS, "prebid.js": PBJS})[0],
     )
-    assert [(b.source, b.files) for b in built] == [("prebid-docs", 2), ("prebid.js", 2), ("notes", 1)]  # fmt: skip
+    assert [(b.source, b.files) for b in built] == [
+        ("prebid-docs", 2), ("prebid.js", 3), ("winad", 2), ("notes", 1),
+    ]  # fmt: skip
     return index
 
 
@@ -134,7 +147,7 @@ def test_search_finds_docs_before_code_and_links_to_the_commit(pack: Path) -> No
 
 def test_search_splits_camel_case_paths_and_filters_by_source(pack: Path) -> None:
     found = reference.search("rubicon adapter", source="prebid.js", index=pack)
-    assert {r["path"] for r in found["results"]} == {
+    assert {r["path"] for r in found["results"]} >= {
         "modules/rubiconBidAdapter.js",
         "modules/rubiconBidAdapter.md",
     }
@@ -146,7 +159,7 @@ def test_search_splits_camel_case_paths_and_filters_by_source(pack: Path) -> Non
 def test_excluded_files_never_reach_the_index(pack: Path) -> None:
     paths = {r["path"] for r in reference.search("bidderTimeout", limit=10, index=pack)["results"]}
     assert paths == {"dev-docs/publisher-api-reference/setConfig.md"}
-    assert reference.search("describe spec", limit=10, index=pack)["results"] == []
+    assert reference.search("describe", source="prebid.js", index=pack)["results"] == []
 
 
 @pytest.mark.parametrize(
@@ -188,8 +201,55 @@ def test_a_rebuild_replaces_one_source_and_keeps_the_rest(tmp_path: Path, pack: 
 def test_build_refuses_unknown_sources_and_a_ref_for_notes(tmp_path: Path) -> None:
     with pytest.raises(reference.ReferenceError, match="No reference source wiki"):
         reference.build(["wiki"], index=tmp_path / "i.db", root=tmp_path, git=fake_git({})[0])
-    with pytest.raises(reference.ReferenceError, match="no ref"):
-        reference.build(["notes"], {"notes": "v1"}, index=tmp_path / "i.db", root=tmp_path)
+    for local_source in ("notes", "winad"):
+        with pytest.raises(reference.ReferenceError, match="no ref"):
+            reference.build(
+                [local_source], {local_source: "v1"}, index=tmp_path / "i.db", root=tmp_path
+            )
+
+
+def test_winad_price_names_and_glossary_are_in_the_pack(pack: Path) -> None:
+    prices = reference.search("Prebid CPM bidCpmAdjustment", source="winad", index=pack)
+    assert prices["results"][0]["path"] == "prices.md"
+    assert prices["results"][0]["link"] is None and prices["pack"]["winad"]["ref"] is None
+    terms = reference.search("inferred auction", source="winad", index=pack)
+    assert terms["results"][0]["path"] == "glossary.md"
+
+
+@pytest.mark.parametrize(
+    ("version", "tag"),
+    [("9.53.0", "9.53.0"), ("v9.53.0", "9.53.0"), (" 10.2.1 ", "10.2.1"),
+     ("9.53.0-pre", None), ("$prebid.version$", None), ("", None), (None, None)],
+)  # fmt: skip
+def test_prebid_release_tags(version: str | None, tag: str | None) -> None:
+    assert reference.prebid_ref(version) == tag
+
+
+def test_cli_build_for_a_session_pins_prebid_js(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WINAD_HOME", str(tmp_path / "home"))
+    store = tiny_store(tmp_path / "w.db")  # its hook events report Prebid 9.53.0
+    seen: dict[str, object] = {}
+
+    def fake_build(names, refs, **kwargs):
+        seen.update(names=list(names), refs=dict(refs))
+        return []
+
+    monkeypatch.setattr(reference, "build", fake_build)
+    out = CliRunner().invoke(
+        app, ["advisor", "reference", "build", "--for-session", "0", "--db", str(store)]
+    )
+    assert out.exit_code == 0, out.output
+    assert seen["refs"] == {"prebid.js": "9.53.0"} and "indexing tag 9.53.0" in out.output
+    assert seen["names"] == list(reference.SOURCE_NAMES)
+    # A ref given by hand wins over the session's.
+    CliRunner().invoke(
+        app,
+        ["advisor", "reference", "build", "--for-session", "1", "--db", str(store),
+         "--ref", "prebid.js=10.0.0"],
+    )  # fmt: skip
+    assert seen["refs"] == {"prebid.js": "10.0.0"}
 
 
 # -- the tool and the loop --------------------------------------------------------------------
@@ -249,6 +309,231 @@ def test_public_redaction_scrubs_known_private_values_and_drops_keys() -> None:
     assert "0123456789abcdef0123456789abcdef01234567" in out["passage"]
     for private in ("86.12.34.56", "mattsecret"):
         assert private not in out["passage"]
+
+
+def test_golden_amazon_question_uses_the_session_then_the_reference(
+    tmp_path: Path, pack: Path
+) -> None:
+    """ "Why am I not seeing bids from Amazon?": the vendor's activity, then the APS notes."""
+    ctx = advisor_tools.ToolContext.open(tiny_store(tmp_path / "w.db"), 1)
+    ctx.reference_index = pack
+    t = Scripted(
+        anthropic_tool(("t1", "vendor_activity", {"name": "amazon"})),
+        anthropic_tool(("t2", "reference_search", {"query": "aps bid adapter account"})),
+        anthropic_text(
+            "Amazon was asked once and APS needs an account id (modules/apsBidAdapter.md)."
+        ),
+    )
+    answer = loop.run(anthropic(t), "Why am I not seeing bids from Amazon?", ctx, max_tokens=500)
+    ctx.close()
+    assert [(s.tool, s.ok) for s in answer.steps] == [
+        ("vendor_activity", True),
+        ("reference_search", True),
+    ]
+    last = json.loads(t.sent[-1].body or b"{}")
+    passages = last["messages"][-1]["content"][0]["content"]
+    assert "modules/apsBidAdapter.md" in passages and "account id is set" in passages
+    sent = "\n".join((r.body or b"").decode() for r in t.sent)
+    for secret in SECRETS:
+        assert secret not in sent
+
+
+# -- floors per ad unit ------------------------------------------------------------------------
+
+
+def floors_store(path: Path) -> Path:
+    """The tiny store plus two OpenRTB bid requests with floors and the hook events that say
+    which ad unit each Prebid bid id was for."""
+    import sqlite3
+
+    tiny_store(path)
+    db = sqlite3.connect(path)
+
+    def parsed(row: int, imp_floors: list[dict]) -> None:
+        data = {"format": "openrtb", "floors": sorted({f["floor"] for f in imp_floors}),
+                "imp_floors": imp_floors, "media": ["banner"], "sizes": [], "imps": len(imp_floors)}  # fmt: skip
+        db.execute(
+            "INSERT INTO parsed (request_row, parser, version, data) VALUES (?, 'bid_request', 7, ?)",
+            (row, json.dumps(data)),
+        )
+
+    parsed(1, [{"id": "bid-a", "tagid": "ignored", "floor": 0.10, "cur": "USD"},
+               {"id": "bid-b", "tagid": None, "floor": 0.30, "cur": "USD"}])  # fmt: skip
+    parsed(2, [{"id": "1", "tagid": "xandr-placement-9", "floor": 0.50, "cur": None},
+               {"id": None, "tagid": None, "floor": 0.70, "cur": None}])  # fmt: skip
+
+    def event(type_: str, bidder: str, unit: str | None, data: dict) -> None:
+        db.execute(
+            "INSERT INTO ad_events (run_id, library, library_version, instance, type, bidder, vendor,"
+            " ad_unit, auction_id, payload, wall_time) VALUES (1, 'prebid', '9.53.0', 'pbjs', ?, ?, ?, ?,"
+            " 'a2', ?, 1200)",
+            (type_, bidder, "Amazon Publisher Services", unit, json.dumps({"data": data})),
+        )
+
+    event("bidRequested", "aps", None, {"bids": [
+        {"bidId": "bid-a", "adUnitCode": "medal-leaderboard"},
+        {"bidId": "bid-b", "adUnitCode": "medal-sidebar"},
+    ]})  # fmt: skip
+    for value in (0.2, 0.4):
+        event("bidResponse", "aps", "medal-leaderboard",
+              {"floor": {"value": value, "rule": "medal-leaderboard|banner", "currency": "USD"}})  # fmt: skip
+    db.commit()
+    db.close()
+    return path
+
+
+def test_floors_are_reported_per_ad_unit(tmp_path: Path) -> None:
+    ctx = advisor_tools.ToolContext.open(floors_store(tmp_path / "w.db"), 1)
+    out = advisor_tools.run(ctx, "floors", {})
+    units = {u["ad_unit"]: u for u in out["ad_units"]}
+    # imp.id is the Prebid bid id: the floor lands on that bid's ad unit, whatever the tagid.
+    assert units["medal-leaderboard"]["named_by"] == "Prebid ad unit code"
+    assert units["medal-leaderboard"]["bid_request_floors"]["mean"] == 0.1
+    assert units["medal-sidebar"]["bid_request_floors"]["max"] == 0.3
+    # No bid id match: the bidder's own tagid names the unit, and says so.
+    assert units["xandr-placement-9"]["named_by"] == "imp tagid"
+    assert units["xandr-placement-9"]["currencies"] == {"not stated": 1}
+    assert units["xandr-placement-9"]["by_vendor"] == {"Microsoft (Xandr)": {"count": 1, "median": 0.5}}  # fmt: skip
+    assert out["floors_with_no_ad_unit"] == 1
+    [module] = out["prebid_floors_module"]
+    assert module["ad_unit"] == "medal-leaderboard"
+    assert module["floors_on_bids"] == {"count": 2, "min": 0.2, "median": 0.3, "mean": 0.3, "max": 0.4}  # fmt: skip
+    assert module["rules"] == {"medal-leaderboard|banner": 2}
+    assert "winad analyse" not in out["note"]
+
+    only = advisor_tools.run(ctx, "floors", {"ad_unit": "SIDEBAR"})
+    assert [u["ad_unit"] for u in only["ad_units"]] == ["medal-sidebar"]
+    assert only["prebid_floors_module"] == []
+    amazon = advisor_tools.run(ctx, "floors", {"vendor": "amazon"})
+    assert {u["ad_unit"] for u in amazon["ad_units"]} == {"medal-leaderboard", "medal-sidebar"}
+    # Ad unit names stay readable through the redactor.
+    assert "medal-leaderboard" in json.dumps(ResultRedactor()(out))
+    ctx.close()
+
+
+def test_floors_on_a_session_analysed_before_v7_says_to_reanalyse(tmp_path: Path) -> None:
+    import sqlite3
+
+    path = tiny_store(tmp_path / "w.db")
+    db = sqlite3.connect(path)
+    db.execute(
+        "INSERT INTO parsed (request_row, parser, version, data) VALUES (1, 'bid_request', 6, ?)",
+        (json.dumps({"format": "openrtb", "floors": [0.02]}),),
+    )
+    db.commit()
+    db.close()
+    ctx = advisor_tools.ToolContext.open(path, 1)
+    out = advisor_tools.run(ctx, "floors", {})
+    ctx.close()
+    assert out["ad_units"] == [] and out["vendors"][0]["distinct"] == [0.02]
+    assert "winad analyse" in out["note"]
+
+
+# -- history: rate and export -----------------------------------------------------------------
+
+
+@pytest.fixture
+def two_runs(tmp_path: Path, pack: Path) -> tuple[Path, Path]:
+    """One exchange answered by a local (OpenAI-format) model, one by Anthropic."""
+    hist = tmp_path / "advisor" / "history.jsonl"
+    for make, tool, text, provider in (
+        (local, openai_tool, openai_text, "local"),
+        (anthropic, lambda *c: anthropic_tool(*c), anthropic_text, "anthropic"),
+    ):
+        ctx = advisor_tools.ToolContext.open(tiny_store(tmp_path / f"{provider}.db"), 1)
+        ctx.reference_index = pack
+        t = Scripted(
+            tool(("c1", "prebid_info", {})),
+            tool(("c2", "reference_search", {"query": "bidderTimeout"})),
+            text(f"Prebid 9.53.0, says {provider}."),
+        )
+        answer = loop.run(make(t), "Which Prebid version?", ctx, max_tokens=500)
+        ctx.close()
+        loop.save_history(answer, f"Which Prebid version? ({provider})", provider, hist)
+    return hist, tmp_path / "advisor" / "ratings.json"
+
+
+def test_history_ids_ratings_and_lookup(two_runs: tuple[Path, Path]) -> None:
+    hist, ratings = two_runs
+    records = history.load(hist)
+    assert len(records) == 2 and len({r["id"] for r in records}) == 2
+    assert all(len(r["id"]) == 8 for r in records)
+    assert history.find(records, "1") is records[0] and history.find(records, "-1") is records[1]
+    assert history.find(records, records[1]["id"][:4]) is records[1]
+    with pytest.raises(history.HistoryError, match="No exchange"):
+        history.find(records, "zzzz")
+    history.rate(records[0], "good", "right tools", ratings)
+    history.rate(records[1], "bad", None, ratings)
+    assert history.load_ratings(ratings)[records[0]["id"]]["note"] == "right tools"
+    history.rate(records[1], None, None, ratings)
+    assert list(history.load_ratings(ratings)) == [records[0]["id"]]
+    with pytest.raises(history.HistoryError, match="good or bad"):
+        history.rate(records[0], "fine", None, ratings)
+    # A record saved before ids existed gets the same id every time it is read.
+    old = {"time": 1.5, "question": "q"}
+    assert history.record_id(old) == history.record_id(dict(old)) and len(history.record_id(old)) == 8  # fmt: skip
+
+
+def test_export_gives_both_providers_the_same_chat_shape(
+    tmp_path: Path, two_runs: tuple[Path, Path]
+) -> None:
+    hist, ratings = two_runs
+    for r in history.load(hist):
+        history.rate(r, "good", None, ratings)
+    out = tmp_path / "train.jsonl"
+    assert history.export(out, history=hist, ratings=ratings) == (2, 0)
+    examples = [json.loads(line) for line in out.read_text(encoding="utf-8").splitlines()]
+    for ex, provider in zip(examples, ("local", "anthropic"), strict=True):
+        roles = [m["role"] for m in ex["messages"]]
+        assert roles == ["system", "user", "assistant", "tool", "assistant", "tool", "assistant"]
+        calls = [m["tool_calls"][0]["function"] for m in ex["messages"] if m.get("tool_calls")]
+        assert [c["name"] for c in calls] == ["prebid_info", "reference_search"]
+        assert json.loads(calls[1]["arguments"]) == {"query": "bidderTimeout"}
+        assert ex["messages"][3]["tool_call_id"] == ex["messages"][2]["tool_calls"][0]["id"]
+        assert "9.53.0" in ex["messages"][3]["content"]
+        assert ex["messages"][-1] == {"role": "assistant", "content": f"Prebid 9.53.0, says {provider}."}  # fmt: skip
+        names = [t["function"]["name"] for t in ex["tools"]]
+        assert len(names) == 12 and "reference_search" in names
+        assert ex["tools"][0]["function"]["parameters"]["type"] == "object"
+        assert ex["meta"]["provider"] == provider
+        text = json.dumps(ex)
+        assert "thinking" not in text and "sig-abc" not in text
+        for secret in SECRETS:
+            assert secret not in text
+    # Only the asked-for rating is exported, and an exchange with no answer is skipped.
+    history.rate(history.load(hist)[1], "bad", None, ratings)
+    assert history.export(out, history=hist, ratings=ratings) == (1, 0)
+    assert (
+        history.training_example({"id": "x", "stop": "refused", "text": "no", "sent": []}) is None
+    )
+    assert (
+        history.training_example({"id": "x", "stop": "answered", "text": "yes", "sent": []}) is None
+    )
+
+
+def test_cli_history_list_show_rate_export(
+    tmp_path: Path, two_runs: tuple[Path, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("WINAD_HOME", str(tmp_path))
+    monkeypatch.setenv("COLUMNS", "200")
+    runner = CliRunner()
+    listed = runner.invoke(app, ["advisor", "history"])
+    assert listed.exit_code == 0, listed.output
+    assert "2 exchanges, 0 rated good." in listed.output and "(anthropic)" in listed.output
+    rated = runner.invoke(app, ["advisor", "history", "rate", "last", "good", "--note", "spot on"])
+    assert rated.exit_code == 0 and "rated good" in rated.output
+    assert runner.invoke(app, ["advisor", "history", "rate", "1", "great"]).exit_code == 2
+    assert runner.invoke(app, ["advisor", "history", "rate", "9", "good"]).exit_code == 1
+    shown = runner.invoke(app, ["advisor", "history", "show", "last"])
+    assert "Rating: good (spot on)" in shown.output and "> reference_search" in shown.output
+    assert "Prebid 9.53.0, says anthropic." in shown.output
+    good = runner.invoke(app, ["advisor", "history", "--rating", "good"])
+    assert "(anthropic)" in good.output and "(local)" not in good.output
+    out = tmp_path / "train.jsonl"
+    done = runner.invoke(app, ["advisor", "history", "export", "--out", str(out)])
+    assert done.exit_code == 0 and "Wrote 1 examples" in done.output
+    assert len(out.read_text(encoding="utf-8").splitlines()) == 1
+    assert runner.invoke(app, ["advisor", "history", "--rating", "meh"]).exit_code == 2
 
 
 # -- a model server on the LAN ----------------------------------------------------------------

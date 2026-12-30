@@ -75,6 +75,8 @@ setTimeout(() => {  // an auction happens
     bids: [{ adUnitCode: "ad-1", bidId: "b1", mediaTypes: { banner: {} }, sizes: [[300, 250]] }] });
   fire("bidResponse", { auctionId: "A1", bidderCode: "kueezrtb", adUnitCode: "ad-1", cpm: 0.42, currency: "USD",
     originalCpm: 0.5, originalCurrency: "USD", width: 300, height: 250, mediaType: "banner", source: "client", timeToRespond: 312, adId: "x1",
+    floorData: { floorValue: 0.25, floorRule: "ad-1|banner", floorRuleValue: 0.25, floorCurrency: "USD",
+      cpmAfterAdjustments: 0.42, enforcements: { enforceJS: true }, matchedFields: { gptSlot: "/123/medal" } },
     meta: { advertiserDomains: ["brand.example"] } });
   fire("noBid", { auctionId: "A1", bidder: "ttd", adUnitCode: "ad-1", bidId: "b1" });
   fire("bidTimeout", [{ bidder: "openx", adUnitCode: "ad-1", auctionId: "A1" },
@@ -154,6 +156,11 @@ def test_prebid_auction_events(hooks_run: dict) -> None:
     # Prebid's pre-adjustment price, where the Prebid version still sets it.
     assert (bid["data"]["originalCpm"], bid["data"]["originalCurrency"]) == (0.5, "USD")
     assert bid["data"]["meta"]["advertiserDomains"] == ["brand.example"]
+    # The price floors module's floor for this bid: value, rule and currency only.
+    assert bid["data"]["floor"] == {
+        "value": 0.25, "rule": "ad-1|banner", "ruleValue": 0.25, "currency": "USD",
+        "cpmAfterAdjustments": 0.42,
+    }  # fmt: skip
     assert by_type(sent, "prebid", "noBid")[0]["data"]["bidder"] == "ttd"
     assert [e["data"]["bidder"] for e in by_type(sent, "prebid", "bidTimeout")] == ["openx", "ix"]
     [end] = by_type(sent, "prebid", "auctionEnd")

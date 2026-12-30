@@ -44,6 +44,8 @@ def test_openrtb_request() -> None:
     assert r["media"] == ["banner", "video"]
     assert {"400x300", "300x250", "640x360"} <= set(r["sizes"])
     assert r["floors"] == [0.02]
+    # Floors per imp, with the ids that place them on an ad unit; imps without one are left out.
+    assert r["imp_floors"] == [{"id": "1", "tagid": "/1/medal_400x300", "floor": 0.02, "cur": None}]
     assert r["video"]["placement"] == [5] and r["video"]["plcmt"] == [4]
     assert r["id_sources"] == ["id5-sync.com", "liveramp.com"]
 

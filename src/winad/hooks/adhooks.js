@@ -85,6 +85,17 @@
     };
   }
 
+  function floorSummary(f) {
+    if (!f || typeof f !== "object") return null;
+    return {
+      value: num(f.floorValue),
+      rule: str(f.floorRule),
+      ruleValue: num(f.floorRuleValue),
+      currency: str(f.floorCurrency),
+      cpmAfterAdjustments: num(f.cpmAfterAdjustments),
+    };
+  }
+
   function bidSummary(b) {
     var meta = (b && b.meta) || {};
     return {
@@ -112,6 +123,8 @@
       videoCacheKey: str(b.videoCacheKey),
       status: str(b.status),
       rejectionReason: str(b.rejectionReason),
+      // The price floors module's verdict on this bid (absent when the module is off).
+      floor: floorSummary(b.floorData),
       meta: {
         advertiserDomains: meta.advertiserDomains || null,
         networkName: str(meta.networkName),

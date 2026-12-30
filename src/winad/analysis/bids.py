@@ -54,10 +54,11 @@ from urllib.parse import parse_qs, urlsplit
 from winad.analysis.ids import find_id_sources
 from winad.core.classifier import Classifier
 
+# v7: `imp_floors` on OpenRTB bid requests (each imp's id, tagid, floor and currency);
 # v6: `currency_defaulted` and `bid_id` on each bid, USD for an OpenRTB bid with no `cur`, request sizes only
 # from ad objects; v5: `unpriced` on each bid, Amazon APS bids; v4: advertiser domains in
 # `metaData`
-VERSION = 6
+VERSION = 7
 
 _PRICE_KEYS = ("price", "cpm", "CPM", "bidPrice", "bid_price")
 _MEDIA_KEYS = ("banner", "video", "native", "audio")
@@ -170,6 +171,33 @@ def _request_ids(body: Any) -> dict[str, list[str]]:
     return out
 
 
+MAX_IMP_FLOORS = 40
+
+
+def _imp_floors(body: Any) -> list[dict[str, Any]]:
+    """Each OpenRTB imp's floor with the ids that say which ad unit it is for: `id` (most
+    Prebid adapters send the bidId there) and `tagid`. Imps without a floor are left out."""
+    out: list[dict[str, Any]] = []
+    for imp in body.get("imp") or []:
+        if not isinstance(imp, dict):
+            continue
+        floor = _num(imp.get("bidfloor"))
+        if floor is None:
+            continue
+        cur = imp.get("bidfloorcur")
+        out.append(
+            {
+                "id": str(imp["id"])[:120] if imp.get("id") not in (None, "") else None,
+                "tagid": str(imp["tagid"])[:200] if imp.get("tagid") not in (None, "") else None,
+                "floor": floor,
+                "cur": cur.upper() if isinstance(cur, str) and cur else None,
+            }
+        )
+        if len(out) >= MAX_IMP_FLOORS:
+            break
+    return out
+
+
 def parse_bid_request(text: str | None, url: str | None = None) -> dict[str, Any] | None:
     """What a bid request asked for, and the Prebid ids it carries (`url` lets endpoints
     whose ids are not Prebid's be skipped). None if the body isn't JSON or a form we
@@ -241,6 +269,7 @@ def parse_bid_request(text: str | None, url: str | None = None) -> dict[str, Any
             out["imps"] = 1
     out["media"] = sorted(media)
     out["sizes"] = sorted(sizes)
+    out["imp_floors"] = _imp_floors(body) if out["format"] == "openrtb" else []
     host = _host(url)
     if any(host == h or host.endswith("." + h) for h in _FOREIGN_ID_HOSTS):
         out.update({"auction_ids": [], "transaction_ids": [], "bid_ids": []})
