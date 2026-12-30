@@ -277,18 +277,46 @@
 
   var GPT_EVENTS = [
     "slotRequested", "slotResponseReceived", "slotRenderEnded", "slotOnload",
-    "impressionViewable",
+    "impressionViewable", "slotVisibilityChanged",
   ];
+  var MAX_TARGETING_KEYS = 80;
+  var MAX_TARGETING_VALUES = 20;
+
+  // Key-values read from a slot or from pubads (page level): getTargetingKeys and
+  // getTargeting only read. Capped, so a page with thousands of values can't flood a capture.
+  function targetingOf(source) {
+    var out = {};
+    if (!source || typeof source.getTargetingKeys !== "function") return out;
+    try {
+      (source.getTargetingKeys() || []).slice(0, MAX_TARGETING_KEYS).forEach(function (k) {
+        var values = source.getTargeting(k);
+        values = Array.isArray(values) ? values : [values];
+        out[str(k, 100)] = values.slice(0, MAX_TARGETING_VALUES).map(function (v) {
+          return str(v, 200);
+        });
+      });
+    } catch (e) {}
+    return out;
+  }
+
+  function idList(v) {
+    return Array.isArray(v) ? v.slice(0, 50).filter(function (x) { return num(x) !== null; }) : null;
+  }
 
   function slotInfo(slot) {
-    var info = { adUnitPath: null, elementId: null, hb: {} };
+    var info = { adUnitPath: null, elementId: null, hb: {}, targeting: {} };
     if (!slot) return info;
     info.adUnitPath = str(slot.getAdUnitPath && slot.getAdUnitPath());
     info.elementId = str(slot.getSlotElementId && slot.getSlotElementId());
+    info.targeting = targetingOf(slot);
+    Object.keys(info.targeting).forEach(function (k) {
+      if (k.indexOf("hb_") === 0) info.hb[k] = info.targeting[k];
+    });
     try {
-      (slot.getTargetingKeys ? slot.getTargetingKeys() : []).forEach(function (k) {
-        if (k.indexOf("hb_") === 0) info.hb[k] = slot.getTargeting(k);
-      });
+      var exclusions = slot.getCategoryExclusions ? slot.getCategoryExclusions() : null;
+      if (Array.isArray(exclusions) && exclusions.length) {
+        info.categoryExclusions = exclusions.slice(0, 20).map(function (x) { return str(x, 100); });
+      }
     } catch (e) {}
     return info;
   }
@@ -301,20 +329,34 @@
     try { version = str(g.getVersion && g.getVersion()); } catch (e) {}
     var pubads = g.pubads();
     GPT_EVENTS.forEach(function (type) {
-      pubads.addEventListener(type, safe(function (ev) {
+      var listener = safe(function (ev) {
         var data = slotInfo(ev.slot);
-        if (type === "slotRenderEnded") {
+        if (type === "slotRequested") {
+          // Page-level key-values as they stood when the slot was requested.
+          data.pageTargeting = targetingOf(pubads);
+        } else if (type === "slotRenderEnded") {
           data.isEmpty = !!ev.isEmpty;
           data.size = Array.isArray(ev.size) ? ev.size.join("x") : str(ev.size);
           data.lineItemId = ev.lineItemId || null;
           data.creativeId = ev.creativeId || null;
           data.advertiserId = ev.advertiserId || null;
-          data.campaignId = ev.campaignId || null;
+          data.campaignId = ev.campaignId || null;  // the order
           data.isBackfill = !!ev.isBackfill;
           data.sourceAgnosticLineItemId = ev.sourceAgnosticLineItemId || null;
+          data.sourceAgnosticCreativeId = ev.sourceAgnosticCreativeId || null;
+          data.creativeTemplateId = ev.creativeTemplateId || null;
+          data.labelIds = idList(ev.labelIds);
+          data.yieldGroupIds = idList(ev.yieldGroupIds);
+          data.companyIds = idList(ev.companyIds);
+          data.slotContentChanged = typeof ev.slotContentChanged === "boolean" ? ev.slotContentChanged : null;
+          data.responseIdentifier = str(ev.responseIdentifier, 200);
+        } else if (type === "slotVisibilityChanged") {
+          data.inViewPercentage = num(ev.inViewPercentage);
         }
         send({ lib: "gpt", type: type, version: version, data: data });
-      }));
+      });
+      // One event type GPT doesn't know must not stop the rest from being heard.
+      try { pubads.addEventListener(type, listener); } catch (e) {}
     });
     send({ lib: "gpt", type: "instance", version: version, data: {} });
   }

@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 from winad.analysis.bids import normalise_bids, parse_bid_request, parse_bid_response
-from winad.analysis.gam import is_gam_request, parse_gam_request, parse_ldjh
+from winad.analysis.gam import (
+    is_gam_request,
+    parse_gam_request,
+    parse_ldjh,
+    parse_served_headers,
+)
 from winad.analysis.ids import find_id_sources, provider
 from winad.analysis.run import analyse_session
 from winad.analysis.vast import looks_like_vast, parse_vast
@@ -392,12 +397,51 @@ def test_gpt_display_request() -> None:
     assert second["ad_unit"] == "/22887417833/medal_728" and second["hb"] == {}
     assert g["page_targeting"] == {"is_home": "true"}
     assert g["has_gdpr_consent"] and g["has_ppid"]
+    assert g["single_request"] and not g["has_secure_signals"] and g["privacy"] == []
+    # Every parameter's name is kept, so one WinAd doesn't know yet is still on record.
+    assert g["params"] == sorted(
+        ["iu_parts", "enc_prev_ius", "prev_iu_szs", "prev_scp", "cust_params", "correlator",
+         "output", "gdpr", "gdpr_consent", "ppid"]
+    )  # fmt: skip
+
+
+def test_gam_privacy_identity_and_page() -> None:
+    url = (
+        "https://securepubads.g.doubleclick.net/gampad/ads?iu_parts=1,a&enc_prev_ius=/0/1"
+        "&prev_iu_szs=300x250&npa=1&rdp=1&tfcd=0&ltd=1&a3p=EncryptedSignals&addtl_consent=1~1.2"
+        "&gpp=DBAA&gpp_sid=2&us_privacy=1---&url=https%3A%2F%2Fmedal.tv%2Fgames%2Fprivate-slug%3Fu%3D1"
+    )
+    g = parse_gam_request(url)
+    assert g["privacy"] == ["limited_ads", "non_personalized_ads", "restricted_data_processing"]
+    assert g["has_secure_signals"] and g["has_addtl_consent"] and g["has_gpp"]
+    assert g["consent"] == {"gpp_sid": "2", "us_privacy": "1---"}
+    assert g["page_host"] == "medal.tv" and not g["single_request"] and g["video"] == {}
+    assert "private-slug" not in json.dumps(g) and "EncryptedSignals" not in json.dumps(g)
+
+
+def test_gam_served_headers() -> None:
+    served = parse_served_headers(
+        {"Google-LineItem-Id": "6543210,-2,-1", "google-creative-id": "138,-2,-1",
+         "google-mediationgroup-id": "510750,-2,x", "content-type": "text/plain"}
+    )  # fmt: skip
+    assert served == {
+        "line_item_ids": [6543210, -2, -1],
+        "creative_ids": [138, -2, -1],
+        "yield_group_ids": [510750, -2, None],
+    }
+    assert parse_served_headers({"content-type": "text/plain"}) is None
+    assert parse_served_headers(None) is None
 
 
 def test_video_request_and_ldjh_response() -> None:
     url = "https://pubads.g.doubleclick.net/gampad/ads?iu=/1/medal_video&sz=640x360&output=vast&cust_params=hb_bidder%3Dix%26hb_cache_id%3Dc1"
-    g = parse_gam_request(url)
+    g = parse_gam_request(
+        url
+        + "&vpos=preroll&vpmute=1&plcmt=2&sdkv=h.3.700.0&description_url=https%3A%2F%2Fmedal.tv%2Fx"
+    )
     assert g["kind"] == "video" and g["slots"][0]["hb"] == {"hb_bidder": "ix", "hb_cache_id": "c1"}
+    assert g["video"] == {"vpos": "preroll", "vpmute": "1", "plcmt": "2", "sdkv": "h.3.700.0"}
+    assert g["page_host"] == "medal.tv" and not g["single_request"]
     body = '{"/1/medal_400x300":["html",0,null,null,0,280,336,1]}\n<html>creative</html>'
     assert parse_ldjh(body) == {
         "slots": [{"ad_unit": "/1/medal_400x300", "type": "html", "size": "336x280"}]

@@ -119,3 +119,33 @@ Built for the plan to tune a local model on answers a stronger model got right.
 - `winad advisor history` lists exchanges (`--rating good|bad|unrated`, `--last N`); `show <id|number|last>` prints one in full; `rate <id|number|last> good|bad|none [--note ...]` rates it.
 - `winad advisor history export --out train.jsonl` writes the exchanges rated good as training examples: one JSON object per line with `messages` and `tools` in the OpenAI chat format, the same shape whether a local model or Anthropic answered (Anthropic thinking blocks are dropped). Each is rebuilt from the last payload sent plus the answer, so it holds only what a model already saw: the question, the session summary and redacted tool results. It is still session data; check the file before it leaves the machine.
 - Not built: the fine-tune itself. The export is the input to whatever does it (Unsloth, MLX, `llama.cpp` LoRA).
+
+## Ad server: Google Ad Manager (30 Dec)
+
+Matt asked for GAM knowledge in the pack and for all ad server data to be detected and extracted.
+
+**What WinAd now reads from GAM**
+
+- GAM parser v2 (`analysis/gam.py`). On top of slots, sizes and key-values: privacy flags (`npa`, `rdp`, `tfcd`, `tfua`, `ltd`), consent and identity signals as present or absent (`addtl_consent`, `ppid`, `a3p` secure signals), video settings (`vpos`, `vpmute`, `vpa`, `plcmt`, `sdkv` and the rest), the page host, whether the request was single request architecture, and the name of every parameter sent (`params`). Values that identify the user are never copied.
+- `gam_response.served`: the line item, creative, yield group and mediation tag ids from GAM's `google-lineitem-id`, `google-creative-id`, `google-mediationgroup-id` and `google-mediationtag-id` response headers, one value per slot. These work on sessions with no hooks. Seen on the recorded Medal fixture: -2 and -1 where no reservation line item served. WinAd keeps the number and does not say which case each is.
+- GPT hooks: every key-value on the slot (not only `hb_*`), page-level key-values at `slotRequested`, category exclusions, and on `slotRenderEnded` the creative template id, source-agnostic creative id, label, yield group and company ids, `slotContentChanged` and the response identifier. One new event, `slotVisibilityChanged`, with its in-view percentage. All reads; the hook tests still forbid every setter.
+- Stored sessions need `winad analyse` for parser v2; the hook fields need a new capture.
+
+**The `ad_server` tool** (tool 13): per ad unit, what was requested (sizes, key-values), what rendered (filled, empty, filled by Google's own demand, viewable), and the line items, orders, advertisers, creatives and yield groups that served; page key-values; privacy flags, consent and identity signals; video settings; every request parameter name seen. Filters: `ad_unit`, and `key` to list all values of one key.
+
+Key-value values are returned as list items under their key's name, never as dict keys. The redactor reads values, not keys, and a publisher can put an identifier in a key-value: a first draft of this tool leaked a planted PPID that way, and `test_ad_server_keeps_the_ppid_from_the_model` now guards it. Any new tool that counts by a captured value must do the same.
+
+**GAM knowledge in the pack**
+
+- Four new sources: `gpt` (Google's own GPT type definitions, whose doc comments are the API reference; cut by interface), `gpt-samples`, `ima-samples` and `vast` (IAB VAST 4.x). Eleven cloned sources in all.
+- `config/reference/gam.md`: what WinAd reads from GAM and what each value does and does not mean. Written from the parser and the GPT types.
+- Not in the pack: Google's Ad Manager Help Center. It is not in a public repository, so a build cannot clone it. Pages you save as Markdown or text into `notes/` are indexed like any other note.
+
+**What WinAd still cannot extract**
+
+- Line item, order and advertiser names, priorities, rates and pacing: they are in GAM, reachable only through the Ad Manager API with Medal's credentials. That would be an enrichment source (`enrichment.md`), not capture.
+- Prices paid, and AdX and Open Bidding bids.
+- GAM's display response body (`ldjh`) beyond ad unit and size: undocumented.
+- IMA and JW Player events for video (backlog, Phase 3).
+- Ad servers other than GAM: none seen in Medal's traffic. A new one needs its own parser; unknown hosts are still recorded and flagged.
+
