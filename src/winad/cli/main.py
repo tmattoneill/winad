@@ -1055,7 +1055,7 @@ def ask(
     from winad.advisor import ask as advisor_ask
     from winad.advisor import loop
     from winad.advisor.config import LOCAL
-    from winad.advisor.providers import ProviderError, build
+    from winad.advisor.providers import ProviderError, build, is_loopback_url
     from winad.advisor.redact import ResultRedactor
     from winad.advisor.tools import ToolContext, schemas
 
@@ -1080,6 +1080,7 @@ def ask(
         target = (
             f"{cfg.provider} ({cfg.effective_base_url}, model {cfg.effective_model or 'not set'})"
         )
+        on_lan = cfg.provider == LOCAL and not is_loopback_url(cfg.effective_base_url)
         if dry_run:
             context = ResultRedactor()(advisor_ask.session_context(conn, session_id))
             prompt = advisor_ask.build_prompt(question, context)
@@ -1099,7 +1100,8 @@ def ask(
                 typer.echo(
                     advisor_ask.describe_dry_run(
                         target=target,
-                        local=cfg.provider == LOCAL,
+                        local=cfg.provider == LOCAL and not on_lan,
+                        lan=on_lan,
                         question=question,
                         context=context,
                         system=system,
@@ -1112,7 +1114,7 @@ def ask(
         except ProviderError as e:
             typer.echo(str(e), err=True)
             raise typer.Exit(code=1) from e
-        if cfg.provider != LOCAL:
+        if cfg.provider != LOCAL or on_lan:
             typer.echo(
                 f"Sending the question, a summary of session {session_id} and redacted tool "
                 f"results to {target}.",
@@ -1170,6 +1172,274 @@ def advisor_check(provider: ProviderOption = None, model: ModelOption = None) ->
         typer.echo(f"Not working: {result.error}", err=True)
         raise typer.Exit(code=1)
     typer.echo("OK")
+
+
+history_app = typer.Typer(
+    help="Past Advisor questions: list them, rate the answers, export the good ones.",
+    invoke_without_command=True,
+)
+advisor_app.add_typer(history_app, name="history")
+
+
+def _history_record(ref: str) -> tuple[Any, dict]:
+    from winad.advisor import history
+
+    try:
+        return history, history.find(history.load(), ref)
+    except history.HistoryError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+
+
+@history_app.callback()
+def advisor_history(
+    ctx: typer.Context,
+    last: Annotated[int, typer.Option(help="How many to list, newest last", min=1)] = 20,
+    rating: Annotated[str | None, typer.Option(help="Only good, bad or unrated exchanges")] = None,
+) -> None:
+    """List past questions with their ids, ratings and the tools each answer used."""
+    import time
+
+    from winad.advisor import history
+
+    if ctx.invoked_subcommand is not None:
+        return
+    if rating not in (None, "unrated", *history.RATINGS):
+        typer.echo("--rating takes good, bad or unrated.", err=True)
+        raise typer.Exit(code=2)
+    try:
+        records, ratings = history.load(), history.load_ratings()
+    except history.HistoryError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+    if not records:
+        typer.echo("No Advisor history yet. `winad ask` writes it.")
+        return
+    table = Table("#", "id", "when", "rating", "model", "session", "tools", "question")
+    rows = []
+    for n, r in enumerate(records, 1):
+        rated = (ratings.get(r["id"]) or {}).get("rating")
+        if rating is not None and (rated or "unrated") != rating:
+            continue
+        rows.append((n, r, rated))
+    for n, r, rated in rows[-last:]:
+        steps = r.get("steps") or []
+        question = " ".join(str(r.get("question") or "").split())
+        table.add_row(
+            str(n),
+            r["id"],
+            time.strftime("%d %b %H:%M", time.localtime(r.get("time") or 0)),
+            Text(rated or "-", "green" if rated == "good" else "red" if rated == "bad" else ""),
+            str(r.get("model") or r.get("provider") or "-"),
+            str(r.get("session") or "-"),
+            str(len(steps)),
+            question[:70] + ("..." if len(question) > 70 else ""),
+        )
+    Console().print(table)
+    good = sum(1 for v in ratings.values() if v.get("rating") == "good")
+    typer.echo(f"{len(records)} exchanges, {good} rated good.")
+
+
+@history_app.command("show")
+def advisor_history_show(
+    ref: Annotated[
+        str, typer.Argument(help="An id or number from the list, or last for the newest")
+    ],
+) -> None:
+    """One exchange in full: the question, each tool call and the answer."""
+    import json
+
+    history, r = _history_record(ref)
+    rated = history.load_ratings().get(r["id"]) or {}
+    typer.echo(f"{r['id']}  session {r.get('session')}  {r.get('provider')} {r.get('model')}")
+    typer.echo(f"Rating: {rated.get('rating') or 'none'}" + (f" ({rated['note']})" if rated.get("note") else ""))  # fmt: skip
+    typer.echo(f"\nQuestion: {r.get('question')}\n")
+    for step in r.get("steps") or []:
+        args = (
+            json.dumps(step.get("arguments"), ensure_ascii=False) if step.get("arguments") else ""
+        )
+        typer.echo(f"  > {step.get('tool')} {args}" + ("" if step.get("ok") else "  (error)"))
+    typer.echo(f"\n{r.get('text') or '(no answer)'}")
+    if r.get("stop") != "answered":
+        typer.echo(f"\n(Ended: {r.get('stop')})")
+
+
+@history_app.command("rate")
+def advisor_history_rate(
+    ref: Annotated[
+        str, typer.Argument(help="An id or number from the list, or last for the newest")
+    ],
+    rating: Annotated[str, typer.Argument(help="good, bad, or none to clear it")],
+    note: Annotated[str | None, typer.Option(help="Why, in a few words")] = None,
+) -> None:
+    """Rate an answer. Good ones can be exported as training examples."""
+    history, r = _history_record(ref)
+    try:
+        history.rate(r, None if rating == "none" else rating, note)
+    except history.HistoryError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=2) from e
+    question = " ".join(str(r.get("question") or "").split())[:60]
+    typer.echo(f"{r['id']} rated {rating}: {question}")
+
+
+@history_app.command("export")
+def advisor_history_export(
+    out: Annotated[Path, typer.Option("--out", "-o", help="File to write (JSON lines)")],
+    rating: Annotated[str, typer.Option(help="Which rating to export")] = "good",
+) -> None:
+    """Write rated exchanges as training examples (OpenAI chat format with tool calls).
+
+    The file holds what a model was already sent: questions, session summaries and redacted
+    tool results. Check it before it leaves this machine.
+    """
+    from winad.advisor import history
+
+    try:
+        written, skipped = history.export(out, rating=rating)
+    except history.HistoryError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=2) from e
+    typer.echo(f"Wrote {written} examples to {out}.")
+    if skipped:
+        typer.echo(f"Left out {skipped} with no usable answer (refused, cut off or no payload).")
+
+
+reference_app = typer.Typer(help="The Advisor's reference pack: Prebid and IAB sources.")
+advisor_app.add_typer(reference_app, name="reference")
+
+
+@reference_app.command("build")
+def advisor_reference_build(
+    source: Annotated[
+        list[str] | None,
+        typer.Option("--source", help="Only this source (repeat for more; default: all)"),
+    ] = None,
+    ref: Annotated[
+        list[str] | None,
+        typer.Option("--ref", help="A branch or tag for a source, e.g. prebid.js=9.53.0"),
+    ] = None,
+    for_session: Annotated[
+        int | None,
+        typer.Option(
+            "--for-session",
+            help="Index the Prebid.js release this session ran (0 for the latest session)",
+        ),
+    ] = None,
+    db: DbOption = None,
+) -> None:
+    """Download the Prebid and IAB sources and index them for reference_search.
+
+    Public repositories only; nothing captured is read or sent. Run it again to update.
+    """
+    from winad.advisor import reference
+
+    refs: dict[str, str] = {}
+    for item in ref or []:
+        name, sep, value = item.partition("=")
+        if not sep or not name or not value:
+            typer.echo(f"--ref takes source=ref, e.g. prebid.js=9.53.0 (got {item!r}).", err=True)
+            raise typer.Exit(code=2)
+        refs[name] = value
+    if for_session is not None and "prebid.js" not in refs:
+        from winad.advisor import ask as advisor_ask
+
+        try:
+            conn = advisor_ask.connect_ro(_db_path(db))
+            with contextlib.closing(conn):
+                sid = advisor_ask.resolve_session(conn, for_session or None)
+                version = reference.session_prebid_version(conn, sid)
+        except advisor_ask.SessionNotFound as e:
+            typer.echo(str(e), err=True)
+            raise typer.Exit(code=1) from e
+        tag = reference.prebid_ref(version)
+        if tag is None:
+            typer.echo(
+                f"Session {sid} ran Prebid.js {version or '(no version seen)'}, which isn't a "
+                "release tag; indexing the default branch instead.",
+                err=True,
+            )
+        else:
+            typer.echo(f"Session {sid} ran Prebid.js {version}: indexing tag {tag}.", err=True)
+            refs["prebid.js"] = tag
+    names = list(source or reference.SOURCE_NAMES)
+    for name in refs:
+        if name not in names:
+            names.append(name)
+    try:
+        built = reference.build(names, refs, on_source=lambda n: typer.echo(f"  {n} ...", err=True))
+    except reference.ReferenceError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+    for b in built:
+        at = f" at {b.ref} ({b.commit[:10]})" if b.commit else ""
+        typer.echo(f"{b.source}: {b.files:,} files, {b.chunks:,} passages{at}")
+    typer.echo(f"Index: {reference.index_path()}")
+    typer.echo(f"Your own notes go in {reference.notes_dir()} (Markdown or text).")
+
+
+@reference_app.command("status")
+def advisor_reference_status() -> None:
+    """What the reference pack holds: each source, its ref and commit, and when it was built."""
+    import time
+
+    from winad.advisor import reference
+
+    try:
+        rows = reference.status()
+    except reference.ReferenceError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+    if not rows:
+        typer.echo("No reference pack yet. Build it with `winad advisor reference build`.")
+        raise typer.Exit(code=1)
+    table = Table("source", "ref", "commit", "built", "files", "passages")
+    for r in rows:
+        table.add_row(
+            r["name"],
+            r["ref"] or "-",
+            (r["commit_sha"] or "")[:10] or "-",
+            time.strftime("%Y-%m-%d %H:%M", time.localtime(r["built_at"])),
+            f"{r['files']:,}",
+            f"{r['chunks']:,}",
+        )
+    Console().print(table)
+    missing = [n for n in reference.SOURCE_NAMES if n not in {r["name"] for r in rows}]
+    if missing:
+        typer.echo(f"Not built: {', '.join(missing)}")
+
+
+@reference_app.command("search")
+def advisor_reference_search(
+    query: Annotated[str, typer.Argument(help="Words to search for, in quotes")],
+    source: Annotated[str | None, typer.Option(help="Only this source")] = None,
+    limit: Annotated[int, typer.Option(help="Passages to show", min=1, max=10)] = 5,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON")] = False,
+) -> None:
+    """Search the reference pack the way the Advisor's reference_search tool does."""
+    import json
+
+    from winad.advisor import reference
+
+    try:
+        found = reference.search(query, source=source, limit=limit)
+    except reference.ReferenceError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+    if as_json:
+        typer.echo(json.dumps(found, indent=2, ensure_ascii=False))
+        return
+    if not found["results"]:
+        typer.echo("Nothing found.")
+        return
+    for r in found["results"]:
+        ref_note = f" @ {r['ref']}" if r["ref"] else ""
+        typer.echo(f"[{r['source']}{ref_note}] {r['title']} (line {r['line']})")
+        if r["link"]:
+            typer.echo(f"  {r['link']}")
+        for line in r["passage"].splitlines()[:12]:
+            typer.echo(f"    {line}")
+        typer.echo("")
 
 
 def _print_checks(checks: list) -> bool:

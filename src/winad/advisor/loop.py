@@ -31,7 +31,10 @@ stores it in sessions. You help ad operations people find out what a session sho
 
 You get the question and a JSON summary of the session it is about. Call the tools to look \
 further: findings, auctions, requests, Prebid config, a vendor's activity, floors, IDs and \
-consent. Prefer one well-aimed call to many broad ones. Tool results are redacted: values that \
+consent. reference_search looks things up in the Prebid docs and source, Prebid Server and the \
+OpenRTB, TCF and GPP specifications, and WinAd's own price names and terms: use it when the answer turns on how Prebid or a bidder \
+works, and name the source, path and ref you relied on. Its Prebid.js ref may differ from the \
+version this session ran (prebid_info gives that); say so when it matters. Prefer one well-aimed call to many broad ones. Tool results are redacted: values that \
 could identify the user appear as tokens like rdx1a2b3c4d. You may pass a token back to a tool \
 (an auction id, say), but never guess what it stands for.
 
@@ -166,7 +169,9 @@ def _run_call(
     except Exception:  # a tool bug must not end the conversation or leak a traceback
         log.exception("advisor tool %s failed", name)
         return _Out(f"The {name} tool failed inside WinAd. Try another tool.", True)
-    return _Out(_result_text(redactor(value), limit), False)
+    tool = advisor_tools.BY_NAME.get(name)
+    redact = redactor.public if tool is not None and tool.public else redactor
+    return _Out(_result_text(redact(value), limit), False)
 
 
 # -- history ----------------------------------------------------------------------------------
@@ -180,12 +185,15 @@ def save_history(answer: Answer, question: str, provider: str, path: Path | None
     """Append one exchange (question, answer, tools and every payload sent) to the private
     history file in the data folder. Never the session store."""
     path = path or history_path()
+    from winad.advisor.history import record_id
+
     record = {
         "time": time.time(),
         "provider": provider,
         "question": question,
         **{k: v for k, v in asdict(answer).items()},
     }
+    record["id"] = record_id(record)
     line = json.dumps(record, ensure_ascii=False, default=str) + "\n"
     old = path.read_text(encoding="utf-8") if path.is_file() else ""
     write_text_atomic(path, old + line, backup=False, private=True)

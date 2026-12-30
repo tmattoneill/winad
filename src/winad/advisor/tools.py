@@ -36,6 +36,7 @@ class ToolContext:
     db: sqlite3.Connection
     session_id: int
     classifier: Classifier = field(default_factory=Classifier.load_default)
+    reference_index: Path | None = None  # the reference pack; None means the data folder's
     _data: dict[int, Any] = field(default_factory=dict)
     _auctions: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
 
@@ -401,16 +402,54 @@ def _classify_host(ctx: ToolContext, host: str, session: int | None = None) -> d
     }
 
 
+def _spread(values: list[float]) -> dict[str, Any]:
+    return {
+        "count": len(values),
+        "min": min(values),
+        "median": round(statistics.median(values), 4),
+        "mean": round(statistics.fmean(values), 4),
+        "max": max(values),
+    }
+
+
 def _floors(
-    ctx: ToolContext, session: int | None = None, vendor: str | None = None
+    ctx: ToolContext,
+    session: int | None = None,
+    vendor: str | None = None,
+    ad_unit: str | None = None,
 ) -> dict[str, Any]:
     sid = ctx.session(session)
     data = ctx.data(sid)
     wanted = set(ctx.classifier.resolve(vendor)) if vendor else None
     if vendor and not wanted:
         raise ToolError(f"No vendor matches {vendor!r}.")
+    unit_filter = ad_unit.strip().lower() if ad_unit else None
+
+    # Which ad unit each Prebid bidId was for, and the floors module's own verdict on bids.
+    unit_of: dict[str, str] = {}
+    module: dict[str, list[dict[str, Any]]] = {}
+    for e in data.events:
+        if e.get("library") != "prebid":
+            continue
+        d = (e.get("payload") or {}).get("data") or {}
+        if not isinstance(d, dict):
+            continue
+        if e["type"] == "bidRequested":
+            for x in d.get("bids") or []:
+                if isinstance(x, dict) and x.get("bidId") and x.get("adUnitCode"):
+                    unit_of[str(x["bidId"])] = str(x["adUnitCode"])
+        elif e["type"] == "bidResponse" and isinstance(d.get("floor"), dict):
+            floor = d["floor"]
+            unit = e.get("ad_unit") or d.get("adUnitCode")
+            priced = isinstance(floor.get("value"), int | float)
+            if unit and priced and (wanted is None or (e.get("vendor") or "?") in wanted):
+                module.setdefault(str(unit), []).append(floor)
+
     per: dict[str, list[float]] = {}
     requests: Counter[str] = Counter()
+    units: dict[tuple[str, str], dict[str, Any]] = {}
+    has_imp_floors = False
+    unplaced = 0
     for p in data.p("bid_request"):
         v = p["vendor"] or "?"
         if wanted is not None and v not in wanted:
@@ -419,10 +458,27 @@ def _floors(
         floors = [f for f in p["data"].get("floors") or [] if isinstance(f, int | float)]
         if floors:
             per.setdefault(v, []).extend(floors)
-    out = []
+        has_imp_floors = has_imp_floors or "imp_floors" in p["data"]
+        for imp in p["data"].get("imp_floors") or []:
+            floor = imp.get("floor")
+            if not isinstance(floor, int | float):
+                continue
+            if imp.get("id") and str(imp["id"]) in unit_of:
+                key = (unit_of[str(imp["id"])], "Prebid ad unit code")
+            elif imp.get("tagid"):
+                key = (str(imp["tagid"]), "imp tagid")
+            else:
+                unplaced += 1
+                continue
+            u = units.setdefault(key, {"values": [], "vendors": {}, "cur": Counter()})
+            u["values"].append(floor)
+            u["vendors"].setdefault(v, []).append(floor)
+            u["cur"][imp.get("cur") or "not stated"] += 1
+
+    vendors_out = []
     for v, n in requests.most_common():
         values = per.get(v, [])
-        out.append(
+        vendors_out.append(
             {
                 "vendor": v,
                 "bid_requests": n,
@@ -433,13 +489,59 @@ def _floors(
                 "distinct": sorted(set(values))[:10],
             }
         )
+
+    def keep(name: str) -> bool:
+        return unit_filter is None or unit_filter in name.lower()
+
+    units_out = []
+    for (name, named_by), u in sorted(units.items(), key=lambda kv: -len(kv[1]["values"])):
+        if not keep(name):
+            continue
+        units_out.append(
+            {
+                "ad_unit": name,
+                "named_by": named_by,
+                "bid_request_floors": _spread(u["values"]),
+                "currencies": dict(u["cur"].most_common()),
+                "by_vendor": {
+                    v: {"count": len(vals), "median": round(statistics.median(vals), 4)}
+                    for v, vals in sorted(u["vendors"].items(), key=lambda kv: -len(kv[1]))[:8]
+                },
+            }
+        )
+    module_out = []
+    for name, found in sorted(module.items(), key=lambda kv: -len(kv[1])):
+        if not keep(name):
+            continue
+        rules = Counter(str(f["rule"]) for f in found if f.get("rule"))
+        module_out.append(
+            {
+                "ad_unit": name,
+                "floors_on_bids": _spread([float(f["value"]) for f in found]),
+                "currencies": dict(Counter(f.get("currency") or "not stated" for f in found)),
+                "rules": dict(rules.most_common(5)),
+            }
+        )
+    notes = [
+        "bid_request_floors are what bidders were sent (imp.bidfloor in OpenRTB bid requests), "
+        "placed on an ad unit by the Prebid bidId in imp.id, else by imp.tagid, which is the "
+        "bidder's own placement name. Bidders with their own request format are in `vendors` "
+        "only.",
+        "prebid_floors_module is the floor Prebid's price floors module checked each bid "
+        "against; it is empty when the module is off or the capture predates this hook field.",
+    ]
+    if requests and not has_imp_floors:
+        notes.append(
+            "This session was analysed before floors were kept per ad unit: run "
+            "`winad analyse` on it, then ask again."
+        )
     return {
         "session": sid,
-        "vendors": out,
-        "note": (
-            "Floors are read from bid request bodies (bidfloor/floor), per request, in the "
-            "request's currency. They are not yet kept per ad unit."
-        ),
+        "ad_units": units_out[:MAX_ROWS],
+        "prebid_floors_module": module_out[:MAX_ROWS],
+        "vendors": vendors_out,
+        "floors_with_no_ad_unit": unplaced,
+        "note": " ".join(notes),
     }
 
 
@@ -468,6 +570,19 @@ def _ids_and_consent(ctx: ToolContext, session: int | None = None) -> dict[str, 
     }
 
 
+def _reference_search(
+    ctx: ToolContext, query: str, source: str | None = None, limit: int | None = None
+) -> dict[str, Any]:
+    from winad.advisor import reference
+
+    try:
+        return reference.search(
+            query, source=source, limit=int(limit or 5), index=ctx.reference_index
+        )
+    except reference.ReferenceError as e:
+        raise ToolError(str(e)) from e
+
+
 # -- registry ---------------------------------------------------------------------------------
 
 SESSION = {"type": "integer", "description": "Session id (default: the session being asked about)"}
@@ -481,6 +596,10 @@ class Tool:
     properties: dict[str, dict[str, Any]]
     handler: Callable[..., dict[str, Any]]
     required: tuple[str, ...] = ()
+    # Public reference text, not captured data: the loop scrubs it lightly instead of
+    # tokenising every ID-like run. A public tool must never echo its arguments back, since
+    # those may hold values the redactor swapped back in.
+    public: bool = False
 
     def schema(self) -> dict[str, Any]:
         return {
@@ -519,11 +638,17 @@ TOOLS: tuple[Tool, ...] = (
          _vendor_activity, ("name",)),
     Tool("classify_host", "Which vendor and category WinAd's rules give a host, and that host's requests in the session.",
          {"host": {"type": "string"}, "session": SESSION}, _classify_host, ("host",)),
-    Tool("floors", "Price floors seen in bid requests, by vendor: min, median, max and distinct values.",
-         {"session": SESSION, "vendor": {"type": "string", "description": "Only this vendor (name or bidder code)"}},
+    Tool("floors", "Price floors: per ad unit, the floors bidders were sent (count, min, median, mean, max, by vendor) and the floors Prebid's price floors module checked bids against; and per vendor, every floor seen in its bid requests.",
+         {"session": SESSION, "vendor": {"type": "string", "description": "Only this vendor (name or bidder code)"},
+          "ad_unit": {"type": "string", "description": "Only ad units whose name contains this"}},
          _floors),
     Tool("ids_and_consent", "Which user ID sources (ID5, RampID, UID2, ...) bid requests carried, overall and per bidder, and the consent signals GAM requests carried. Never ID values.",
          {"session": SESSION}, _ids_and_consent),
+    Tool("reference_search", "Search the reference pack: Prebid docs, Prebid.js source (bid adapters, ID and RTD modules), Prebid Server (Go and Java) bidder info and params, the OpenRTB, TCF and GPP specifications, WinAd's own glossary and price names (source winad), and the user's own notes. Returns passages with their source, path, ref and a link. Use it for how something works, what a bidder param or config setting means, which endpoint an adapter calls, or what a spec field means. It knows nothing about the session.",
+         {"query": {"type": "string", "description": "A few key words, e.g. 'rubicon bid adapter params', 'bidderTimeout', 'userSync filterSettings', 'imp.bidfloor'"},
+          "source": {"type": "string", "enum": ["prebid-docs", "prebid.js", "prebid-server", "prebid-server-java", "openrtb", "tcf", "gpp", "winad", "notes"], "description": "Only this source (default: all)"},
+          "limit": {"type": "integer", "description": "Passages to return, 1-10 (default 5)"}},
+         _reference_search, ("query",), public=True),
 )  # fmt: skip
 BY_NAME = {t.name: t for t in TOOLS}
 

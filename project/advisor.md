@@ -1,6 +1,6 @@
 # Advisor: ask WinAd questions in plain language
 
-Status: A0 built (20 Dec) and A1 built (22 Dec) on `function/advisor`; A2-A6 not started. Plan agreed with Matt on 19 Dec.
+Status: A0 built (20 Dec), A1 built (22 Dec) and A2 built (30 Dec) on `function/advisor`, with history rating and export; A3-A6 not started. Plan agreed with Matt on 19 Dec.
 
 ## Branch and template
 - Branch `function/advisor`, from `main` after the YieldScope rebrand merged (19 Dec), in its own worktree (`C:\dev\winad-advisor`) so it doesn't touch the UI work in `C:\dev\winad`.
@@ -18,7 +18,7 @@ Status: A0 built (20 Dec) and A1 built (22 Dec) on `function/advisor`; A2-A6 not
 - For a hosted version later, per-user state stays keyed by user and out of module globals. Out of scope now.
 
 ## Providers (local by default)
-- `local` (default): an OpenAI-compatible server on localhost, such as Ollama or LM Studio. It never falls back to the cloud. WinAd recommends a tool-calling model (the Qwen2.5 7B to 14B instruct models) and tests Ollama on the ARM64 VM and the x64 box.
+- `local` (default): an OpenAI-compatible server on localhost, such as Ollama or LM Studio. It never falls back to the cloud. With `allow_lan: true` it may use a model server on your own network (see A2 as built). WinAd recommends a tool-calling model (Gemma 4 12B, `gemma4:12b` in Ollama; the default since 30 Dec, in place of Qwen2.5) and tests Ollama on the native x64 box first, then the ARM64 VM.
 - Bring your own key (the main path): paste an Anthropic or OpenAI key. WinAd checks it with a small test call and shows the model list, then uses it. Keys go in `secrets.env` as `ANTHROPIC_API_KEY` and `OPENAI_API_KEY`, added to `KNOWN`.
 - SSO / OAuth through a company account (later, milestone A6; not the short-term path):
   - Built now: the provider interface takes a credential source (`key` or `token`), so SSO can be added later without reworking the adapters, the Admin tab or the tools.
@@ -74,3 +74,48 @@ Status: A0 built (20 Dec) and A1 built (22 Dec) on `function/advisor`; A2-A6 not
 - Checked on session 18 (real Medal data, not committed): no emails, IPs or user folders in any tool result; `check_lines` flags only a GAM ad unit path (kept on purpose) and a Pubx.ai parameter name.
 - Tests: `tests/test_advisor_tools.py`: golden questions on the recorded fixture (Amazon requests, floors), planted private values never sent, wire formats for both providers, the limits.
 - Still not tried against a real model.
+
+## A2 as built: the reference pack (30 Dec)
+
+The plan called for a small curated pack shipped as package data. Matt asked for the whole of Prebid's canonical material instead (30 Dec), so the pack is built on each machine from the public repositories and nothing is shipped or committed.
+
+- `advisor/reference.py`: `winad advisor reference build` clones seven sources into `<data dir>/advisor/reference/src/` (shallow, blobless, sparse: only the files each source's patterns name) and indexes them in one SQLite FTS5 file, `<data dir>/advisor/reference.db`. Still keyword search, no embeddings, no new dependency; it needs `git`, which the install already does.
+
+  | Source | Repository | What is indexed |
+  | --- | --- | --- |
+  | `prebid-docs` | prebid/prebid.github.io | every Markdown page of docs.prebid.org |
+  | `prebid.js` | prebid/Prebid.js | `modules/`, `src/` and `libraries/` source, module docs |
+  | `prebid-server` | prebid/prebid-server | docs, `static/bidder-info`, `static/bidder-params`, adapters, `openrtb_ext` |
+  | `prebid-server-java` | prebid/prebid-server-java | docs, bidder config and params |
+  | `openrtb` | InteractiveAdvertisingBureau/openrtb2.x | the 2.x spec and implementation guide |
+  | `tcf` | InteractiveAdvertisingBureau/GDPR-Transparency-and-Consent-Framework | `TCFv2/` |
+  | `gpp` | InteractiveAdvertisingBureau/Global-Privacy-Platform | core and section specs |
+  | `notes` | `<data dir>/advisor/reference/notes/` | your own Markdown and text files |
+
+- First build on 30 Dec: about 5,300 files and 28,000 passages, a 38 MB index and 52 MB of clones, in 13 seconds on a fast line. Run it again to update; each source is replaced whole.
+- Version pinning: `--ref prebid.js=9.53.0` indexes a tag or branch in place of the default branch. One ref per source at a time. Every result carries its ref, and the instructions tell the model to compare it with the version `prebid_info` reports. Not built: choosing the ref from the session by itself.
+- Passages: Markdown is cut by heading (title = path, page title, heading trail); code, YAML and JSON by whole lines; 1,800 characters at most. Tests, `AGENTS.md`, `CLAUDE.md`, `.github` and files over 400 KB are left out.
+- Search: the question's words, quoted so nothing reads as FTS syntax; words of four letters or more also match as a prefix. All words first, then any word. BM25 with the title and the words inside the path (`rubiconBidAdapter` also counts as "rubicon bid adapter") weighted above the text, and written docs ranked ahead of source that matches equally well.
+- Tool 12, `reference_search(query, source?, limit?)`. It is the first `public` tool: its results go through `ResultRedactor.public`, which keeps code, hashes and example URLs readable (the normal pass would turn them into tokens) and still removes emails, IPv4 addresses, user folders, dropped keys and any private value already seen in the conversation. A public tool must never echo its arguments, since the loop swaps tokens back to originals before running it.
+- `winad advisor reference status` and `winad advisor reference search "..."` show what the pack holds and what the tool would return.
+- `allow_lan: true` in `advisor.yaml` lets `local` use a base URL on a private network (a private, link-local or loopback address, or a name whose every address is one); public addresses are still refused, and without the setting only loopback works. For Ollama on the Mac mini: start it there with `OLLAMA_HOST=0.0.0.0`, then set `base_url: http://<mini's address>:11434/v1`. The traffic is plain HTTP on the LAN; what crosses it is the question, the session summary and redacted tool results. `winad ask` says where it is sending, and `--dry-run` shows it.
+- The default local model is now `gemma4:12b` (was `qwen2.5:7b-instruct`): 7.6 GB at 4-bit, so it fits the 24 GB Mac mini with room to spare. Not yet tried with the Advisor's twelve tools; there are public reports of Gemma 4 12B stumbling on long system prompts with ten or more tools, so `winad ask` on a real session is the test, and `gemma4:26b` (18 GB) is the next step up if it does.
+- Tests: `tests/test_advisor_reference.py` (a fake git, no network): globs, cutting, search and ranking, rebuilds, the tool and the loop (passages readable, planted private values never sent), LAN rules, the CLI.
+- Tried for real: the build and searches against the live repositories on Linux. Not tried: a build on Windows, or the tool with a real model.
+
+### The rest of A2 (30 Dec, later the same day)
+
+- The `winad` source: `config/reference/glossary.md` and `prices.md`, shipped as package data and indexed by every build. The price names follow `ui-ux-spec.md` section 3; keep the two in step. Among passages that match about as well, `winad` and `notes` rank first, then written docs, then source code.
+- `winad advisor reference build --for-session N` (0 for the latest) reads the Prebid.js version the session's hooks reported and indexes that release tag. A `--ref prebid.js=...` given by hand wins; a version that isn't a plain release (a `-pre` build) falls back to the default branch and says so.
+- Floors per ad unit. Bid parser v7 keeps `imp_floors` for OpenRTB requests: each imp's `id`, `tagid`, `bidfloor` and `bidfloorcur`. The `floors` tool places each on an ad unit by the Prebid bid id in `imp.id` (from `bidRequested` hooks), else by `imp.tagid`, and says which it used; it reports count, min, median, mean and max per unit, by vendor, and takes an `ad_unit` filter. Sessions analysed before v7 need `winad analyse`; the tool says so. Bidders with their own request format stay in the per-vendor list only.
+- The hooks now keep the price floors module's verdict on each `bidResponse` (`floor`: value, rule, rule value, currency, CPM after adjustments), read from `bid.floorData`. The tool reports it per ad unit as `prebid_floors_module`. Only captures made after this change have it.
+- Golden question: "Why am I not seeing bids from Amazon?" runs `vendor_activity`, then `reference_search`, with nothing private sent (`test_golden_amazon_question_uses_the_session_then_the_reference`).
+
+## History: rate answers, export training examples (30 Dec)
+
+Built for the plan to tune a local model on answers a stronger model got right.
+
+- `advisor/history.py`. Every saved exchange now has an 8-character `id`; older records get one from their time and question. Ratings live in `<data dir>/advisor/ratings.json`, so `history.jsonl` is still only appended to.
+- `winad advisor history` lists exchanges (`--rating good|bad|unrated`, `--last N`); `show <id|number|last>` prints one in full; `rate <id|number|last> good|bad|none [--note ...]` rates it.
+- `winad advisor history export --out train.jsonl` writes the exchanges rated good as training examples: one JSON object per line with `messages` and `tools` in the OpenAI chat format, the same shape whether a local model or Anthropic answered (Anthropic thinking blocks are dropped). Each is rebuilt from the last payload sent plus the answer, so it holds only what a model already saw: the question, the session summary and redacted tool results. It is still session data; check the file before it leaves the machine.
+- Not built: the fine-tune itself. The export is the input to whatever does it (Unsloth, MLX, `llama.cpp` LoRA).

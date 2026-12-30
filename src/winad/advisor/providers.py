@@ -5,14 +5,16 @@ A6), so adding sign-in needs no change to the adapters. Two wire formats cover a
 OpenAI chat completions (local servers such as Ollama and LM Studio, and OpenAI) and Anthropic
 Messages.
 
-`local` only ever talks to this machine: a base URL that isn't loopback is refused, so a local
-setup can never send a session to the cloud by mistake.
+`local` talks to this machine: a base URL that isn't loopback is refused, so a local setup can
+never send a session to the cloud by mistake. With `allow_lan: true` in advisor.yaml it may
+also use a model server on your own network (a private address only, never a public one).
 """
 
 from __future__ import annotations
 
 import ipaddress
 import json
+import socket
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal, Protocol
@@ -139,6 +141,38 @@ def is_loopback_url(url: str) -> bool:
         return ipaddress.ip_address(host).is_loopback
     except ValueError:
         return False
+
+
+Resolver = Callable[[str], list[str]]
+
+
+def _resolve(host: str) -> list[str]:
+    try:
+        return sorted({str(info[4][0]) for info in socket.getaddrinfo(host, None)})
+    except OSError:
+        return []
+
+
+def is_lan_url(url: str, resolve: Resolver = _resolve) -> bool:
+    """True when the URL's host is on this machine or a private network: an address in a
+    private, link-local or loopback range, or a name whose every address is one."""
+    parts = urlsplit(url)
+    host = (parts.hostname or "").lower()
+    if parts.scheme not in {"http", "https"} or not host:
+        return False
+    try:
+        addresses = [ipaddress.ip_address(host)]
+    except ValueError:
+        try:
+            addresses = [ipaddress.ip_address(a.split("%")[0]) for a in resolve(host)]
+        except ValueError:
+            return False
+    return bool(addresses) and all(
+        (a.is_private or a.is_link_local or a.is_loopback)
+        and not a.is_unspecified
+        and not a.is_multicast
+        for a in addresses
+    )
 
 
 def _detail(resp: HttpResponse, secret: str | None) -> str:
@@ -445,16 +479,24 @@ def build(
     *,
     transport: Transport | None = None,
     lookup: Lookup = secrets.lookup,
+    resolve: Resolver = _resolve,
 ) -> Provider:
     """The provider `cfg` names, with its key. Raises ProviderError when it can't be used."""
     base_url = cfg.effective_base_url
     transport = transport or urllib_transport
     if cfg.provider == LOCAL:
         if not is_loopback_url(base_url):
-            raise ProviderError(
-                f"The local provider only talks to this machine, and {base_url} isn't local. "
-                "Use localhost or 127.0.0.1."
-            )
+            if not cfg.allow_lan:
+                raise ProviderError(
+                    f"The local provider only talks to this machine, and {base_url} isn't "
+                    "local. Use localhost or 127.0.0.1, or, for a model server on your own "
+                    "network, set allow_lan: true in advisor.yaml."
+                )
+            if not is_lan_url(base_url, resolve):
+                raise ProviderError(
+                    f"allow_lan lets the local provider use a private network address, and "
+                    f"{base_url} isn't one (or its name didn't resolve)."
+                )
         return OpenAICompatible(LOCAL, base_url, cfg.effective_model, None, transport, cfg.timeout)
     if not base_url.startswith("https://") and not is_loopback_url(base_url):
         raise ProviderError(f"{cfg.provider}: the base URL must use https ({base_url}).")

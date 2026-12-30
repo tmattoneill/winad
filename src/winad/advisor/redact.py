@@ -99,6 +99,22 @@ class ResultRedactor:
         # URLs' query values and long ID-like runs become tokens.
         return self._r.text(value)
 
+    def public(self, node: Any) -> Any:
+        """Public reference text (docs, source code, specs): passages keep their code, hashes
+        and example URLs, which the ID tests would turn into tokens. Emails, IPv4 addresses,
+        user folders and any private value already seen in this conversation are still
+        scrubbed, and dropped keys stay dropped."""
+        if isinstance(node, dict):
+            return {k: self.public(v) for k, v in node.items() if str(k) not in DROP_KEYS}
+        if isinstance(node, list | tuple):
+            return [self.public(v) for v in node]
+        if isinstance(node, str) and node:
+            out = self._r.scrub_known(node)
+            out = _EMAIL.sub(lambda m: self._r.token(m.group(0), "email", sensitive=True), out)
+            out = _IPV4.sub(lambda m: self._r.ip(m.group(0)), out)
+            return _scrub_user_paths(out)
+        return node
+
     def unredact(self, value: Any) -> Any:
         """Swap tokens the model sent back (in tool arguments) for the originals."""
         if isinstance(value, str):
