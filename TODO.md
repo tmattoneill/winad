@@ -24,6 +24,9 @@ Phase 1 (capture core) is done; its checklist is in [phase-1-capture-core.md](pr
 - [x] A0: providers (local, Anthropic key, OpenAI key, key checks), `winad ask` and `winad advisor check` against a stored session; fake-provider tests (20 Dec, `function/advisor`)
 - [ ] Run `winad analyse` on stored sessions for bid parser v7 (`imp_floors`), so `floors` can report per ad unit
 - [ ] Capture a session with the new hooks and check `prebid_floors_module` fills in (needs Medal's floors module on)
+- [ ] Run `winad analyse` on stored sessions for GAM parser v2 (privacy flags, video settings, `served` from response headers)
+- [ ] Capture a session with the new GPT hooks and check `ad_server` shows line items, orders and all key-values for Medal's ad units
+- [ ] Decide whether to add the Ad Manager API as an enrichment source, for line item, order and advertiser names
 - [ ] Try A0 for real: Ollama with `gemma4:12b` on the x64 box, or on the Mac mini over the LAN (`allow_lan`), then the ARM VM; an Anthropic key; an OpenAI key
 - [x] A1: read-only captured-data tools, the redactor, the tool loop; golden tests on redacted fixtures (22 Dec; [as built](project/advisor.md#a1-as-built-22-dec))
 - [ ] A2: reference pack and `reference_search`; floors per ad unit if missing

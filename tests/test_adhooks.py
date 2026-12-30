@@ -56,6 +56,9 @@ const pbjs = tracked("pbjs", {
 const gpt = {};
 const pubads = tracked("pubads", {
   addEventListener(type, fn) { gpt[type] = fn; },
+  getTargetingKeys() { return ["section"]; },
+  getTargeting() { return ["clips"]; },
+  clearTargeting: forbidden("clearTargeting"),
   refresh: forbidden("refresh"),
   setTargeting: forbidden("setTargeting"),
 });
@@ -83,9 +86,17 @@ setTimeout(() => {  // an auction happens
                       { bidder: "ix", adUnitCode: "ad-1", auctionId: "A1" }]);
   fire("auctionEnd", { auctionId: "A1", bidsReceived: [{}], noBids: [{}, {}], adUnitCodes: ["ad-1"] });
   fire("bidWon", { get auctionId() { throw new Error("boom"); } });  // must not throw into the page
-  gpt.slotRenderEnded({ slot: { getAdUnitPath: () => "/123/medal", getSlotElementId: () => "ad-1",
-    getTargetingKeys: () => ["hb_bidder", "other"], getTargeting: () => ["kueezrtb"] },
-    isEmpty: false, size: [300, 250], lineItemId: 42, creativeId: 7 });
+  const slot = { getAdUnitPath: () => "/123/medal", getSlotElementId: () => "ad-1",
+    getTargetingKeys: () => ["hb_bidder", "tier"],
+    getTargeting: (k) => (k === "hb_bidder" ? ["kueezrtb"] : ["gold", "silver"]),
+    getCategoryExclusions: () => ["gambling"],
+    setTargeting: forbidden("slot.setTargeting"), clearTargeting: forbidden("slot.clearTargeting") };
+  gpt.slotRequested({ slot });
+  gpt.slotRenderEnded({ slot,
+    isEmpty: false, size: [300, 250], lineItemId: 42, creativeId: 7, campaignId: 9, advertiserId: 3,
+    creativeTemplateId: 11, sourceAgnosticCreativeId: 7, labelIds: [5, "x"], yieldGroupIds: [77],
+    companyIds: null, slotContentChanged: true, responseIdentifier: "resp-1" });
+  gpt.slotVisibilityChanged({ slot, inViewPercentage: 60 });
 }, 400);
 
 setTimeout(() => { console.log(JSON.stringify({ sent, calls })); process.exit(0); }, 600);
@@ -118,6 +129,8 @@ def test_hooks_only_read_and_listen(hooks_run: dict) -> None:
         "pbjs.getConfig",
         "pbjs.getAdserverTargeting",
         "pubads.addEventListener",
+        "pubads.getTargetingKeys",  # page-level key-values: reads
+        "pubads.getTargeting",
     }
     assert set(hooks_run["calls"]) <= allowed
     assert "pbjs.onEvent" in hooks_run["calls"]
@@ -181,6 +194,16 @@ def test_gpt_render_events(hooks_run: dict) -> None:
     assert data["adUnitPath"] == "/123/medal" and data["isEmpty"] is False
     assert data["size"] == "300x250" and data["lineItemId"] == 42
     assert data["hb"] == {"hb_bidder": ["kueezrtb"]}
+    # Every key-value on the slot, not only Prebid's, and everything GPT says about the render.
+    assert data["targeting"] == {"hb_bidder": ["kueezrtb"], "tier": ["gold", "silver"]}
+    assert data["categoryExclusions"] == ["gambling"]
+    assert (data["campaignId"], data["advertiserId"], data["creativeTemplateId"]) == (9, 3, 11)
+    assert data["labelIds"] == [5] and data["yieldGroupIds"] == [77] and data["companyIds"] is None
+    assert data["slotContentChanged"] is True and data["responseIdentifier"] == "resp-1"
+    [requested] = by_type(sent, "gpt", "slotRequested")
+    assert requested["data"]["pageTargeting"] == {"section": ["clips"]}
+    [seen] = by_type(sent, "gpt", "slotVisibilityChanged")
+    assert seen["data"]["inViewPercentage"] == 60 and seen["data"]["adUnitPath"] == "/123/medal"
 
 
 # -- Python side -------------------------------------------------------------------------

@@ -1,7 +1,7 @@
 """The Advisor's reference pack (milestone A2): Prebid and IAB sources, searched by keyword.
 
 `winad advisor reference build` clones the canonical public sources (Prebid docs, Prebid.js,
-Prebid Server in Go and Java, OpenRTB, TCF, GPP) into `<data dir>/advisor/reference/src/`,
+Prebid Server in Go and Java, OpenRTB, TCF, GPP, VAST, Google Publisher Tag and IMA) into `<data dir>/advisor/reference/src/`,
 cuts the files that matter into passages and indexes them in one SQLite FTS5 file,
 `<data dir>/advisor/reference.db`. `reference_search` (in `winad.advisor.tools`) reads it.
 
@@ -138,6 +138,33 @@ SOURCES: tuple[Source, ...] = (
         "InteractiveAdvertisingBureau/Global-Privacy-Platform",
         "IAB Global Privacy Platform: core string and section specifications",
         ("*.md", "Core/**/*.md", "Sections/**/*.md"),
+        ("README.md",),
+    ),
+    Source(
+        "gpt",
+        "googleads/google-publisher-tag-types",
+        "Google Publisher Tag API reference: every googletag method, event and config "
+        "setting, from Google's own type definitions",
+        ("index.d.ts", "README.md"),
+    ),
+    Source(
+        "gpt-samples",
+        "googleads/google-publisher-tag-samples",
+        "Google's GPT samples: key-value targeting, lazy loading, refresh, events, sizes, "
+        "privacy settings",
+        ("samples/**/*.md", "samples/**/*.ts"),
+    ),
+    Source(
+        "ima-samples",
+        "googleads/googleads-ima-html5",
+        "Google IMA SDK for HTML5 samples: ad requests, playback, events",
+        ("**/*.md", "**/*.js", "**/*.html"),
+    ),
+    Source(
+        "vast",
+        "InteractiveAdvertisingBureau/vast",
+        "IAB VAST 4.x specification, macros and release notes",
+        ("*.md",),
         ("README.md",),
     ),
 )
@@ -326,9 +353,34 @@ def chunk_plain(path: str, text: str, limit: int = CHUNK_CHARS) -> list[Chunk]:
     return [Chunk(path, piece, offset + 1) for piece, offset in _split_long(text, limit) if piece.strip()]  # fmt: skip
 
 
+_DECLARATION = re.compile(r"^\s*(?:export\s+|declare\s+)*(interface|namespace|class)\s+(\w+)")
+
+
+def chunk_declarations(path: str, text: str, limit: int = CHUNK_CHARS) -> list[Chunk]:
+    """A TypeScript declaration file whose doc comments are the API reference: passages of
+    whole lines, each titled with the interface, class or namespace it starts in."""
+    names: list[tuple[int, str]] = []
+    for n, line in enumerate(text.splitlines()):
+        m = _DECLARATION.match(line)
+        if m:
+            names.append((n, f"{m.group(1)} {m.group(2)}"))
+    out = []
+    for piece, offset in _split_long(text, limit):
+        if not piece.strip():
+            continue
+        last = offset + piece.count("\n")
+        inside = [name for n, name in names if n <= last]
+        out.append(Chunk(f"{path} > {inside[-1]}" if inside else path, piece, offset + 1))
+    return out
+
+
 def chunk_file(path: str, text: str) -> list[Chunk]:
     suffix = Path(path).suffix.lower()
-    return chunk_markdown(path, text) if suffix in _TEXT_SUFFIXES else chunk_plain(path, text)
+    if suffix in _TEXT_SUFFIXES:
+        return chunk_markdown(path, text)
+    if path.endswith(".d.ts"):
+        return chunk_declarations(path, text)
+    return chunk_plain(path, text)
 
 
 def _read(path: Path) -> str | None:

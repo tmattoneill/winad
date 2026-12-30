@@ -7,6 +7,7 @@ writes `analysed_at` and `parser_versions` into `sessions.stats` (see `analyse_s
 
 from __future__ import annotations
 
+import json
 import time
 from collections import Counter
 from collections.abc import Iterator
@@ -178,6 +179,8 @@ def analyse_session(
     out: list[ParsedRow] = []
     unparsed = 0
     for row_id, r in _requests_with_bodies(store, session_id):
+        if gam.is_gam_request(r["url"]):
+            r["response_headers"] = _response_headers(store, row_id)
         parsed_rows, response_unread = _parse_one(row_id, r, classifier)
         out.extend(parsed_rows)
         unparsed += response_unread
@@ -201,6 +204,24 @@ def analyse_session(
     return counts
 
 
+def _response_headers(store: Store, row_id: int) -> dict[str, Any]:
+    """A request's response headers, the raw set (ExtraInfo) over the main one."""
+    merged: dict[str, Any] = {}
+    rows = store.db.execute(
+        "SELECT source, headers FROM headers WHERE request_row = ? AND direction = 'response'"
+        " ORDER BY source = 'raw'",
+        (row_id,),
+    ).fetchall()
+    for row in rows:
+        try:
+            headers = json.loads(row["headers"])
+        except (TypeError, ValueError):
+            continue
+        if isinstance(headers, dict):
+            merged.update(headers)
+    return merged
+
+
 def _parse_one(
     row_id: int, r: dict[str, Any], classifier: Classifier
 ) -> tuple[list[ParsedRow], bool]:
@@ -212,8 +233,11 @@ def _parse_one(
     if gam.is_gam_request(url):
         out.append((row_id, "gam_request", gam.VERSION, gam.parse_gam_request(url)))
         ldjh = gam.parse_ldjh(response) if response and response.lstrip().startswith("{") else None
-        if ldjh:
-            out.append((row_id, "gam_response", gam.VERSION, ldjh))
+        served = gam.parse_served_headers(r.get("response_headers"))
+        if ldjh or served:
+            out.append(
+                (row_id, "gam_response", gam.VERSION, {**(ldjh or {"slots": []}), "served": served})
+            )
     elif r["category"] in BID_CATEGORIES:
         bid_rows, unread = _parse_bid(row_id, r, classifier)
         out.extend(bid_rows)

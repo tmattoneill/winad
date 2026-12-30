@@ -85,7 +85,7 @@ def pack(tmp_path: Path) -> Path:
         git=fake_git({"prebid-docs": DOCS, "prebid.js": PBJS})[0],
     )
     assert [(b.source, b.files) for b in built] == [
-        ("prebid-docs", 2), ("prebid.js", 3), ("winad", 2), ("notes", 1),
+        ("prebid-docs", 2), ("prebid.js", 3), ("winad", 3), ("notes", 1),
     ]  # fmt: skip
     return index
 
@@ -493,7 +493,7 @@ def test_export_gives_both_providers_the_same_chat_shape(
         assert "9.53.0" in ex["messages"][3]["content"]
         assert ex["messages"][-1] == {"role": "assistant", "content": f"Prebid 9.53.0, says {provider}."}  # fmt: skip
         names = [t["function"]["name"] for t in ex["tools"]]
-        assert len(names) == 12 and "reference_search" in names
+        assert len(names) == 13 and "reference_search" in names
         assert ex["tools"][0]["function"]["parameters"]["type"] == "object"
         assert ex["meta"]["provider"] == provider
         text = json.dumps(ex)

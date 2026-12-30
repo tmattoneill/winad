@@ -570,6 +570,203 @@ def _ids_and_consent(ctx: ToolContext, session: int | None = None) -> dict[str, 
     }
 
 
+def _top(counter: Counter[Any], n: int = 6) -> dict[str, int]:
+    return {str(k): c for k, c in counter.most_common(n)}
+
+
+def _key_values(found: dict[str, Counter[str]], only: str | None, keys: int = 25) -> dict[str, Any]:
+    """Key-values as {key: [[value, times seen], ...]}: the commonest values of each key, or
+    every value (up to MAX_ROWS) of the one key asked for.
+
+    A value is never a dict key: the redactor reads values, not keys, and a publisher can put
+    an identifier in a key-value. As a list item under its key's name, a value under `ppid`
+    or `uid` becomes a token and the rest go through the text pass."""
+
+    def values(counter: Counter[str], n: int) -> list[list[Any]]:
+        return [[value, seen] for value, seen in counter.most_common(n)]
+
+    if only is not None:
+        return {k: values(c, MAX_ROWS) for k, c in found.items() if k.lower() == only}
+    ranked = sorted(found.items(), key=lambda kv: (-sum(kv[1].values()), kv[0]))
+    out: dict[str, Any] = {k: values(c, 5) for k, c in ranked[:keys]}
+    if len(ranked) > keys:
+        out["more_keys_not_shown"] = len(ranked) - keys
+    return out
+
+
+def _ad_server(
+    ctx: ToolContext,
+    session: int | None = None,
+    ad_unit: str | None = None,
+    key: str | None = None,
+) -> dict[str, Any]:
+    sid = ctx.session(session)
+    data = ctx.data(sid)
+    unit_filter = ad_unit.strip().lower() if ad_unit else None
+    only_key = key.strip().lower() if key else None
+
+    def keep(name: str | None) -> bool:
+        return unit_filter is None or (name is not None and unit_filter in name.lower())
+
+    def unit(name: str | None) -> dict[str, Any]:
+        return units.setdefault(
+            name or "(no ad unit)",
+            {
+                "requests": 0, "sizes": Counter(), "kv": {}, "renders": 0, "empty": 0,
+                "google_fill": 0, "viewable": 0, "render_sizes": Counter(), "items": {},
+                "hb_bidder": Counter(),
+            },
+        )  # fmt: skip
+
+    units: dict[str, dict[str, Any]] = {}
+    requests = data.p("gam_request")
+    kinds: Counter[str] = Counter()
+    privacy: Counter[str] = Counter()
+    consent: Counter[str] = Counter()
+    video: dict[str, Counter[str]] = {}
+    page_kv: dict[str, Counter[str]] = {}
+    params: Counter[str] = Counter()
+    signals: Counter[str] = Counter()
+    failed = 0
+    old_parser = False
+    for p in requests:
+        d = p["data"]
+        kinds[d.get("kind") or "?"] += 1
+        failed += int(p["status"] is None or p["status"] >= 400)
+        old_parser = old_parser or "params" not in d
+        for flag in d.get("privacy") or []:
+            privacy[flag] += 1
+        for k, v in (d.get("consent") or {}).items():
+            consent[f"{k}={v}"] += 1
+        for name, field_name in (
+            ("gdpr_consent_string", "has_gdpr_consent"), ("additional_consent", "has_addtl_consent"),
+            ("gpp_string", "has_gpp"), ("ppid", "has_ppid"), ("secure_signals", "has_secure_signals"),
+        ):  # fmt: skip
+            signals[name] += int(bool(d.get(field_name)))
+        signals["single_request"] += int(bool(d.get("single_request")))
+        for k, v in (d.get("video") or {}).items():
+            video.setdefault(k, Counter())[str(v)] += 1
+        for k, v in (d.get("page_targeting") or {}).items():
+            page_kv.setdefault(k, Counter())[str(v)] += 1
+        params.update(d.get("params") or [])
+        for slot in d.get("slots") or []:
+            if not keep(slot.get("ad_unit")):
+                continue
+            u = unit(slot.get("ad_unit"))
+            u["requests"] += 1
+            u["sizes"].update(slot.get("sizes") or [])
+            for k, v in (slot.get("targeting") or {}).items():
+                u["kv"].setdefault(k, Counter())[str(v)] += 1
+
+    # What GAM's response headers say was served, per slot of each request.
+    served: Counter[str] = Counter()
+    for p in data.p("gam_response"):
+        for item in (p["data"].get("served") or {}).get("line_item_ids") or []:
+            if item is None:
+                served["unreadable"] += 1
+            elif item > 0:
+                served["line_item"] += 1
+            else:
+                served[f"no_reservation_line_item ({item})"] += 1
+
+    hooks = 0
+    for e in data.events:
+        if e.get("library") != "gpt" or not keep(e.get("ad_unit")):
+            continue
+        d = (e.get("payload") or {}).get("data") or {}
+        if e["type"] == "impressionViewable":
+            unit(e.get("ad_unit"))["viewable"] += 1
+        if e["type"] != "slotRenderEnded":
+            continue
+        hooks += 1
+        u = unit(e.get("ad_unit"))
+        u["renders"] += 1
+        if d.get("isEmpty"):
+            u["empty"] += 1
+            continue
+        u["google_fill"] += int(bool(d.get("isBackfill")))
+        if d.get("size"):
+            u["render_sizes"][str(d["size"])] += 1
+        for bidder in (d.get("hb") or {}).get("hb_bidder") or []:
+            u["hb_bidder"][str(bidder)] += 1
+        item_id = d.get("lineItemId") or d.get("sourceAgnosticLineItemId")
+        if item_id:
+            item = u["items"].setdefault(
+                item_id,
+                {"line_item_id": item_id, "order_id": d.get("campaignId"),
+                 "advertiser_id": d.get("advertiserId"), "renders": 0, "creatives": Counter(),
+                 "yield_groups": Counter()},
+            )  # fmt: skip
+            item["renders"] += 1
+            if d.get("creativeId") or d.get("sourceAgnosticCreativeId"):
+                item["creatives"][d.get("creativeId") or d.get("sourceAgnosticCreativeId")] += 1
+            for group in d.get("yieldGroupIds") or []:
+                item["yield_groups"][group] += 1
+
+    units_out = []
+    for name, u in sorted(units.items(), key=lambda kv: -(kv[1]["requests"] + kv[1]["renders"])):
+        filled = u["renders"] - u["empty"]
+        items = sorted(u["items"].values(), key=lambda i: -i["renders"])
+        units_out.append(
+            compact(
+                {
+                    "ad_unit": name,
+                    "requested": u["requests"],
+                    "sizes_requested": _top(u["sizes"], 8),
+                    "rendered": u["renders"],
+                    "filled": filled,
+                    "empty": u["empty"],
+                    "filled_by_google_demand": u["google_fill"],
+                    "viewable": u["viewable"],
+                    "sizes_rendered": _top(u["render_sizes"], 6),
+                    "prebid_bidder_at_render": _top(u["hb_bidder"], 6),
+                    "line_items": [
+                        {
+                            **{
+                                k: v for k, v in i.items() if k not in ("creatives", "yield_groups")
+                            },
+                            "creative_ids": _top(i["creatives"], 5),
+                            "yield_group_ids": _top(i["yield_groups"], 5),
+                        }
+                        for i in items[:10]
+                    ],
+                    "line_items_in_all": len(items),
+                    "key_values": _key_values(u["kv"], only_key),
+                },
+                limit=30,
+            )  # fmt: skip
+        )
+    notes = [
+        "requested, sizes and key_values come from /gampad/ads requests; rendered, filled, "
+        "line items, orders, advertisers and creatives from GPT's slotRenderEnded (hooks). "
+        "filled_by_google_demand is GPT's isBackfill: AdX, AdSense or Open Bidding, with no "
+        "line item id. A line item id is not a name: names live in GAM.",
+        "served_per_slot is from GAM's google-lineitem-id response header, one value per slot.",
+    ]
+    if requests and old_parser:
+        notes.append(
+            "This session was analysed before the GAM parser kept privacy flags, video settings "
+            "and response headers: run `winad analyse` on it, then ask again."
+        )
+    if requests and not hooks:
+        notes.append("No GPT render events in this session: the hooks saw nothing, or it predates them.")  # fmt: skip
+    total = len(requests)
+    return {
+        "session": sid,
+        "requests": {"total": total, **dict(kinds), "failed": failed,
+                     "single_request_architecture": signals.pop("single_request", 0)},
+        "signals_on_requests": dict(signals),
+        "privacy_flags": dict(privacy),
+        "consent_signals": dict(consent.most_common()),
+        "served_per_slot": dict(served),
+        "ad_units": units_out[:MAX_ROWS],
+        "page_key_values": _key_values(page_kv, only_key) if unit_filter is None else {},
+        "video_settings": {k: _top(c, 6) for k, c in sorted(video.items())},
+        "request_parameters_seen": sorted(params)[:200] if only_key is None else [],
+        "note": " ".join(notes),
+    }  # fmt: skip
+
+
 def _reference_search(
     ctx: ToolContext, query: str, source: str | None = None, limit: int | None = None
 ) -> dict[str, Any]:
@@ -644,9 +841,13 @@ TOOLS: tuple[Tool, ...] = (
          _floors),
     Tool("ids_and_consent", "Which user ID sources (ID5, RampID, UID2, ...) bid requests carried, overall and per bidder, and the consent signals GAM requests carried. Never ID values.",
          {"session": SESSION}, _ids_and_consent),
-    Tool("reference_search", "Search the reference pack: Prebid docs, Prebid.js source (bid adapters, ID and RTD modules), Prebid Server (Go and Java) bidder info and params, the OpenRTB, TCF and GPP specifications, WinAd's own glossary and price names (source winad), and the user's own notes. Returns passages with their source, path, ref and a link. Use it for how something works, what a bidder param or config setting means, which endpoint an adapter calls, or what a spec field means. It knows nothing about the session.",
+    Tool("ad_server", "Google Ad Manager in a session: per ad unit, what was requested (sizes, key-values), what rendered (filled, empty, filled by Google's own demand, viewable) and which line items, orders, advertisers and creatives served; plus page key-values, privacy flags, consent and identity signals on the requests, video ad settings, and the name of every request parameter seen.",
+         {"session": SESSION, "ad_unit": {"type": "string", "description": "Only ad units whose path contains this"},
+          "key": {"type": "string", "description": "List every value of this one key-value key, e.g. hb_pb"}},
+         _ad_server),
+    Tool("reference_search", "Search the reference pack: Prebid docs, Prebid.js source (bid adapters, ID and RTD modules), Prebid Server (Go and Java) bidder info and params, the OpenRTB, TCF, GPP and VAST specifications, Google Publisher Tag's API reference and samples (source gpt), IMA SDK samples, WinAd's own glossary and price names (source winad), and the user's own notes. Returns passages with their source, path, ref and a link. Use it for how something works, what a bidder param or config setting means, which endpoint an adapter calls, or what a spec field means. It knows nothing about the session.",
          {"query": {"type": "string", "description": "A few key words, e.g. 'rubicon bid adapter params', 'bidderTimeout', 'userSync filterSettings', 'imp.bidfloor'"},
-          "source": {"type": "string", "enum": ["prebid-docs", "prebid.js", "prebid-server", "prebid-server-java", "openrtb", "tcf", "gpp", "winad", "notes"], "description": "Only this source (default: all)"},
+          "source": {"type": "string", "enum": ["prebid-docs", "prebid.js", "prebid-server", "prebid-server-java", "openrtb", "tcf", "gpp", "gpt", "gpt-samples", "ima-samples", "vast", "winad", "notes"], "description": "Only this source (default: all)"},
           "limit": {"type": "integer", "description": "Passages to return, 1-10 (default 5)"}},
          _reference_search, ("query",), public=True),
 )  # fmt: skip
