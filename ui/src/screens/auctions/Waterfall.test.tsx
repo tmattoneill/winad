@@ -51,6 +51,7 @@ describe("Waterfall", () => {
     expect(screen.getByText(/joined by auction id/)).toBeTruthy(); // pubmatic
     expect(screen.getByText(/joined by vendor \+ time/)).toBeTruthy(); // rubicon
     expect(bidderJoinText("bid_id")).toBe("joined by bid id");
+    expect(bidderJoinText("transaction_id")).toBe("joined by ad unit transaction id");
     expect(bidderJoinText("inferred")).toBe("");
     expect(bidderJoinText(null)).toBe("");
   });

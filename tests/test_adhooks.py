@@ -72,7 +72,7 @@ setTimeout(() => {  // the page loads its libraries
 setTimeout(() => {  // an auction happens
   const fire = (type, args) => handlers[type].forEach((fn) => fn(args));
   fire("bidRequested", { auctionId: "A1", bidderCode: "ttd", src: "client",
-    bids: [{ adUnitCode: "ad-1", bidId: "b1", mediaTypes: { banner: {} }, sizes: [[300, 250]] }] });
+    bids: [{ adUnitCode: "ad-1", bidId: "b1", transactionId: "tx-1", mediaTypes: { banner: {} }, sizes: [[300, 250]] }] });
   fire("bidResponse", { auctionId: "A1", bidderCode: "kueezrtb", adUnitCode: "ad-1", cpm: 0.42, currency: "USD",
     originalCpm: 0.5, originalCurrency: "USD", width: 300, height: 250, mediaType: "banner", source: "client", timeToRespond: 312, adId: "x1",
     meta: { advertiserDomains: ["brand.example"] } });
@@ -149,6 +149,7 @@ def test_prebid_auction_events(hooks_run: dict) -> None:
     sent = hooks_run["sent"]
     [requested] = by_type(sent, "prebid", "bidRequested")
     assert requested["data"]["bidder"] == "ttd" and requested["data"]["source"] == "client"
+    assert requested["data"]["bids"][0]["transactionId"] == "tx-1"
     [bid] = by_type(sent, "prebid", "bidResponse")
     assert bid["data"]["cpm"] == 0.42 and bid["data"]["size"] == "300x250"
     # Prebid's pre-adjustment price, where the Prebid version still sets it.

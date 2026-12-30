@@ -134,7 +134,7 @@ export interface Bidder {
   /** How the bid request(s) in `requests` were joined: the bidder's bidId in the body, the
    * auction id (Prebid TIDs) with the vendor, or vendor + time; "inferred" for the
    * network-only bidders of an inferred auction. Null when none was joined. */
-  join: "bid_id" | "tid" | "vendor+time" | "inferred" | null;
+  join: "bid_id" | "tid" | "transaction_id" | "vendor+time" | "inferred" | null;
   pbs_seat: boolean;
   source_of_values: Source;
 }

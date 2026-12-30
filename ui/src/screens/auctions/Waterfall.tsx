@@ -116,6 +116,8 @@ export function bidderJoinText(join: Bidder["join"]): string {
       return "joined by bid id";
     case "tid":
       return "joined by auction id";
+    case "transaction_id":
+      return "joined by ad unit transaction id";
     case "vendor+time":
       return "joined by vendor + time";
     default:

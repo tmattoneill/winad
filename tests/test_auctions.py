@@ -585,8 +585,21 @@ RUBICON_URL = "https://fastlane.rubiconproject.com/a/api"
 PBS_URL = "https://pbs.example/openrtb2/auction"
 
 
-def _requested(b: Builder, t: float, auction: str, bidder: str, bid_id: str | None = None) -> None:
-    bids = [{"adUnitCode": "div-1", **({"bidId": bid_id} if bid_id else {})}]
+def _requested(
+    b: Builder,
+    t: float,
+    auction: str,
+    bidder: str,
+    bid_id: str | None = None,
+    txn: str | None = None,
+) -> None:
+    bids = [
+        {
+            "adUnitCode": "div-1",
+            **({"bidId": bid_id} if bid_id else {}),
+            **({"transactionId": txn} if txn else {}),
+        }
+    ]
     b.event("prebid", "bidRequested", t, {"auctionId": auction, "bidder": bidder, "bids": bids})
 
 
@@ -656,6 +669,50 @@ def test_time_join_never_takes_a_row_naming_another_auction(tmp_path: Path) -> N
     r1, r2 = _bidder(auctions[A1], "rubicon"), _bidder(auctions[A2], "rubicon")
     assert [r["row"] for r in r1["requests"]] == [rows["r1"]] and r1["join"] == "vendor+time"
     assert [r["row"] for r in r2["requests"]] == [rows["r2"]] and r2["join"] == "tid"
+
+
+def test_transaction_id_splits_overlapping_auctions_for_ad_unit_only_bidders(
+    tmp_path: Path,
+) -> None:
+    """Smaato sends only the ad unit's transaction id. Two auctions 50 ms apart both ask it,
+    and the second auction's request leaves first: time alone crosses them. The transaction
+    id puts each request on its own auction. Another vendor carrying the same id (every
+    bidder asked for the unit gets it) is not Smaato's request."""
+    smaato = "https://prebid.ad.smaato.net/oapi/prebid"
+    tx1, tx2 = "tx-1111-aaaa", "tx-2222-bbbb"
+    b = Builder(tmp_path / "winad.db")
+    b.event("prebid", "auctionInit", T0, {"auctionId": A1, "adUnits": []})
+    b.event("prebid", "auctionInit", T0 + 0.05, {"auctionId": A2, "adUnits": []})
+    _requested(b, T0 + 0.01, A1, "smaato", txn=tx1)
+    _requested(b, T0 + 0.06, A2, "smaato", txn=tx2)
+    _requested(b, T0 + 0.01, A1, "pubmatic", txn=tx1)
+    b.request("s2", T0 + 0.065, smaato, "Smaato", "ssp", 100, parsed=_ids(transaction_ids=[tx2]))
+    b.request("s1", T0 + 0.07, smaato, "Smaato", "ssp", 100, parsed=_ids(transaction_ids=[tx1]))
+    b.request("p1", T0 + 0.02, PUBMATIC_URL, "PubMatic", "ssp", 100,
+              parsed=_ids(transaction_ids=[tx1]))  # fmt: skip
+    b.event("prebid", "auctionEnd", T0 + 1.5, {"auctionId": A1, "adUnitCodes": ["div-1"]})
+    b.event("prebid", "auctionEnd", T0 + 1.55, {"auctionId": A2, "adUnitCodes": ["div-1"]})
+    rows, auctions = _stitched(b)
+    s1, s2 = _bidder(auctions[A1], "smaato"), _bidder(auctions[A2], "smaato")
+    assert [r["row"] for r in s1["requests"]] == [rows["s1"]] and s1["join"] == "transaction_id"
+    assert [r["row"] for r in s2["requests"]] == [rows["s2"]] and s2["join"] == "transaction_id"
+    p1 = _bidder(auctions[A1], "pubmatic")
+    assert [r["row"] for r in p1["requests"]] == [rows["p1"]] and p1["join"] == "transaction_id"
+    assert "_txn_ids" not in s1
+
+
+def test_without_hook_transaction_ids_the_time_join_still_runs(tmp_path: Path) -> None:
+    """A capture from before the hooks kept transactionId: the body's id matches nothing, and
+    the bidder joins by vendor + time as it always did."""
+    b = Builder(tmp_path / "winad.db")
+    b.event("prebid", "auctionInit", T0, {"auctionId": A1, "adUnits": []})
+    _requested(b, T0 + 0.01, A1, "smaato")
+    b.request("s", T0 + 0.02, "https://prebid.ad.smaato.net/oapi/prebid", "Smaato", "ssp", 100,
+              parsed=_ids(transaction_ids=["tx-1111-aaaa"]))  # fmt: skip
+    b.event("prebid", "auctionEnd", T0 + 1, {"auctionId": A1, "adUnitCodes": ["div-1"]})
+    rows, auctions = _stitched(b)
+    s = _bidder(auctions[A1], "smaato")
+    assert [r["row"] for r in s["requests"]] == [rows["s"]] and s["join"] == "vendor+time"
 
 
 def test_bid_id_joins_a_bidder_with_no_known_vendor(tmp_path: Path) -> None:

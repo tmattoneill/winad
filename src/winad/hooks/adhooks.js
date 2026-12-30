@@ -142,6 +142,9 @@
             return {
               adUnitCode: str(b.adUnitCode),
               bidId: str(b.bidId),
+              // Prebid's id for this ad unit in this auction. Bidders that send it and no
+              // bid id or auction id join to their request by it.
+              transactionId: str(b.transactionId),
               mediaTypes: keys(b.mediaTypes),
               sizes: b.sizes || null,
             };
