@@ -314,8 +314,8 @@ def test_every_tool_runs_on_the_recorded_session(rec: advisor_tools.ToolContext)
         "search_requests": {"query": "cat:ssp"},
     }
     for tool in advisor_tools.TOOLS:
-        if tool.name == "auction_detail":
-            continue
+        if tool.name == "auction_detail" or tool.public:
+            continue  # reference_search reads the reference pack, not the session
         out = red(advisor_tools.run(rec, tool.name, args.get(tool.name, {})))
         text = json.dumps(out)
         assert len(text) < 40_000, tool.name
@@ -483,7 +483,7 @@ def test_cli_dry_run_lists_tools(tmp_path: Path, no_network: None) -> None:
     out = CliRunner().invoke(app, ["ask", "q", "--dry-run", "--db", str(db)])
     assert out.exit_code == 0, out.output
     assert "Dry run: nothing was sent." in out.output
-    assert "Tools the model may call (11)" in out.output and "search_requests" in out.output
+    assert "Tools the model may call (12)" in out.output and "search_requests" in out.output
     assert "stays on this machine" in out.output and "{" not in out.output
     assert SECRETS[0] not in out.output
 
@@ -493,7 +493,7 @@ def test_cli_dry_run_json_has_full_tool_schemas(tmp_path: Path, no_network: None
     out = CliRunner().invoke(app, ["ask", "q", "--dry-run", "--json", "--db", str(db)])
     assert out.exit_code == 0, out.output
     first = json.loads(out.output)
-    assert first["provider"] == "local" and len(first["tools"]) == 11
+    assert first["provider"] == "local" and len(first["tools"]) == 12
     assert all("name" in t and "input_schema" in t for t in first["tools"])
     assert first["messages"][0]["role"] == "user" and SECRETS[0] not in out.output
 

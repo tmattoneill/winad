@@ -178,13 +178,17 @@ def describe_dry_run(
     target: str,
     local: bool,
     question: str,
+    lan: bool = False,
     context: dict[str, Any],
     system: str,
     tool_names: list[str],
 ) -> str:
     """A short, readable account of what `winad ask` would send. Nothing here is sent."""
     c = context
-    where = "stays on this machine" if local else "leaves this machine"
+    if lan:
+        where = "goes to a model server on your network, and no further"
+    else:
+        where = "stays on this machine" if local else "leaves this machine"
     lines = [
         "Dry run: nothing was sent.",
         "",

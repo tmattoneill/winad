@@ -36,6 +36,7 @@ class ToolContext:
     db: sqlite3.Connection
     session_id: int
     classifier: Classifier = field(default_factory=Classifier.load_default)
+    reference_index: Path | None = None  # the reference pack; None means the data folder's
     _data: dict[int, Any] = field(default_factory=dict)
     _auctions: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
 
@@ -468,6 +469,19 @@ def _ids_and_consent(ctx: ToolContext, session: int | None = None) -> dict[str, 
     }
 
 
+def _reference_search(
+    ctx: ToolContext, query: str, source: str | None = None, limit: int | None = None
+) -> dict[str, Any]:
+    from winad.advisor import reference
+
+    try:
+        return reference.search(
+            query, source=source, limit=int(limit or 5), index=ctx.reference_index
+        )
+    except reference.ReferenceError as e:
+        raise ToolError(str(e)) from e
+
+
 # -- registry ---------------------------------------------------------------------------------
 
 SESSION = {"type": "integer", "description": "Session id (default: the session being asked about)"}
@@ -481,6 +495,10 @@ class Tool:
     properties: dict[str, dict[str, Any]]
     handler: Callable[..., dict[str, Any]]
     required: tuple[str, ...] = ()
+    # Public reference text, not captured data: the loop scrubs it lightly instead of
+    # tokenising every ID-like run. A public tool must never echo its arguments back, since
+    # those may hold values the redactor swapped back in.
+    public: bool = False
 
     def schema(self) -> dict[str, Any]:
         return {
@@ -524,6 +542,11 @@ TOOLS: tuple[Tool, ...] = (
          _floors),
     Tool("ids_and_consent", "Which user ID sources (ID5, RampID, UID2, ...) bid requests carried, overall and per bidder, and the consent signals GAM requests carried. Never ID values.",
          {"session": SESSION}, _ids_and_consent),
+    Tool("reference_search", "Search the reference pack: Prebid docs, Prebid.js source (bid adapters, ID and RTD modules), Prebid Server (Go and Java) bidder info and params, the OpenRTB, TCF and GPP specifications, and the user's own notes. Returns passages with their source, path, ref and a link. Use it for how something works, what a bidder param or config setting means, which endpoint an adapter calls, or what a spec field means. It knows nothing about the session.",
+         {"query": {"type": "string", "description": "A few key words, e.g. 'rubicon bid adapter params', 'bidderTimeout', 'userSync filterSettings', 'imp.bidfloor'"},
+          "source": {"type": "string", "enum": ["prebid-docs", "prebid.js", "prebid-server", "prebid-server-java", "openrtb", "tcf", "gpp", "notes"], "description": "Only this source (default: all)"},
+          "limit": {"type": "integer", "description": "Passages to return, 1-10 (default 5)"}},
+         _reference_search, ("query",), public=True),
 )  # fmt: skip
 BY_NAME = {t.name: t for t in TOOLS}
 

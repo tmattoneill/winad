@@ -3,6 +3,11 @@
     provider: local        # local | anthropic | openai
     model: qwen2.5:7b-instruct
     base_url: http://localhost:11434/v1   # optional; each provider has a default
+    allow_lan: false       # true lets `local` use a model server on your own network
+
+`local` talks to this machine only, unless `allow_lan: true` and the base URL is a private
+address (192.168.x.x, 10.x.x.x, a .local name that resolves to one): a Mac on the same network
+running Ollama, say. It never accepts a public address.
 
 Keys never go here: they live in secrets.env (ANTHROPIC_API_KEY, OPENAI_API_KEY), set from the
 Admin panel or the environment. A missing file means the defaults (local).
@@ -49,6 +54,7 @@ class AdvisorConfig:
     base_url: str | None = None
     max_tokens: int = 16000
     timeout: float = 120.0
+    allow_lan: bool = False
 
     @property
     def effective_model(self) -> str | None:
@@ -79,6 +85,8 @@ class AdvisorConfig:
             out["max_tokens"] = self.max_tokens
         if self.timeout != AdvisorConfig.timeout:
             out["timeout"] = self.timeout
+        if self.allow_lan:
+            out["allow_lan"] = True
         return out
 
 
@@ -99,7 +107,9 @@ def parse_config(raw: Any) -> AdvisorConfig:
         return AdvisorConfig()
     if not isinstance(raw, dict):
         raise AdvisorConfigError(f"{CONFIG_NAME} must be a mapping of settings.")
-    unknown = set(raw) - {"provider", "model", "base_url", "max_tokens", "timeout"}
+    unknown = set(raw) - {
+        "provider", "model", "base_url", "max_tokens", "timeout", "allow_lan",
+    }  # fmt: skip
     if unknown:
         raise AdvisorConfigError(
             f"Unknown settings in {CONFIG_NAME}: {', '.join(sorted(unknown))}."
@@ -121,7 +131,11 @@ def parse_config(raw: Any) -> AdvisorConfig:
         or not 1 <= timeout <= 3600
     ):
         raise AdvisorConfigError("timeout must be a number of seconds from 1 to 3600.")
+    allow_lan = raw.get("allow_lan", False)
+    if not isinstance(allow_lan, bool):
+        raise AdvisorConfigError("allow_lan must be true or false.")
     return AdvisorConfig(
+        allow_lan=allow_lan,
         provider=_provider(raw.get("provider", LOCAL)),
         model=raw.get("model") or None,
         base_url=raw.get("base_url") or None,

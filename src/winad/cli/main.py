@@ -1055,7 +1055,7 @@ def ask(
     from winad.advisor import ask as advisor_ask
     from winad.advisor import loop
     from winad.advisor.config import LOCAL
-    from winad.advisor.providers import ProviderError, build
+    from winad.advisor.providers import ProviderError, build, is_loopback_url
     from winad.advisor.redact import ResultRedactor
     from winad.advisor.tools import ToolContext, schemas
 
@@ -1080,6 +1080,7 @@ def ask(
         target = (
             f"{cfg.provider} ({cfg.effective_base_url}, model {cfg.effective_model or 'not set'})"
         )
+        on_lan = cfg.provider == LOCAL and not is_loopback_url(cfg.effective_base_url)
         if dry_run:
             context = ResultRedactor()(advisor_ask.session_context(conn, session_id))
             prompt = advisor_ask.build_prompt(question, context)
@@ -1099,7 +1100,8 @@ def ask(
                 typer.echo(
                     advisor_ask.describe_dry_run(
                         target=target,
-                        local=cfg.provider == LOCAL,
+                        local=cfg.provider == LOCAL and not on_lan,
+                        lan=on_lan,
                         question=question,
                         context=context,
                         system=system,
@@ -1112,7 +1114,7 @@ def ask(
         except ProviderError as e:
             typer.echo(str(e), err=True)
             raise typer.Exit(code=1) from e
-        if cfg.provider != LOCAL:
+        if cfg.provider != LOCAL or on_lan:
             typer.echo(
                 f"Sending the question, a summary of session {session_id} and redacted tool "
                 f"results to {target}.",
@@ -1170,6 +1172,114 @@ def advisor_check(provider: ProviderOption = None, model: ModelOption = None) ->
         typer.echo(f"Not working: {result.error}", err=True)
         raise typer.Exit(code=1)
     typer.echo("OK")
+
+
+reference_app = typer.Typer(help="The Advisor's reference pack: Prebid and IAB sources.")
+advisor_app.add_typer(reference_app, name="reference")
+
+
+@reference_app.command("build")
+def advisor_reference_build(
+    source: Annotated[
+        list[str] | None,
+        typer.Option("--source", help="Only this source (repeat for more; default: all)"),
+    ] = None,
+    ref: Annotated[
+        list[str] | None,
+        typer.Option("--ref", help="A branch or tag for a source, e.g. prebid.js=9.53.0"),
+    ] = None,
+) -> None:
+    """Download the Prebid and IAB sources and index them for reference_search.
+
+    Public repositories only; nothing captured is read or sent. Run it again to update.
+    """
+    from winad.advisor import reference
+
+    refs: dict[str, str] = {}
+    for item in ref or []:
+        name, sep, value = item.partition("=")
+        if not sep or not name or not value:
+            typer.echo(f"--ref takes source=ref, e.g. prebid.js=9.53.0 (got {item!r}).", err=True)
+            raise typer.Exit(code=2)
+        refs[name] = value
+    names = list(source or reference.SOURCE_NAMES)
+    for name in refs:
+        if name not in names:
+            names.append(name)
+    try:
+        built = reference.build(names, refs, on_source=lambda n: typer.echo(f"  {n} ...", err=True))
+    except reference.ReferenceError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+    for b in built:
+        at = f" at {b.ref} ({b.commit[:10]})" if b.commit else ""
+        typer.echo(f"{b.source}: {b.files:,} files, {b.chunks:,} passages{at}")
+    typer.echo(f"Index: {reference.index_path()}")
+    typer.echo(f"Your own notes go in {reference.notes_dir()} (Markdown or text).")
+
+
+@reference_app.command("status")
+def advisor_reference_status() -> None:
+    """What the reference pack holds: each source, its ref and commit, and when it was built."""
+    import time
+
+    from winad.advisor import reference
+
+    try:
+        rows = reference.status()
+    except reference.ReferenceError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+    if not rows:
+        typer.echo("No reference pack yet. Build it with `winad advisor reference build`.")
+        raise typer.Exit(code=1)
+    table = Table("source", "ref", "commit", "built", "files", "passages")
+    for r in rows:
+        table.add_row(
+            r["name"],
+            r["ref"] or "-",
+            (r["commit_sha"] or "")[:10] or "-",
+            time.strftime("%Y-%m-%d %H:%M", time.localtime(r["built_at"])),
+            f"{r['files']:,}",
+            f"{r['chunks']:,}",
+        )
+    Console().print(table)
+    missing = [n for n in reference.SOURCE_NAMES if n not in {r["name"] for r in rows}]
+    if missing:
+        typer.echo(f"Not built: {', '.join(missing)}")
+
+
+@reference_app.command("search")
+def advisor_reference_search(
+    query: Annotated[str, typer.Argument(help="Words to search for, in quotes")],
+    source: Annotated[str | None, typer.Option(help="Only this source")] = None,
+    limit: Annotated[int, typer.Option(help="Passages to show", min=1, max=10)] = 5,
+    as_json: Annotated[bool, typer.Option("--json", help="Print JSON")] = False,
+) -> None:
+    """Search the reference pack the way the Advisor's reference_search tool does."""
+    import json
+
+    from winad.advisor import reference
+
+    try:
+        found = reference.search(query, source=source, limit=limit)
+    except reference.ReferenceError as e:
+        typer.echo(str(e), err=True)
+        raise typer.Exit(code=1) from e
+    if as_json:
+        typer.echo(json.dumps(found, indent=2, ensure_ascii=False))
+        return
+    if not found["results"]:
+        typer.echo("Nothing found.")
+        return
+    for r in found["results"]:
+        ref_note = f" @ {r['ref']}" if r["ref"] else ""
+        typer.echo(f"[{r['source']}{ref_note}] {r['title']} (line {r['line']})")
+        if r["link"]:
+            typer.echo(f"  {r['link']}")
+        for line in r["passage"].splitlines()[:12]:
+            typer.echo(f"    {line}")
+        typer.echo("")
 
 
 def _print_checks(checks: list) -> bool:
