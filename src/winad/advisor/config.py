@@ -1,7 +1,7 @@
 """`<data dir>/advisor.yaml`: which provider and model the Advisor uses.
 
     provider: local        # local | anthropic | openai
-    model: qwen2.5:7b-instruct
+    model: gemma4:12b
     base_url: http://localhost:11434/v1   # optional; each provider has a default
     allow_lan: false       # true lets `local` use a model server on your own network
 
@@ -36,7 +36,7 @@ DEFAULT_BASE_URLS = {
 }
 # OpenAI has no default: `winad advisor check` lists the models the key can use.
 DEFAULT_MODELS: dict[str, str | None] = {
-    LOCAL: "qwen2.5:7b-instruct",
+    LOCAL: "gemma4:12b",  # Ollama's tag for Gemma 4 12B (7.6 GB at 4-bit, tool calling)
     ANTHROPIC: "claude-opus-5-5",
     OPENAI: None,
 }

@@ -58,7 +58,7 @@ def test_defaults_are_local() -> None:
     cfg = load_config()
     assert cfg.provider == "local"
     assert cfg.effective_base_url == "http://localhost:11434/v1"
-    assert cfg.effective_model == "qwen2.5:7b-instruct"
+    assert cfg.effective_model == "gemma4:12b"
 
 
 def test_config_round_trip(tmp_path: Path) -> None:
